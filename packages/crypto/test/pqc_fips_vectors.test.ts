@@ -111,10 +111,12 @@ describe('NIST FIPS 203 & FIPS 204 Cryptographic Standards Compliance Verificati
       const kp = generateMlDsa65KeyPair();
       expect(kp.publicKey).toBeInstanceOf(Uint8Array);
       expect(kp.privateKey).toBeInstanceOf(Uint8Array);
+      expect(kp.publicKey.length).toBe(1952);
+      expect(kp.privateKey.length).toBe(4032);
 
       const msg = 'NIST-FIPS-204-STANDARD-TEST-VECTOR-SOVRA-CONSENSUS';
       const sig = mlDsa65Sign(msg, kp.privateKey);
-      expect(sig.length).toBe(160);
+      expect(sig.length).toBe(3309);
 
       const isValid = mlDsa65Verify(msg, sig, kp.publicKey);
       expect(isValid).toBe(true);

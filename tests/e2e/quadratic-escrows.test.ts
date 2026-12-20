@@ -50,8 +50,20 @@ function createMockReqRes(method: string, url: string, bodyObj?: any) {
 describe('Cycle 5: Programmable Quadratic Funding Escrows (Patreon & Kickstarter Killer)', () => {
   const creatorDid = `did:sovra:creator_${Date.now()}`;
   let campaignId = '';
+  const authCtx = (did: string) => ({
+    resolvePrincipal: () => ({ did, role: 'USER' } as any),
+    enforceAuth: () => ({ did, role: 'USER' } as any),
+  });
 
-  it('POST /api/studio/quadratic/create deploys a milestone-governed quadratic crowdfunding campaign', async () => {
+  it('POST /api/studio/quadratic/create blocks unauthenticated requests (401) and deploys for creator', async () => {
+    const unauth = createMockReqRes('POST', '/api/studio/quadratic/create', {
+      creatorDid,
+      title: 'Unauthorized Campaign',
+      goalAmountSov: 500.0,
+    });
+    await handleQuadraticRoutes(unauth.req, unauth.res);
+    expect(unauth.getResponse().statusCode).toBe(401);
+
     const { req, res, getResponse } = createMockReqRes('POST', '/api/studio/quadratic/create', {
       creatorDid,
       title: 'Decentralized 4K Mesh Transcoder Hardware',
@@ -63,7 +75,7 @@ describe('Cycle 5: Programmable Quadratic Funding Escrows (Patreon & Kickstarter
       ],
     });
 
-    const handled = await handleQuadraticRoutes(req, res);
+    const handled = await handleQuadraticRoutes(req, res, authCtx(creatorDid));
     expect(handled).toBe(true);
 
     const resp = getResponse();
@@ -78,22 +90,22 @@ describe('Cycle 5: Programmable Quadratic Funding Escrows (Patreon & Kickstarter
   });
 
   it('POST /api/studio/quadratic/pledge calculates quadratic matching boost across multiple distinct backers', async () => {
-    // Backer 1 pledges 100 SOV: sqrt(100) = 10
+    const backer1Did = `did:sovra:backer_1_${Date.now()}`;
     const pledge1 = createMockReqRes('POST', '/api/studio/quadratic/pledge', {
       campaignId,
-      backerDid: `did:sovra:backer_1_${Date.now()}`,
+      backerDid: backer1Did,
       amountSov: 100,
     });
-    await handleQuadraticRoutes(pledge1.req, pledge1.res);
+    await handleQuadraticRoutes(pledge1.req, pledge1.res, authCtx(backer1Did));
     expect(pledge1.getResponse().statusCode).toBe(200);
 
-    // Backer 2 pledges 100 SOV: sqrt(100) = 10. Sum = 20. (20)^2 = 400. Direct = 200. Quadratic Match = 200.
+    const backer2Did = `did:sovra:backer_2_${Date.now()}`;
     const pledge2 = createMockReqRes('POST', '/api/studio/quadratic/pledge', {
       campaignId,
-      backerDid: `did:sovra:backer_2_${Date.now()}`,
+      backerDid: backer2Did,
       amountSov: 100,
     });
-    await handleQuadraticRoutes(pledge2.req, pledge2.res);
+    await handleQuadraticRoutes(pledge2.req, pledge2.res, authCtx(backer2Did));
     const resp2 = pledge2.getResponse();
     expect(resp2.statusCode).toBe(200);
     const json2 = resp2.json();
@@ -109,7 +121,7 @@ describe('Cycle 5: Programmable Quadratic Funding Escrows (Patreon & Kickstarter
       milestoneIndex: 0,
     });
 
-    const handled = await handleQuadraticRoutes(req, res);
+    const handled = await handleQuadraticRoutes(req, res, authCtx(creatorDid));
     expect(handled).toBe(true);
 
     const resp = getResponse();
@@ -121,29 +133,30 @@ describe('Cycle 5: Programmable Quadratic Funding Escrows (Patreon & Kickstarter
   });
 
   it('POST /api/studio/quadratic/refund returns 100% of escrowed funds if campaign is canceled or expired', async () => {
-    // Create an expired or failing campaign
+    const canceledCreatorDid = `did:sovra:canceled_creator_${Date.now()}`;
     const createReq = createMockReqRes('POST', '/api/studio/quadratic/create', {
-      creatorDid: `did:sovra:canceled_creator_${Date.now()}`,
+      creatorDid: canceledCreatorDid,
       title: 'Abandoned Video Documentary',
       goalAmountSov: 1000.0,
       milestones: [{ title: 'Full Film Delivery', targetAmountSov: 1000.0 }],
     });
-    await handleQuadraticRoutes(createReq.req, createReq.res);
+    await handleQuadraticRoutes(createReq.req, createReq.res, authCtx(canceledCreatorDid));
     const refundCampaignId = createReq.getResponse().json().campaign.id;
 
     // Backer pledges 50 SOV
+    const backerRefundDid = `did:sovra:backer_refund_${Date.now()}`;
     const pledge = createMockReqRes('POST', '/api/studio/quadratic/pledge', {
       campaignId: refundCampaignId,
-      backerDid: `did:sovra:backer_refund_${Date.now()}`,
+      backerDid: backerRefundDid,
       amountSov: 50.0,
     });
-    await handleQuadraticRoutes(pledge.req, pledge.res);
+    await handleQuadraticRoutes(pledge.req, pledge.res, authCtx(backerRefundDid));
 
     // Trigger refund
     const refundReq = createMockReqRes('POST', '/api/studio/quadratic/refund', {
       campaignId: refundCampaignId,
     });
-    const handled = await handleQuadraticRoutes(refundReq.req, refundReq.res);
+    const handled = await handleQuadraticRoutes(refundReq.req, refundReq.res, authCtx(canceledCreatorDid));
     expect(handled).toBe(true);
 
     const refundResp = refundReq.getResponse();

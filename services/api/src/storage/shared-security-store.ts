@@ -33,11 +33,54 @@ export interface RateLimitResult {
 
 function createRedisClient(redisUrl: string): RedisLike {
   const RedisCtor = (IORedis as any).default || IORedis;
-  return new RedisCtor(redisUrl, {
+  const parsed = (() => {
+    try {
+      return new URL(redisUrl);
+    } catch {
+      return null;
+    }
+  })();
+  const isStrict = process.env.NODE_ENV === 'production' || process.env.SOVRA_STRICT_AUTH === 'true';
+  const host = (parsed?.hostname || '').toLowerCase();
+  const isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+  const useTls =
+    redisUrl.startsWith('rediss://') ||
+    process.env.REDIS_TLS === 'true';
+
+  if (isStrict && !useTls && !isLoopback && process.env.ALLOW_PLAINTEXT_REDIS !== 'true') {
+    throw new Error('CRITICAL_SECURITY_CONFIGURATION_ERROR: Redis TLS (rediss:// or REDIS_TLS=true) required for non-loopback Redis in production/strict mode');
+  }
+
+  const caPath = (process.env.SOVRA_REDIS_CA_CERT || process.env.REDIS_CA_CERT || process.env.PGSSLROOTCERT || '').trim();
+  const caCert = useTls && caPath
+    ? (() => {
+        if (!fs.existsSync(caPath)) {
+          throw new Error(`CRITICAL_REDIS_TLS_CONFIG: CA certificate file not found at ${caPath}`);
+        }
+        return fs.readFileSync(caPath, 'utf8');
+      })()
+    : undefined;
+
+  const client = new RedisCtor(redisUrl, {
     maxRetriesPerRequest: 2,
     enableReadyCheck: true,
     lazyConnect: true,
+    ...(useTls
+      ? {
+          tls: {
+            rejectUnauthorized: process.env.REDIS_TLS_REJECT_UNAUTHORIZED !== 'false',
+            ...(caCert ? { ca: caCert } : {}),
+          },
+        }
+      : {}),
   });
+  if (typeof client?.on === 'function') {
+    client.on('error', (err: any) => {
+      // Prevent unhandled EventEmitter crash on Redis restart/failover; healthCheck handles readiness
+      void err;
+    });
+  }
+  return client;
 }
 
 export class SharedSecurityStore {
@@ -96,6 +139,10 @@ export class SharedSecurityStore {
 
   public isRedisConfigured(): boolean {
     return Boolean(this.redisClient);
+  }
+
+  public getRedisClient(): RedisLike | null {
+    return this.redisClient;
   }
 
   public simulateOutage(active: boolean): void {

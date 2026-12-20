@@ -156,8 +156,12 @@ describe('Sovra 100% Real-World End-to-End Go-Live Verification Suite', { timeou
     expect(updateData.user.displayName).toBe('Alice Sovereign PhD');
     expect(updateData.user.bio).toBe('Core Sovra Protocol Researcher & Cryptographer');
 
-    // 3. User B queries User A's public profile and observes updated information
-    const queryRes = await fetch(`${BASE_URL}/api/user/me?did=${encodeURIComponent(userA.did)}`);
+    // 3. Unauthenticated /api/user/me?did=... must return 401 (SEC-004); authenticated owner sees updated profile
+    const unauthQueryRes = await fetch(`${BASE_URL}/api/user/me?did=${encodeURIComponent(userA.did)}`);
+    expect(unauthQueryRes.status).toBe(401);
+    const queryRes = await fetch(`${BASE_URL}/api/user/me?did=${encodeURIComponent(userA.did)}`, {
+      headers: { Authorization: `Bearer ${userA.sessionToken}` },
+    });
     expect(queryRes.status).toBe(200);
     const queryData = await queryRes.json();
     expect(queryData.ok).toBe(true);

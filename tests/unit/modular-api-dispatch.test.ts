@@ -96,9 +96,32 @@ describe('👑 Enterprise Modular API & Security Engineering Gate', () => {
   });
 
   it('3. Auth Controller: authenticates user and resolves /api/user/me profile', async () => {
-    // Login to get token
+    // Reject unknown / unauthenticated login first
+    const { req: badReq, res: badRes } = createMockHttp('POST', '/api/auth/login', {
+      handle: 'satoshi_sovereign_unknown',
+    });
+    await dispatchApiRequest(badReq, badRes, '/api/auth/login');
+    expect(badRes.statusCode).toBe(401);
+
+    // Register user explicitly with PIN, verify wrong PIN fails closed (401), then valid login succeeds
+    const { req: regReq, res: regRes } = createMockHttp('POST', '/api/auth/register', {
+      handle: 'satoshi_sovereign',
+      displayName: 'Satoshi Sovereign',
+      pin: 'SovraStrongPin!99',
+    });
+    await dispatchApiRequest(regReq, regRes, '/api/auth/register');
+    expect(regRes.statusCode).toBe(201);
+
+    const { req: wrongPinReq, res: wrongPinRes } = createMockHttp('POST', '/api/auth/login', {
+      handle: 'satoshi_sovereign',
+      pin: 'WrongPin000',
+    });
+    await dispatchApiRequest(wrongPinReq, wrongPinRes, '/api/auth/login');
+    expect(wrongPinRes.statusCode).toBe(401);
+
     const { req: loginReq, res: loginRes } = createMockHttp('POST', '/api/auth/login', {
       handle: 'satoshi_sovereign',
+      pin: 'SovraStrongPin!99',
     });
     await dispatchApiRequest(loginReq, loginRes, '/api/auth/login');
     expect(loginRes.statusCode).toBe(200);
@@ -126,9 +149,9 @@ describe('👑 Enterprise Modular API & Security Engineering Gate', () => {
     });
     await dispatchApiRequest(regReq, regRes, '/api/auth/register');
     expect(regRes.statusCode).toBe(201);
-    const { token } = JSON.parse(regRes.body);
+    const { token, user: regUser } = JSON.parse(regRes.body);
 
-    // 1. Check initial balance
+    // 1. Check initial zero-balance isolation (zero phantom 500 SOV)
     const { req: balReq, res: balRes } = createMockHttp('GET', '/api/wallet/balance', undefined, {
       authorization: `Bearer ${token}`,
     });
@@ -136,7 +159,10 @@ describe('👑 Enterprise Modular API & Security Engineering Gate', () => {
     expect(balRes.statusCode).toBe(200);
     const balData = JSON.parse(balRes.body);
     expect(balData.ok).toBe(true);
-    expect(balData.balance).toBe(500.0);
+    expect(balData.balance).toBe(0.0);
+
+    // Explicit credit setup before testing transfer
+    walletController.creditBalance(regUser.did, 500.0);
 
     // 2. Perform Transfer
     const { req: txReq, res: txRes } = createMockHttp('POST', '/api/wallet/transfer', {

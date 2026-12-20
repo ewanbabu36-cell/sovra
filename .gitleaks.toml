@@ -1,0 +1,27 @@
+title = "Sovra Repository Gitleaks Policy"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Skip third-party caches, compiled asset bundles, and ephemeral local storage/test directories"
+paths = [
+  '''node_modules/''',
+  '''\.pnpm-store/''',
+  '''\.gradle/''',
+  '''android/app/build/''',
+  '''apps/.*/dist/''',
+  '''chain/cmd/sovrad/static/''',
+  '''\.sovra-''',
+  '''\.test-''',
+  '''test_tmp_''',
+  '''playwright-report/''',
+  '''test-results/''',
+  '''\.exe$''',
+  '''pnpm-lock\.yaml$''',
+]
+regexes = [
+  '''did:key:z6Mk[a-zA-Z0-9]+''',
+  '''did:sovra:[a-zA-Z0-9_]+''',
+  '''sovra_[a-z0-9_]+_v[0-9]+''',
+]

@@ -13,6 +13,7 @@
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { authController } from '../controllers/auth.controller.js';
+import { defaultSharedSecurityStore } from '../storage/shared-security-store.js';
 
 export interface ApiPrincipal {
   did: string;
@@ -46,6 +47,26 @@ export function checkAndRecordReplayNonce(did: string, nonce: string, timestamp:
   }
 
   replayNonceCache.set(scopedKey, timestamp + 360_000);
+  return true;
+}
+
+export async function checkAndRecordReplayNonceAsync(did: string, nonce: string, timestamp: number): Promise<boolean> {
+  if (!checkAndRecordReplayNonce(did, nonce, timestamp)) {
+    return false;
+  }
+  const storeAny = defaultSharedSecurityStore as any;
+  if (storeAny && (storeAny.isOutageSimulated || storeAny.db)) {
+    try {
+      const ok = await defaultSharedSecurityStore.consumeNonceAsync(
+        `auth:${did}:${nonce}`,
+        Date.now(),
+        timestamp + 360_000,
+      );
+      return ok;
+    } catch {
+      return false;
+    }
+  }
   return true;
 }
 
@@ -131,20 +152,52 @@ export class AuthMiddleware {
    * NEVER trusts raw headers without verification.
    */
   public async authenticate(req: IncomingMessage): Promise<ApiPrincipal | null> {
-    // 1. Check Bearer Token
+    // 1. Check Bearer Token or Cookie
     const authHeader = req.headers.authorization;
     let tokenCandidate = '';
+    let viaCookie = false;
     if (authHeader && authHeader.startsWith('Bearer ')) {
       tokenCandidate = authHeader.slice(7).trim();
     } else if (req.headers['x-sovra-session-token']) {
       tokenCandidate = String(req.headers['x-sovra-session-token']).trim();
     } else if (req.headers.cookie) {
       const match = req.headers.cookie.match(/(?:^|;\s*)(?:sovra_session|sovra_session_token)=([^;]+)/);
-      if (match) tokenCandidate = decodeURIComponent(match[1]!).trim();
+      if (match) {
+        tokenCandidate = decodeURIComponent(match[1]!).trim();
+        viaCookie = true;
+      }
     }
 
     if (tokenCandidate) {
-      const session = authController.getSession(tokenCandidate);
+      // SEC-007: Enforce CSRF validation for cookie-authenticated state-changing requests
+      if (viaCookie && ['POST', 'PUT', 'DELETE', 'PATCH'].includes((req.method || 'GET').toUpperCase())) {
+        const secFetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+        const originHeader = String(req.headers.origin || '');
+        if (secFetchSite === 'cross-site' || originHeader === 'null') {
+          return null;
+        }
+        const trustProxy = process.env.SOVRA_TRUST_PROXY === 'true';
+        const hostHeader = String((trustProxy ? req.headers['x-forwarded-host'] : '') || req.headers.host || '').split(',')[0]!.trim();
+        const csrfHeader = String(req.headers['x-csrf-token'] || req.headers['x-sovra-csrf'] || '').trim();
+        const csrfCookieMatch = String(req.headers.cookie || '').match(/(?:^|;\s*)sovra_csrf=([^;]+)/);
+        const csrfCookie = csrfCookieMatch ? decodeURIComponent(csrfCookieMatch[1]!).trim() : '';
+        let validDoubleSubmit = false;
+        if (csrfHeader.length >= 16 && csrfCookie.length >= 16 && csrfHeader.length === csrfCookie.length) {
+          try {
+            validDoubleSubmit = crypto.timingSafeEqual(Buffer.from(csrfHeader), Buffer.from(csrfCookie));
+          } catch {}
+        }
+        let sameOrigin = false;
+        if (originHeader && originHeader !== 'null' && hostHeader) {
+          try {
+            sameOrigin = new URL(originHeader).host === hostHeader;
+          } catch {}
+        }
+        if (!validDoubleSubmit && secFetchSite !== 'same-origin' && !sameOrigin) {
+          return null;
+        }
+      }
+      const session = await authController.getSessionAsync(tokenCandidate);
       if (session) {
         const principal: ApiPrincipal = {
           did: session.did,
@@ -171,8 +224,8 @@ export class AuthMiddleware {
       const timestamp = Number(tsHeader);
       if (isNaN(timestamp)) return null;
 
-      // Anti-replay check
-      if (!checkAndRecordReplayNonce(sigDid, nonceHeader, timestamp)) {
+      // Distributed anti-replay check (SharedSecurityStore + local fast cache)
+      if (!(await checkAndRecordReplayNonceAsync(sigDid, nonceHeader, timestamp))) {
         return null;
       }
 

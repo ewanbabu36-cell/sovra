@@ -147,15 +147,22 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
               banner.style.display = 'none';
               return;
             }
+            function _escAlert(s) {
+              return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+            }
+            var _safeActionUrl = '';
+            if (alert.actionUrl && (String(alert.actionUrl).trim().startsWith('https://') || String(alert.actionUrl).trim().startsWith('http://') || String(alert.actionUrl).trim().startsWith('/'))) {
+              _safeActionUrl = String(alert.actionUrl).trim();
+            }
             banner.style.display = 'block';
             banner.innerHTML = '<div style="max-width: 1200px; margin: 0 auto; padding: 8px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; color: #fff; font-family: -apple-system, sans-serif;">' +
               '<div style="display: flex; align-items: center; gap: 10px; min-width: 0;">' +
-                '<span style="padding: 2px 7px; border-radius: 4px; background: #090d16; font-size: 0.68rem; font-weight: 800; letter-spacing: 0.5px;">' + (alert.level || 'INFO') + '</span>' +
-                '<strong style="font-size: 0.86rem; white-space: nowrap;">' + alert.title + ':</strong>' +
-                '<span style="font-size: 0.82rem; opacity: 0.95; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">' + alert.message + '</span>' +
+                '<span style="padding: 2px 7px; border-radius: 4px; background: #090d16; font-size: 0.68rem; font-weight: 800; letter-spacing: 0.5px;">' + _escAlert(alert.level || 'INFO') + '</span>' +
+                '<strong style="font-size: 0.86rem; white-space: nowrap;">' + _escAlert(alert.title) + ':</strong>' +
+                '<span style="font-size: 0.82rem; opacity: 0.95; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">' + _escAlert(alert.message) + '</span>' +
               '</div>' +
               '<div style="display: flex; align-items: center; gap: 12px; flex-shrink: 0;">' +
-                (alert.actionUrl ? '<a href="' + alert.actionUrl + '" target="_blank" style="color: #fff; text-decoration: underline; font-size: 0.8rem; font-weight: 700;">' + (alert.actionLabel || 'Details &rarr;') + '</a>' : '') +
+                (_safeActionUrl ? '<a href="' + _escAlert(_safeActionUrl) + '" target="_blank" rel="noopener noreferrer" style="color: #fff; text-decoration: underline; font-size: 0.8rem; font-weight: 700;">' + _escAlert(alert.actionLabel || 'Details →') + '</a>' : '') +
                 '<button id="sovraAlertDismissBtn" style="background: rgba(255,255,255,0.15); border: none; color: #fff; font-size: 0.9rem; cursor: pointer; padding: 2px 8px; border-radius: 6px; font-weight: 700;" title="Dismiss">✕</button>' +
               '</div>' +
             '</div>';
@@ -6014,7 +6021,7 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
                   <div style="font-size: 0.72rem; color: #94a3b8; text-transform: uppercase; font-weight: 700; margin-bottom: 2px;">Available Balance</div>
                   <div style="display: flex; align-items: baseline; gap: 8px;">
                     <span style="font-size: 1.45rem; font-weight: 800; color: #10b981;" id="walletSettingsBalanceSovDisplay">0.00 SOV</span>
-                    <span style="font-size: 0.88rem; color: #94a3b8;" id="walletSettingsBalanceFiatDisplay">≈ $1500.00 USD</span>
+                    <span style="font-size: 0.88rem; color: #94a3b8;" id="walletSettingsBalanceFiatDisplay">≈ $0.00 USD</span>
                   </div>
                 </div>
                 <span style="font-size: 0.72rem; color: #38bdf8; background: rgba(56, 189, 248, 0.1); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 6px; padding: 3px 8px; font-weight: 600;">1 SOV = $3.00 USD</span>
@@ -10256,8 +10263,8 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
   <div style="padding: 0.4rem 0.6rem; font-size: 0.7rem; color: #64748b; line-height: 1.5;">
     <div style="display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.3rem;">
       <span style="cursor: pointer;" onclick="switchTab('me')">About</span> &bull;
-      <span style="cursor: pointer;" onclick="switchTab('me')">Privacy</span> &bull;
-      <span style="cursor: pointer;" onclick="switchTab('me')">Terms</span> &bull;
+      <a href="/privacy" target="_blank" rel="noopener noreferrer" style="color: inherit; text-decoration: none;">Privacy</a> &bull;
+      <a href="/terms" target="_blank" rel="noopener noreferrer" style="color: inherit; text-decoration: none;">Terms</a> &bull;
       <span style="cursor: pointer;" onclick="switchTab('feed')">Explore</span>
     </div>
     <div style="display: flex; justify-content: space-between; align-items: center;">

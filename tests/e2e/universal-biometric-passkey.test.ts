@@ -136,7 +136,10 @@ describe('Universal 1-Tap Biometric Passkey & Auto-Handle Suite', () => {
     expect(found?.handle).toBe(autoHandle);
     expect(found?.did).toBe(autoDid);
 
-    const loginRes = sovraDb.loginUser(found!.handle, 'Mobile Touch', '10.42.22.224', 'Mozilla/5.0 Android');
+    // Passwordless login without verified assertion must fail closed (SEC-003)
+    expect(sovraDb.loginUser(found!.handle, 'Mobile Touch', '10.42.22.224', 'Mozilla/5.0 Android').ok).toBe(false);
+    // Login after verified WebAuthn/device-touch assertion succeeds
+    const loginRes = sovraDb.loginUser(found!.handle, 'Mobile Touch', '10.42.22.224', 'Mozilla/5.0 Android', { webauthnVerified: true });
     expect(loginRes.ok).toBe(true);
     expect(loginRes.sessionToken).toBeTruthy();
   });

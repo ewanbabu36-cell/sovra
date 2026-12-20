@@ -269,6 +269,89 @@ export function generateRegistrationOptions(user?: Partial<UserRecord> | null, h
   };
 }
 
+export interface WebAuthnVerifyOptions {
+  requireUserVerification?: boolean;
+  expectedDid?: string;
+  expectedOrigins?: string[];
+}
+
+function isOriginAllowedForHost(
+  rawOrigin: unknown,
+  expectedHostname?: string,
+  extraAllowedOrigins?: string[],
+): { ok: boolean; originHostname?: string; error?: string } {
+  if (typeof rawOrigin !== 'string' || !rawOrigin.trim()) {
+    return { ok: false, error: 'Missing clientDataJSON.origin' };
+  }
+  const trimmed = rawOrigin.trim();
+  if (trimmed === 'null') {
+    return { ok: false, error: 'Opaque null WebAuthn origin is forbidden' };
+  }
+  const configuredAndroidHashes = (process.env.SOVRA_ANDROID_APK_KEY_HASHES || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+  if (trimmed.startsWith('android:apk-key-hash:')) {
+    if (configuredAndroidHashes.includes(trimmed)) {
+      return { ok: true, originHostname: expectedHostname?.split(':')[0]?.toLowerCase() || 'localhost' };
+    }
+    return { ok: false, error: 'Unrecognized Android WebAuthn APK key hash origin' };
+  }
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(trimmed);
+  } catch {
+    return { ok: false, error: 'Malformed WebAuthn clientDataJSON.origin URL' };
+  }
+  const originHost = parsedUrl.hostname.toLowerCase();
+  const isProd = process.env.NODE_ENV === 'production';
+  const isLoopbackOrigin = originHost === 'localhost' || originHost === '127.0.0.1' || originHost === '[::1]';
+  if (parsedUrl.protocol !== 'https:' && !(parsedUrl.protocol === 'http:' && (!isProd || isLoopbackOrigin))) {
+    return { ok: false, error: `Insecure WebAuthn origin protocol: ${parsedUrl.protocol}` };
+  }
+
+  const configuredOrigins = (process.env.SOVRA_ALLOWED_ORIGINS || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+  const allAllowedOrigins = new Set([...configuredOrigins, ...(extraAllowedOrigins || [])]);
+  if (allAllowedOrigins.has(parsedUrl.origin)) {
+    return { ok: true, originHostname: originHost };
+  }
+
+  if (expectedHostname) {
+    const cleanExpectedHost = expectedHostname.split(':')[0]!.trim().toLowerCase();
+    const isExpectedLoopback = cleanExpectedHost === 'localhost' || cleanExpectedHost === '127.0.0.1';
+    const matchesHost =
+      originHost === cleanExpectedHost ||
+      (!isProd && isExpectedLoopback && isLoopbackOrigin);
+    if (!matchesHost) {
+      return { ok: false, error: `WebAuthn origin mismatch: expected host ${cleanExpectedHost}, got ${originHost}` };
+    }
+  }
+
+  return { ok: true, originHostname: originHost };
+}
+
+function verifyRpIdHash(authDataBuf: Buffer, expectedHostname?: string, originHostname?: string): boolean {
+  if (!expectedHostname) return true;
+  const receivedRpIdHash = authDataBuf.subarray(0, 32);
+  const cleanHost = expectedHostname.split(':')[0]!.trim().toLowerCase();
+  const candidates = new Set<string>([cleanHost]);
+  if (originHostname) candidates.add(originHostname.toLowerCase());
+  if (process.env.SOVRA_WEBAUTHN_RP_ID) {
+    candidates.add(process.env.SOVRA_WEBAUTHN_RP_ID.trim().toLowerCase());
+  }
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    const expectedHash = crypto.createHash('sha256').update(candidate, 'utf8').digest();
+    if (receivedRpIdHash.length === 32 && crypto.timingSafeEqual(receivedRpIdHash, expectedHash)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function verifyRegistrationResponse(
   payload: {
     id: string;
@@ -279,14 +362,15 @@ export function verifyRegistrationResponse(
       transports?: string[];
     };
   },
-  expectedHostname?: string
-): { ok: boolean; credential?: WebAuthnCredentialRecord; error?: string } {
+  expectedHostname?: string,
+  options?: WebAuthnVerifyOptions,
+): { ok: boolean; credential?: WebAuthnCredentialRecord; challengeDid?: string; error?: string } {
   try {
     if (!payload || !payload.id || !payload.response) {
       return { ok: false, error: 'Invalid WebAuthn registration payload' };
     }
 
-    // 1. Decode clientDataJSON
+    // 1. Decode clientDataJSON & validate origin
     const clientDataRaw = fromBase64Url(payload.response.clientDataJSON);
     const clientData = JSON.parse(clientDataRaw.toString('utf-8'));
 
@@ -294,10 +378,18 @@ export function verifyRegistrationResponse(
       return { ok: false, error: `Invalid clientData type: expected webauthn.create, got ${clientData.type}` };
     }
 
+    const originCheck = isOriginAllowedForHost(clientData.origin, expectedHostname, options?.expectedOrigins);
+    if (!originCheck.ok) {
+      return { ok: false, error: originCheck.error || 'WebAuthn origin check failed' };
+    }
+
     // 2. Consume challenge
     const matchedChallenge = consumeChallenge(clientData.challenge, 'register');
     if (!matchedChallenge) {
       return { ok: false, error: 'WebAuthn challenge expired or invalid' };
+    }
+    if (options?.expectedDid && matchedChallenge.did && matchedChallenge.did !== options.expectedDid) {
+      return { ok: false, error: 'WebAuthn registration challenge identity mismatch' };
     }
 
     // 3. Decode attestationObject CBOR
@@ -312,11 +404,21 @@ export function verifyRegistrationResponse(
       return { ok: false, error: 'Invalid or truncated authData in attestationObject' };
     }
 
+    if (!verifyRpIdHash(authDataRaw, expectedHostname, originCheck.originHostname)) {
+      return { ok: false, error: 'WebAuthn registration rpIdHash mismatch' };
+    }
+
     // authData layout:
     // 0..31: rpIdHash (32 bytes)
     // 32: flags (1 byte)
     // 33..36: signCount (4 bytes)
     const flags = authDataRaw[32];
+    if ((flags & 0x01) === 0) {
+      return { ok: false, error: 'User Presence (UP) flag missing in WebAuthn registration' };
+    }
+    if (options?.requireUserVerification && (flags & 0x04) === 0) {
+      return { ok: false, error: 'User Verification (UV) flag required for WebAuthn registration' };
+    }
     const hasAttestedCred = (flags & 0x40) !== 0; // bit 6 = AT
 
     if (!hasAttestedCred) {
@@ -360,7 +462,7 @@ export function verifyRegistrationResponse(
       createdAt: Date.now(),
     };
 
-    return { ok: true, credential: cred };
+    return { ok: true, credential: cred, challengeDid: matchedChallenge.did };
   } catch (err: any) {
     return { ok: false, error: `WebAuthn registration verification failed: ${err?.message || err}` };
   }
@@ -414,7 +516,9 @@ export function verifyLoginResponse(
       userHandle?: string;
     };
   },
-  credentials: WebAuthnCredentialRecord[]
+  credentials: WebAuthnCredentialRecord[],
+  expectedHostname?: string,
+  options?: WebAuthnVerifyOptions,
 ): { ok: boolean; credential?: WebAuthnCredentialRecord; error?: string } {
   try {
     if (!payload || !payload.id || !payload.response) {
@@ -427,7 +531,7 @@ export function verifyLoginResponse(
       return { ok: false, error: 'Credential ID not registered on this sovereign account' };
     }
 
-    // 2. Decode clientDataJSON
+    // 2. Decode clientDataJSON & validate origin
     const clientDataRaw = fromBase64Url(payload.response.clientDataJSON);
     const clientData = JSON.parse(clientDataRaw.toString('utf-8'));
 
@@ -435,10 +539,18 @@ export function verifyLoginResponse(
       return { ok: false, error: `Invalid clientData type: expected webauthn.get, got ${clientData.type}` };
     }
 
+    const originCheck = isOriginAllowedForHost(clientData.origin, expectedHostname, options?.expectedOrigins);
+    if (!originCheck.ok) {
+      return { ok: false, error: originCheck.error || 'WebAuthn assertion origin check failed' };
+    }
+
     // 3. Consume challenge
     const matchedChallenge = consumeChallenge(clientData.challenge, 'login');
     if (!matchedChallenge) {
       return { ok: false, error: 'WebAuthn login challenge expired or invalid' };
+    }
+    if (options?.expectedDid && matchedChallenge.did && matchedChallenge.did !== options.expectedDid) {
+      return { ok: false, error: 'WebAuthn assertion challenge bound to different identity' };
     }
 
     // 4. AuthenticatorData & Signature Verification
@@ -449,10 +561,17 @@ export function verifyLoginResponse(
       return { ok: false, error: 'Malformed authenticatorData' };
     }
 
-    // Check User Present flag (bit 0)
+    if (!verifyRpIdHash(authDataBuf, expectedHostname, originCheck.originHostname)) {
+      return { ok: false, error: 'WebAuthn assertion rpIdHash mismatch' };
+    }
+
+    // Check User Present flag (bit 0) and User Verified flag (bit 2)
     const flags = authDataBuf[32];
     if ((flags & 0x01) === 0) {
       return { ok: false, error: 'User Presence test failed on device hardware' };
+    }
+    if (options?.requireUserVerification && (flags & 0x04) === 0) {
+      return { ok: false, error: 'Biometric User Verification (UV) is required for this operation' };
     }
 
     // ClientDataHash
@@ -469,12 +588,15 @@ export function verifyLoginResponse(
       return { ok: false, error: 'Cryptographic biometric signature verification failed' };
     }
 
-    // Update signCount if present
+    // Enforce monotonic signCount against cloned/replayed authenticators
     const newSignCount =
       (authDataBuf[33] * 2 ** 24) +
       (authDataBuf[34] << 16) +
       (authDataBuf[35] << 8) +
       authDataBuf[36];
+    if (cred.counter > 0 && newSignCount <= cred.counter) {
+      return { ok: false, error: 'Cloned or replayed WebAuthn authenticator detected (signCount rollback)' };
+    }
     if (newSignCount > cred.counter) {
       cred.counter = newSignCount;
     }

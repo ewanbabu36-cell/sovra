@@ -10,6 +10,13 @@
 import http from 'node:http';
 import { sovraDb } from '../database-engine.ts';
 import type { AuthenticatedPrincipal } from '../../packages/identity/dist/index.js';
+import {
+  sendSecureJson,
+  isStrictAuthRequired,
+  hasAuthCredentials,
+  enforceActorOwnership,
+  sanitizeErrorMessage,
+} from './route-security.ts';
 
 export interface WellbeingRouteContext {
   req: http.IncomingMessage;
@@ -20,16 +27,14 @@ export interface WellbeingRouteContext {
   enforceAuth: (req: http.IncomingMessage, res: http.ServerResponse) => AuthenticatedPrincipal | null;
 }
 
-function resolveUserDid(ctx: WellbeingRouteContext): string {
-  const principal = ctx.resolvePrincipal(ctx.req);
-  if (principal && principal.did) {
-    return principal.did;
+function resolveActorDid(ctx: WellbeingRouteContext, claimedDid?: string): { did: string; rejected: boolean } {
+  const { req, res, enforceAuth } = ctx;
+  const principal = enforceAuth(req, res);
+  if (!principal) return { did: '', rejected: true };
+  if (!enforceActorOwnership(res, principal, claimedDid, req)) {
+    return { did: '', rejected: true };
   }
-  const qDid = ctx.url.searchParams.get('userDid') || ctx.url.searchParams.get('did');
-  if (qDid && qDid.trim().length > 0) {
-    return qDid.trim();
-  }
-  return 'did:sovra:device_local';
+  return { did: principal.did, rejected: false };
 }
 
 export async function handleWellbeingRoutes(ctx: WellbeingRouteContext): Promise<boolean> {
@@ -37,10 +42,10 @@ export async function handleWellbeingRoutes(ctx: WellbeingRouteContext): Promise
 
   // 1. GET /api/wellbeing/limits - Get daily limits & quiet hours configuration
   if (url.pathname === '/api/wellbeing/limits' && req.method === 'GET') {
-    const userDid = resolveUserDid(ctx);
-    const limits = sovraDb.getWellbeingLimits(userDid);
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, limits }));
+    const actor = resolveActorDid(ctx, ctx.url.searchParams.get('userDid') || ctx.url.searchParams.get('did') || undefined);
+    if (actor.rejected) return true;
+    const limits = sovraDb.getWellbeingLimits(actor.did);
+    sendSecureJson(res, 200, { ok: true, limits }, req);
     return true;
   }
 
@@ -51,7 +56,9 @@ export async function handleWellbeingRoutes(ctx: WellbeingRouteContext): Promise
 
     try {
       const parsed = JSON.parse(body);
-      const userDid = parsed.userDid || resolveUserDid(ctx);
+      const actor = resolveActorDid(ctx, parsed.userDid);
+      if (actor.rejected) return true;
+      const userDid = actor.did;
 
       const timeRegex = /^([01]\d|2[0-3]):([0-5]\d)$/;
       if (parsed.quietHoursStart && !timeRegex.test(parsed.quietHoursStart)) {
@@ -87,23 +94,21 @@ export async function handleWellbeingRoutes(ctx: WellbeingRouteContext): Promise
       }
 
       const updated = sovraDb.updateWellbeingLimits(userDid, parsed);
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, limits: updated }));
+      sendSecureJson(res, 200, { ok: true, limits: updated }, req);
     } catch (err: any) {
-      res.writeHead(400, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: false, error: 'Invalid request body: ' + (err?.message || err) }));
+      sendSecureJson(res, 400, { ok: false, error: 'Invalid request body: ' + sanitizeErrorMessage(err) }, req);
     }
     return true;
   }
 
   // 3. GET /api/wellbeing/usage - Get today's usage summary & lockout status
   if (url.pathname === '/api/wellbeing/usage' && req.method === 'GET') {
-    const userDid = resolveUserDid(ctx);
+    const actor = resolveActorDid(ctx, url.searchParams.get('userDid') || url.searchParams.get('did') || undefined);
+    if (actor.rejected) return true;
     const dateParam = url.searchParams.get('date') || undefined;
-    const summary = sovraDb.getWellbeingSummary(userDid, dateParam);
+    const summary = sovraDb.getWellbeingSummary(actor.did, dateParam);
 
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({
+    sendSecureJson(res, 200, {
       ok: true,
       usage: summary.usage,
       limits: summary.limits,
@@ -111,7 +116,7 @@ export async function handleWellbeingRoutes(ctx: WellbeingRouteContext): Promise
       isLockoutActive: summary.isLockoutActive,
       exceededCategories: summary.exceededCategories,
       gracePeriodRemainingMs: summary.gracePeriodRemainingMs,
-    }));
+    }, req);
     return true;
   }
 
@@ -122,7 +127,9 @@ export async function handleWellbeingRoutes(ctx: WellbeingRouteContext): Promise
 
     try {
       const parsed = JSON.parse(body);
-      const userDid = parsed.userDid || resolveUserDid(ctx);
+      const actor = resolveActorDid(ctx, parsed.userDid);
+      if (actor.rejected) return true;
+      const userDid = actor.did;
       const category = (parsed.category || 'app').toLowerCase();
       const validCategories = ['feed', 'reels', 'explore', 'app'];
 
@@ -140,8 +147,7 @@ export async function handleWellbeingRoutes(ctx: WellbeingRouteContext): Promise
       }
 
       const result = sovraDb.logWellbeingUsage(userDid, category as any, seconds);
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({
+      sendSecureJson(res, 200, {
         ok: true,
         usage: result.usage,
         limits: result.limits,
@@ -149,10 +155,9 @@ export async function handleWellbeingRoutes(ctx: WellbeingRouteContext): Promise
         isLockoutActive: result.isLockoutActive,
         exceededCategories: result.exceededCategories,
         gracePeriodRemainingMs: result.gracePeriodRemainingMs,
-      }));
+      }, req);
     } catch (err: any) {
-      res.writeHead(400, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: false, error: 'Invalid request body: ' + (err?.message || err) }));
+      sendSecureJson(res, 400, { ok: false, error: 'Invalid request body: ' + sanitizeErrorMessage(err) }, req);
     }
     return true;
   }
@@ -164,21 +169,21 @@ export async function handleWellbeingRoutes(ctx: WellbeingRouteContext): Promise
 
     try {
       const parsed = body ? JSON.parse(body) : {};
-      const userDid = parsed.userDid || resolveUserDid(ctx);
+      const actor = resolveActorDid(ctx, parsed.userDid);
+      if (actor.rejected) return true;
+      const userDid = actor.did;
       const graceMinutes = typeof parsed.graceMinutes === 'number' ? parsed.graceMinutes : 5;
 
       const result = sovraDb.completeBreakChallenge(userDid, graceMinutes);
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({
+      sendSecureJson(res, 200, {
         ok: true,
         message: 'Mindful break completed successfully. Temporary grace unlock granted.',
         unlockedUntil: result.unlockedUntil,
         graceMinutes: result.graceMinutes,
         breaksTaken: result.breaksTaken,
-      }));
+      }, req);
     } catch (err: any) {
-      res.writeHead(400, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: false, error: 'Invalid request body: ' + (err?.message || err) }));
+      sendSecureJson(res, 400, { ok: false, error: 'Invalid request body: ' + sanitizeErrorMessage(err) }, req);
     }
     return true;
   }

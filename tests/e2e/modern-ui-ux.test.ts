@@ -260,7 +260,7 @@ describe('Modern UI/UX Design System & Smart Omnibar E2E Suite', () => {
     expect(content).toContain('finalVideoUrl');
     expect(content).toContain('finalCarouselImages');
     expect(content).toContain("await localMediaDriver.save(cid, imgBuffer, 'image/jpeg')");
-    expect(content).toContain("await localMediaDriver.save(cId, buf, 'image/jpeg')");
+    expect(content).toContain('await localMediaDriver.save(cId, buf, cMagic.detectedMime)');
   });
 
   it('verifies Production Hardening Gap 3: Debounced Atomic I/O & Zero-Block Database Pipeline', () => {

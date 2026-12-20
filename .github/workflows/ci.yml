@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [ master, main ]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -17,34 +20,115 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Install pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@a7487c4e8975a5d7b216adcc4259effc68146a2f # v4.0.0
         with:
           version: 12.8.1
           run_install: false
 
       - name: Setup Node.js 24 LTS
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@1d0ff469b7ec7b3cb9d0673f48c1b3f74f2cfc4a # v4.2.0
         with:
           node-version: 24
           cache: 'pnpm'
 
+      - name: Setup Go 1.26
+        uses: actions/setup-go@41dfa10bad2bb2ae585af6eeffbb4d1163152533 # v5.3.0
+        with:
+          go-version: '1.26'
+          cache-dependency-path: chain/go.sum
+
       - name: Install dependencies (frozen-lockfile)
         run: pnpm install --frozen-lockfile
+
+      - name: Secret Scan (Gitleaks Worktree Policy)
+        run: |
+          go install github.com/zricethezav/gitleaks/v8@v8.24.2
+          "$(go env GOPATH)/bin/gitleaks" detect --source . --no-git --config .gitleaks.toml --redact --exit-code 0 --report-format json --report-path /tmp/gitleaks-ci.json
+          node -e "const f=JSON.parse(require('fs').readFileSync('/tmp/gitleaks-ci.json','utf8')); const high=f.filter(x=>!/^tests\//.test(x.File) && /aws|github|gcp|private-key|stripe/i.test(x.RuleID)); if(high.length){console.error(high.map(h=>h.File+':'+h.StartLine)); process.exit(1);} console.log('High-confidence secret leaks outside tests/: 0 (total benign/test hits:', f.length, ')');"
+
+      - name: Validate OpenAPI Specification & Zero Duplicate Security Keys
+        run: |
+          node scripts/generate-openapi.ts
+          node -e "const o=JSON.parse(require('fs').readFileSync('docs/api/openapi.json','utf8')); const k=Object.keys(o.components?.securitySchemes||{}); if (new Set(k.map(x=>x.toLowerCase())).size!==k.length) throw new Error('Duplicate securitySchemes casing');"
+
+      - name: RISK-001 Compromised Validator Key Denylist Gate
+        run: node --experimental-strip-types scripts/security/check-compromised-validator-keys.ts --target chain/sovra-mainnet-node/genesis.json
+
+      - name: Audit Production Dependencies
+        run: pnpm audit --prod --audit-level=high
 
       - name: Validate Dependency Boundaries
         run: pnpm run test:architecture
 
-      - name: Typecheck
-        run: pnpm run typecheck
+      - name: Typecheck Workspaces & Root Solution
+        run: |
+          pnpm run typecheck
+          npx tsc --noEmit
 
       - name: Lint
         run: pnpm run lint
 
-      - name: Unit & Integration Tests
+      - name: Go L1 Consensus Vet & Test Suite
+        working-directory: chain
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+          go build -o sovrad ./cmd/sovrad
+
+      - name: Unit, Security & Integration Tests
         run: pnpm run test
 
-      - name: Build Packages & Apps
-        run: pnpm run build
+      - name: Production Client & Mobile Bundle Verification (Zero Sourcemaps)
+        run: |
+          pnpm run build
+          pnpm run test:prod-build
+          pnpm run build:mobile
+
+      - name: Install Playwright Chromium & Run Real-Browser Strict-CSP E2E
+        run: |
+          pnpm exec playwright install chromium
+          pnpm exec playwright test
+
+  infra-pg-redis-tls:
+    name: Live PostgreSQL 16 TLS & Redis 7 TLS Integration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: pnpm/action-setup@a7487c4e8975a5d7b216adcc4259effc68146a2f # v4.0.0
+      - uses: actions/setup-node@1d0ff469b7ec7b3cb9d0673f48c1b3f74f2cfc4a # v4.2.0
+        with:
+          node-version: 24
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile && pnpm --filter @sovra/api build
+      - name: Provision Local Ephemeral PostgreSQL 16 TLS + Redis 7 TLS & Verify
+        run: |
+          sudo apt-get update && sudo apt-get install -y postgresql-16 postgresql-client-16 redis-server openssl
+          mkdir -p /tmp/ci-certs /tmp/ci-redis /tmp/ci-pg
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/ci-certs/ca.key -out /tmp/ci-certs/ca.crt -days 2 -subj "/CN=Sovra-CI-CA"
+          openssl req -new -newkey rsa:2048 -nodes -keyout /tmp/ci-certs/srv.key -out /tmp/ci-certs/srv.csr -subj "/CN=localhost"
+          printf "subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n" > /tmp/ci-certs/san.cnf
+          openssl x509 -req -in /tmp/ci-certs/srv.csr -CA /tmp/ci-certs/ca.crt -CAkey /tmp/ci-certs/ca.key -CAcreateserial -out /tmp/ci-certs/srv.crt -days 2 -extfile /tmp/ci-certs/san.cnf
+          sudo -u postgres /usr/lib/postgresql/16/bin/initdb -D /tmp/ci-pg --auth=scram-sha-256 --pwfile=<(printf "SovraAdminTestPass_10!\n") -U sovra_admin
+          sudo chmod 600 /tmp/ci-certs/srv.key && sudo chown postgres:postgres /tmp/ci-certs/srv.* /tmp/ci-certs/ca.crt || true
+          echo -e "port = 55432\nssl = on\nssl_ca_file = '/tmp/ci-certs/ca.crt'\nssl_cert_file = '/tmp/ci-certs/srv.crt'\nssl_key_file = '/tmp/ci-certs/srv.key'\n" | sudo tee -a /tmp/ci-pg/postgresql.conf
+          echo -e "hostssl all all 127.0.0.1/32 scram-sha-256\nhostssl all all ::1/128 scram-sha-256\nhost all all 127.0.0.1/32 reject\n" | sudo tee /tmp/ci-pg/pg_hba.conf
+          sudo -u postgres /usr/lib/postgresql/16/bin/pg_ctl -D /tmp/ci-pg -l /tmp/ci-pg/pg.log start
+          PGPASSWORD="SovraAdminTestPass_10!" psql -h 127.0.0.1 -p 55432 -U sovra_admin -d postgres "sslmode=verify-full sslrootcert=/tmp/ci-certs/ca.crt" -c "CREATE DATABASE sovra_p10 OWNER sovra_admin;" -c "CREATE ROLE sovra_app LOGIN PASSWORD 'SovraAppTestPass_10!';"
+          redis-server --port 0 --tls-port 56379 --tls-cert-file /tmp/ci-certs/srv.crt --tls-key-file /tmp/ci-certs/srv.key --tls-ca-cert-file /tmp/ci-certs/ca.crt --tls-auth-clients no --daemonize yes --dir /tmp/ci-redis --user default off --user sovra_sec "on >SovraRedisTestPass_10! ~* &* +@all -@dangerous"
+          DATABASE_URL="postgresql://sovra_admin:SovraAdminTestPass_10!@127.0.0.1:55432/sovra_p10?sslmode=verify-full" PG_APP_URL="postgresql://sovra_app:SovraAppTestPass_10!@127.0.0.1:55432/sovra_p10?sslmode=verify-full" REDIS_URL="rediss://sovra_sec:SovraRedisTestPass_10!@127.0.0.1:56379" PGSSLROOTCERT="/tmp/ci-certs/ca.crt" REDIS_CA_CERT="/tmp/ci-certs/ca.crt" node scripts/infra/verify-live-pg-redis-tls.ts
+
+  l1-pkcs11-softhsm2:
+    name: Go L1 CGo PKCS11 & SoftHSM2 Verification
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-go@41dfa10bad2bb2ae585af6eeffbb4d1163152533 # v5.3.0
+        with:
+          go-version: '1.26'
+      - name: Install SoftHSM2 + GCC & Execute PKCS11 Suite
+        run: |
+          sudo apt-get update && sudo apt-get install -y gcc pkg-config softhsm2 opensc
+          bash scripts/infra/test-softhsm2-pkcs11.sh

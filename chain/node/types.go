@@ -143,10 +143,54 @@ type SecurityCouncilGenesis struct {
 	SunsetTimestamp      int64  `json:"sunset_timestamp,omitempty"`
 }
 
+// BlockConsensusParams defines deterministic block byte & gas limits.
+type BlockConsensusParams struct {
+	MaxBytes   string `json:"max_bytes"`
+	MaxGas     string `json:"max_gas"`
+	TimeIotaMs string `json:"time_iota_ms,omitempty"`
+}
+
+// EvidenceConsensusParams defines evidence aging ceilings.
+type EvidenceConsensusParams struct {
+	MaxAgeNumBlocks string `json:"max_age_num_blocks"`
+	MaxAgeDuration  string `json:"max_age_duration"`
+}
+
+// ValidatorConsensusParams defines permitted consensus key algorithms.
+type ValidatorConsensusParams struct {
+	PubKeyTypes []string `json:"pub_key_types"`
+}
+
+// ConsensusParams stores chain-wide bounded execution limits.
+type ConsensusParams struct {
+	Block     BlockConsensusParams     `json:"block"`
+	Evidence  EvidenceConsensusParams  `json:"evidence"`
+	Validator ValidatorConsensusParams `json:"validator"`
+}
+
+// DefaultBoundedConsensusParams returns production-safe non-infinite gas bounds.
+func DefaultBoundedConsensusParams() *ConsensusParams {
+	return &ConsensusParams{
+		Block: BlockConsensusParams{
+			MaxBytes:   "22020096",
+			MaxGas:     "50000000",
+			TimeIotaMs: "1000",
+		},
+		Evidence: EvidenceConsensusParams{
+			MaxAgeNumBlocks: "100000",
+			MaxAgeDuration:  "172800000000000",
+		},
+		Validator: ValidatorConsensusParams{
+			PubKeyTypes: []string{"ed25519"},
+		},
+	}
+}
+
 // GenesisState defines initial blockchain parameters
 type GenesisState struct {
 	ChainID         string                  `json:"chain_id"`
 	GenesisTime     int64                   `json:"genesis_time"`
+	ConsensusParams *ConsensusParams        `json:"consensus_params,omitempty"`
 	Accounts        map[string]string       `json:"accounts"`   // addr -> uSOV
 	Validators      []GenesisValidator      `json:"validators"` // initial consensus validator set
 	SeedNodes       []string                `json:"seed_nodes,omitempty"`

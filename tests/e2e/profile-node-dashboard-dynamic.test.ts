@@ -41,6 +41,7 @@ describe('SOVRA Profile & Node Dashboard Dynamicization & Production Suite', () 
         name: 'Alice Pioneer',
         displayName: 'Alice Pioneer',
         bio: 'Decentralized P2P Mesh Architect',
+        securityPin: '123456',
       }),
     });
     const aliceData = await regAlice.json();
@@ -288,7 +289,9 @@ describe('SOVRA Profile & Node Dashboard Dynamicization & Production Suite', () 
 
   describe('6. Dynamic Sovereign Wallet & Off-Chain Vouchers', () => {
     it('queries dynamic wallet statistics for Alice', async () => {
-      const res = await fetch(`${BASE_URL}/api/wallet/stats?did=${encodeURIComponent(aliceUser.did)}`);
+      const res = await fetch(`${BASE_URL}/api/wallet/stats?did=${encodeURIComponent(aliceUser.did)}`, {
+        headers: { 'Authorization': `Bearer ${aliceToken}` },
+      });
       expect(res.status).toBe(200);
       const data = await res.json();
       expect(data.ok).toBe(true);
@@ -309,7 +312,9 @@ describe('SOVRA Profile & Node Dashboard Dynamicization & Production Suite', () 
         },
         body: JSON.stringify({ did: aliceUser.did }),
       });
-      const initialWallet = await (await fetch(`${BASE_URL}/api/wallet/stats?did=${encodeURIComponent(aliceUser.did)}`)).json();
+      const initialWallet = await (await fetch(`${BASE_URL}/api/wallet/stats?did=${encodeURIComponent(aliceUser.did)}`, {
+        headers: { 'Authorization': `Bearer ${aliceToken}` },
+      })).json();
       const initialBalance = initialWallet.balanceSov;
 
       const tipRes = await fetch(`${BASE_URL}/api/watch/tip`, {
@@ -332,11 +337,15 @@ describe('SOVRA Profile & Node Dashboard Dynamicization & Production Suite', () 
       expect(tipData.newBalance).toBe(initialBalance - 20);
 
       // Verify Alice wallet stats reflects new balance
-      const updatedWallet = await (await fetch(`${BASE_URL}/api/wallet/stats?did=${encodeURIComponent(aliceUser.did)}`)).json();
+      const updatedWallet = await (await fetch(`${BASE_URL}/api/wallet/stats?did=${encodeURIComponent(aliceUser.did)}`, {
+        headers: { 'Authorization': `Bearer ${aliceToken}` },
+      })).json();
       expect(updatedWallet.balanceSov).toBe(initialBalance - 20);
 
       // Verify Bob wallet stats reflects received tips
-      const bobWallet = await (await fetch(`${BASE_URL}/api/wallet/stats?did=${encodeURIComponent(bobUser.did)}`)).json();
+      const bobWallet = await (await fetch(`${BASE_URL}/api/wallet/stats?did=${encodeURIComponent(bobUser.did)}`, {
+        headers: { 'Authorization': `Bearer ${bobToken}` },
+      })).json();
       expect(bobWallet.tipsEarned).toBeGreaterThan(0);
       expect(bobWallet.receivedVouchersCount).toBeGreaterThanOrEqual(1);
     });
@@ -367,10 +376,11 @@ describe('SOVRA Profile & Node Dashboard Dynamicization & Production Suite', () 
           handle: aliceUser.handle,
           deviceName: 'iPad Pro Test Device',
           deviceType: 'Tablet',
+          pin: '123456',
         }),
       });
-      expect(loginRes.status).toBe(200);
       const loginData = await loginRes.json();
+      expect(loginRes.status, JSON.stringify(loginData)).toBe(200);
       expect(loginData.ok).toBe(true);
       const secondSessionToken = loginData.sessionToken;
 

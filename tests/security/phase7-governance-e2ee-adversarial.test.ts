@@ -158,8 +158,8 @@ describe('SOVRA Phase 7: Constitutional Governance, Zero-Plaintext E2EE & Financ
         tagHex: fakeTag,
       });
 
-      // The record text MUST be the opaque indicator
-      expect(msg.text).toBe('🔒 [End-to-End Encrypted: Double Ratchet]');
+      // The record text MUST be the opaque client-side E2EE indicator
+      expect(msg.text).toBe('🔒 [End-to-End Encrypted: Client-Side]');
       // rawText MUST be undefined
       expect((msg as any).rawText).toBeUndefined();
       // Database must not contain clientPlaintext anywhere
@@ -167,24 +167,19 @@ describe('SOVRA Phase 7: Constitutional Governance, Zero-Plaintext E2EE & Financ
       expect(msg.ciphertextHex).toBe(fakeCiphertext);
     });
 
-    it('verifies that server-side envelope fallback strictly redacts rawText and marks safeText', () => {
+    it('enforces P0-01 fail-closed zero-plaintext storage when isE2EE is requested without client ciphertext', () => {
       const db = new SovraDatabaseEngine();
       const legacyPlaintext = 'LEGACY_MESSAGE_BODY_FOR_FALLBACK_TEST';
 
-      const msg = db.appendMessage({
-        senderDid: 'did:sovra:user_alpha',
-        recipientDid: 'did:sovra:user_beta',
-        senderName: 'Alpha',
-        text: legacyPlaintext,
-      });
-
-      // Verification: text is redacted to encrypted badge
-      expect(msg.isE2EE).toBe(true);
-      expect(msg.text).toBe('🔒 [End-to-End Encrypted: AES-GCM-256]');
-      expect((msg as any).rawText).toBeUndefined();
-      expect(msg.ciphertextHex.length).toBeGreaterThan(0);
-      expect(msg.ivHex.length).toBeGreaterThan(0);
-      expect(msg.tagHex.length).toBeGreaterThan(0);
+      expect(() =>
+        db.appendMessage({
+          senderDid: 'did:sovra:user_alpha',
+          recipientDid: 'did:sovra:user_beta',
+          senderName: 'Alpha',
+          isE2EE: true,
+          text: legacyPlaintext,
+        }),
+      ).toThrow(/ERR_CLIENT_E2EE_REQUIRED/);
     });
   });
 

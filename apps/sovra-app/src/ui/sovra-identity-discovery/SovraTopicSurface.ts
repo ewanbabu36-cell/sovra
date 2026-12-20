@@ -5,6 +5,9 @@
  * Implements real hashtag / topic dispatches discovery with Latest and Popular sorting.
  */
 
+import { escapeHtml } from './htmlEscape.js';
+import { buildIdentityHeaders } from './authHeaders.js';
+
 export interface SovraTopicSurfaceOptions {
   tag: string;
   initialSort?: 'latest' | 'popular';
@@ -43,9 +46,9 @@ export class SovraTopicSurface {
     this.isLoading = true;
     try {
       const cleanTag = this.options.tag.replace(/^#/, '');
-      const token = typeof localStorage !== 'undefined' ? localStorage.getItem('sovra_session_token') : null;
       const res = await fetch(`/api/topics/posts?tag=${encodeURIComponent(cleanTag)}&sort=${this.sort}`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        credentials: 'same-origin',
+        headers: buildIdentityHeaders(false),
       });
       const data = await res.json();
       this.posts = data.ok ? data.posts : [];
@@ -64,7 +67,7 @@ export class SovraTopicSurface {
         <!-- Header -->
         <div style="background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 14px; padding: 14px 16px; display: flex; align-items: center; justify-content: space-between;">
           <div>
-            <div style="font-size: 1.1rem; font-weight: 700; color: #38bdf8;">${cleanTag}</div>
+            <div style="font-size: 1.1rem; font-weight: 700; color: #38bdf8;">${escapeHtml(cleanTag)}</div>
             <div style="font-size: 0.74rem; color: #94a3b8;">${this.posts.length} published dispatch${this.posts.length === 1 ? '' : 'es'}</div>
           </div>
           <div style="display: flex; gap: 4px;">
@@ -81,13 +84,13 @@ export class SovraTopicSurface {
             </div>
           ` : (this.posts.length === 0 ? `
             <div style="padding: 36px; text-align: center; color: #64748b; font-size: 0.82rem;">
-              No dispatches currently tagged with ${cleanTag}.
+              No dispatches currently tagged with ${escapeHtml(cleanTag)}.
             </div>
           ` : this.posts.map(p => `
-            <div class="spatial-option-card topic-post-card" data-id="${p.id}" style="cursor: pointer; padding: 12px; display: flex; flex-direction: column; gap: 6px;">
-              <div style="font-size: 0.84rem; color: #f8fafc;">${p.caption}</div>
+            <div class="spatial-option-card topic-post-card" data-id="${escapeHtml(p.id)}" style="cursor: pointer; padding: 12px; display: flex; flex-direction: column; gap: 6px;">
+              <div style="font-size: 0.84rem; color: #f8fafc;">${escapeHtml(p.caption)}</div>
               <div style="font-size: 0.72rem; color: #94a3b8; display: flex; gap: 12px;">
-                <span>by @${p.authorName}</span>
+                <span>by @${escapeHtml(p.authorName)}</span>
                 <span>❤️ ${p.likesCount || 0}</span>
                 <span>💬 ${p.commentsCount || 0}</span>
               </div>

@@ -24,6 +24,19 @@
     <string>1</string>
     <key>LSRequiresIPhoneOS</key>
     <true/>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsArbitraryLoads</key>
+        <false/>
+    </dict>
+    <key>SovraTlsSpkiPins</key>
+    <string>$(SOVRA_TLS_SPKI_PINS)</string>
+    <key>NSFaceIDUsageDescription</key>
+    <string>Sovra uses Face ID and Secure Enclave hardware keys to protect your cryptographic identity and authorize transactions.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Sovra uses the microphone for end-to-end encrypted peer-to-peer voice calls and live spaces.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Sovra uses the camera for end-to-end encrypted video calls, live broadcasts, and QR peer verification.</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>Sovra uses Bluetooth Low Energy for peer-to-peer decentralized offline mesh messaging and content sync.</string>
     <key>NSBluetoothPeripheralUsageDescription</key>
@@ -32,6 +45,8 @@
     <array>
         <string>bluetooth-central</string>
         <string>bluetooth-peripheral</string>
+        <string>voip</string>
+        <string>audio</string>
     </array>
     <key>UILaunchStoryboardName</key>
     <string>LaunchScreen</string>

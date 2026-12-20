@@ -28,6 +28,12 @@ describe('@sovra/community-node', () => {
     expect(pinRes.ok).toBe(true);
     expect(daemon.isAssetPinned(cid.toString())).toBe(true);
 
+    // Unverified pubsub MEMBER_JOIN must be rejected and never mutate member directory
+    const forgedPayload = new TextEncoder().encode(JSON.stringify({ type: 'MEMBER_JOIN', did: 'did:sovra:attacker_spoof' }));
+    await daemon.p2pNode?.pubsub.publish('/sovra/community/tech-innovators', forgedPayload);
+    await new Promise(r => setTimeout(r, 25));
+    expect(daemon.getMember('did:sovra:attacker_spoof')).toBeUndefined();
+
     await daemon.stop();
     expect(daemon.isRunning).toBe(false);
   });

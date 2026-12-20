@@ -227,17 +227,55 @@ export class ColdPeerFallbackEngine {
     });
   }
 
+  private isSafeExternalFetchUrl(urlStr: string): boolean {
+    try {
+      const parsed = new URL(urlStr);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+      if (parsed.username || parsed.password) return false;
+      const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+      if (
+        !host ||
+        host === 'localhost' ||
+        host === 'metadata.google.internal' ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal') ||
+        host.endsWith('.localhost') ||
+        host === '::1' ||
+        host === '::' ||
+        host.startsWith('fe80:') ||
+        host.startsWith('fc') ||
+        host.startsWith('fd') ||
+        host.startsWith('127.') ||
+        host.startsWith('10.') ||
+        host.startsWith('169.254.') ||
+        host.startsWith('192.168.') ||
+        host.startsWith('0.') ||
+        /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+        /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host)
+      ) {
+        return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private async fetchData(url: string, timeoutMs: number): Promise<Uint8Array | null> {
     if (this.customFetcher) {
       return this.customFetcher(url, timeoutMs);
+    }
+
+    if (!this.isSafeExternalFetchUrl(url)) {
+      return null;
     }
 
     if (typeof fetch === 'function') {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
-        const res = await fetch(url, { signal: controller.signal });
-        if (!res.ok) return null;
+        const res = await fetch(url, { signal: controller.signal, redirect: 'manual' });
+        if (!res.ok || res.status >= 300) return null;
         const arrayBuf = await res.arrayBuffer();
         return new Uint8Array(arrayBuf);
       } catch {

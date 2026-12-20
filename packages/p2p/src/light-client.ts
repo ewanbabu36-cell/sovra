@@ -1,4 +1,5 @@
 import { Result, ok, err } from '@sovra/shared';
+import { sha256, verifyEd25519, bytesToHex, hexToBytes } from '@sovra/crypto';
 import { SovraDeviceKey } from '@sovra/identity';
 import { SovraEvent } from '@sovra/protocol';
 import { PeerIdentity, PeerIdentityBinding } from './types.js';
@@ -6,6 +7,66 @@ import { derivePeerId } from './identity.js';
 import { PeerConnectionError } from './errors.js';
 
 export type LightClientState = 'sleeping' | 'connecting' | 'syncing' | 'idle';
+
+export interface LightSignedBlockHeader {
+  readonly height: number;
+  readonly stateRootHex: string;
+  readonly timestamp: number;
+  readonly validatorPubkeyHex: string;
+  readonly signatureHex: string;
+}
+
+export interface LightMerkleProof {
+  readonly leafHex: string;
+  readonly siblings: ReadonlyArray<{ readonly hashHex: string; readonly position: 'left' | 'right' }>;
+  readonly rootHex: string;
+}
+
+export function verifySignedBlockHeader(
+  header: LightSignedBlockHeader,
+  trustedValidatorPublicKeysHex: readonly string[],
+): boolean {
+  if (!header || !Array.isArray(trustedValidatorPublicKeysHex) || trustedValidatorPublicKeysHex.length === 0) {
+    return false;
+  }
+  const normKey = String(header.validatorPubkeyHex || '').trim().toLowerCase();
+  const isTrusted = trustedValidatorPublicKeysHex.some(k => String(k || '').trim().toLowerCase() === normKey);
+  if (!isTrusted) return false;
+  try {
+    const pub = hexToBytes(normKey);
+    const sig = hexToBytes(String(header.signatureHex || '').trim());
+    const msg = new TextEncoder().encode(`sovra:light-header:${header.height}:${header.stateRootHex}:${header.timestamp}`);
+    return verifyEd25519(pub, msg, sig);
+  } catch {
+    return false;
+  }
+}
+
+export function verifyMerkleInclusionProof(proof: LightMerkleProof): boolean {
+  if (!proof || !proof.leafHex || !proof.rootHex || !Array.isArray(proof.siblings)) {
+    return false;
+  }
+  try {
+    let current: Uint8Array = hexToBytes(proof.leafHex.trim());
+    if (current.length !== 32) return false;
+    for (const sib of proof.siblings) {
+      const sibBytes = hexToBytes(String(sib.hashHex || '').trim());
+      if (sibBytes.length !== 32) return false;
+      const combined = new Uint8Array(64);
+      if (sib.position === 'left') {
+        combined.set(sibBytes, 0);
+        combined.set(current, 32);
+      } else {
+        combined.set(current, 0);
+        combined.set(sibBytes, 32);
+      }
+      current = sha256(combined);
+    }
+    return bytesToHex(current).toLowerCase() === proof.rootHex.trim().toLowerCase();
+  } catch {
+    return false;
+  }
+}
 
 export interface BlindWakeupSignal {
   readonly channelId: string;
@@ -25,6 +86,8 @@ export interface LightSyncResult {
   readonly bytesReceived: number;
   readonly durationMs: number;
   readonly cursorTimestamp: number;
+  readonly verifiedHeader?: LightSignedBlockHeader | undefined;
+  readonly verifiedStateRoot?: string | undefined;
 }
 
 export type NetworkType = 'wifi' | 'cellular_unmetered' | 'cellular_metered' | 'unknown';
@@ -69,6 +132,7 @@ export interface LightClientConfig {
   readonly deviceKey: SovraDeviceKey;
   readonly binding?: PeerIdentityBinding | undefined;
   readonly preferredRelayMultiaddrs?: readonly string[] | undefined;
+  readonly trustedValidatorPublicKeysHex?: readonly string[] | undefined;
   /**
    * Pluggable transport fetcher function to perform the authenticated request/response
    * delta pull against a target relay or full node.
@@ -76,7 +140,12 @@ export interface LightClientConfig {
   readonly syncTransportFn?: (
     relayAddr: string,
     options: LightSyncOptions,
-  ) => Promise<{ events: SovraEvent[]; bytesTransferred: number }>;
+  ) => Promise<{
+    events: SovraEvent[];
+    bytesTransferred: number;
+    header?: LightSignedBlockHeader | undefined;
+    merkleProof?: LightMerkleProof | undefined;
+  }>;
 }
 
 export interface DynamicBudgetInputs {
@@ -145,8 +214,14 @@ export class SovraLightClient {
 
   private _state: LightClientState = 'sleeping';
   private preferredRelays: string[];
+  private trustedValidatorPublicKeysHex: readonly string[];
   private syncTransportFn?: (
-    (relayAddr: string, options: LightSyncOptions) => Promise<{ events: SovraEvent[]; bytesTransferred: number }>
+    (relayAddr: string, options: LightSyncOptions) => Promise<{
+      events: SovraEvent[];
+      bytesTransferred: number;
+      header?: LightSignedBlockHeader | undefined;
+      merkleProof?: LightMerkleProof | undefined;
+    }>
   ) | undefined;
 
   private totalSyncs = 0;
@@ -162,6 +237,7 @@ export class SovraLightClient {
     };
     this.binding = config.binding;
     this.preferredRelays = [...(config.preferredRelayMultiaddrs ?? [])];
+    this.trustedValidatorPublicKeysHex = [...(config.trustedValidatorPublicKeysHex ?? [])];
     this.syncTransportFn = config.syncTransportFn;
   }
 
@@ -200,6 +276,12 @@ export class SovraLightClient {
       );
     }
 
+    if (!this.syncTransportFn) {
+      return err(
+        new PeerConnectionError('Light client sync requires a real syncTransportFn network transport (simulated sync disabled)'),
+      );
+    }
+
     const startTime = Date.now();
     this.totalSleepTimeMs += startTime - this.lastSleepStarted;
     this._state = 'connecting';
@@ -207,16 +289,41 @@ export class SovraLightClient {
     try {
       this._state = 'syncing';
 
-      let events: SovraEvent[] = [];
-      let bytesReceived = 0;
+      const res = await this.syncTransportFn(relayAddr, options);
+      const events: SovraEvent[] = res.events;
+      const bytesReceived = res.bytesTransferred;
 
-      if (this.syncTransportFn) {
-        const res = await this.syncTransportFn(relayAddr, options);
-        events = res.events;
-        bytesReceived = res.bytesTransferred;
-      } else {
-        // Default simulated lightweight sync transport
-        bytesReceived = 128; // minimal ping/pong overhead
+      if (this.trustedValidatorPublicKeysHex.length > 0) {
+        if (!res.header) {
+          this.enterDeepSleep();
+          return err(
+            new PeerConnectionError('Light client sync rejected: missing signed validator block header'),
+          );
+        }
+        if (!verifySignedBlockHeader(res.header, this.trustedValidatorPublicKeysHex)) {
+          this.enterDeepSleep();
+          return err(
+            new PeerConnectionError('Light client sync rejected: untrusted or invalid Ed25519 block header signature'),
+          );
+        }
+      }
+
+      if (res.merkleProof) {
+        if (!verifyMerkleInclusionProof(res.merkleProof)) {
+          this.enterDeepSleep();
+          return err(
+            new PeerConnectionError('Light client sync rejected: invalid SHA-256 Merkle inclusion proof'),
+          );
+        }
+        if (
+          res.header &&
+          res.merkleProof.rootHex.trim().toLowerCase() !== res.header.stateRootHex.trim().toLowerCase()
+        ) {
+          this.enterDeepSleep();
+          return err(
+            new PeerConnectionError('Light client sync rejected: Merkle root mismatches signed header stateRootHex'),
+          );
+        }
       }
 
       const durationMs = Date.now() - startTime;
@@ -234,6 +341,7 @@ export class SovraLightClient {
         bytesReceived,
         durationMs,
         cursorTimestamp: latestTimestamp,
+        ...(res.header ? { verifiedHeader: res.header, verifiedStateRoot: res.header.stateRootHex } : {}),
       });
     } catch (e) {
       this.enterDeepSleep();

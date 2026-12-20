@@ -2,6 +2,8 @@ package privval
 
 import (
 	"bufio"
+	"crypto/hmac"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -12,6 +14,25 @@ import (
 	"sync"
 )
 
+const maxPrivvalRequestBytes = 256 * 1024
+
+func readPrivvalLine(reader *bufio.Reader, maxBytes int) ([]byte, error) {
+	var buf []byte
+	for {
+		chunk, err := reader.ReadSlice('\n')
+		buf = append(buf, chunk...)
+		if len(buf) > maxBytes {
+			return nil, fmt.Errorf("request frame exceeds maximum allowed size")
+		}
+		if err == nil {
+			return buf, nil
+		}
+		if err != bufio.ErrBufferFull {
+			return nil, err
+		}
+	}
+}
+
 // SignerServer is a standalone daemon running the PrivValidator socket protocol
 type SignerServer struct {
 	listenAddr string
@@ -19,6 +40,8 @@ type SignerServer struct {
 	hsm        HSMBackend
 	state      *LastSignedState
 	stateFile  string
+	authToken  string
+	tlsConfig  *tls.Config
 	mu         sync.Mutex
 	stopCh     chan struct{}
 	stopped    bool
@@ -30,8 +53,21 @@ func NewSignerServer(listenAddr string, hsm HSMBackend, stateFile string) *Signe
 		hsm:        hsm,
 		state:      NewLastSignedState(),
 		stateFile:  stateFile,
+		authToken:  strings.TrimSpace(os.Getenv("SOVRA_PRIVVAL_AUTH_TOKEN")),
 		stopCh:     make(chan struct{}),
 	}
+}
+
+func (s *SignerServer) SetTLSConfig(cfg *tls.Config) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tlsConfig = cfg
+}
+
+func (s *SignerServer) SetAuthToken(token string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.authToken = strings.TrimSpace(token)
 }
 
 func (s *SignerServer) Start() error {
@@ -53,17 +89,36 @@ func (s *SignerServer) Start() error {
 
 	network := "tcp"
 	addr := s.listenAddr
+	useTLS := s.tlsConfig != nil
 	if strings.HasPrefix(addr, "unix://") {
 		network = "unix"
 		addr = strings.TrimPrefix(addr, "unix://")
 		_ = os.Remove(addr)
+	} else if strings.HasPrefix(addr, "tls://") {
+		useTLS = true
+		addr = strings.TrimPrefix(addr, "tls://")
 	} else if strings.HasPrefix(addr, "tcp://") {
 		addr = strings.TrimPrefix(addr, "tcp://")
+	}
+
+	if IsPrivvalTLSRequired() && !useTLS && !IsLoopbackSocketAddr(s.listenAddr) {
+		return fmt.Errorf("security error: TLS is required for non-loopback privval listener %s (configure tls:// and SOVRA_PRIVVAL_TLS_CERT/KEY)", s.listenAddr)
 	}
 
 	listener, err := net.Listen(network, addr)
 	if err != nil {
 		return fmt.Errorf("failed to bind privval socket on %s: %w", s.listenAddr, err)
+	}
+	if useTLS {
+		tlsCfg := s.tlsConfig
+		if tlsCfg == nil {
+			tlsCfg, err = LoadServerTLSFromEnv(strings.HasPrefix(s.listenAddr, "tls://"))
+			if err != nil {
+				_ = listener.Close()
+				return fmt.Errorf("privval TLS configuration failed: %w", err)
+			}
+		}
+		listener = tls.NewListener(listener, tlsCfg)
 	}
 	s.listener = listener
 
@@ -114,11 +169,14 @@ func (s *SignerServer) acceptLoop() {
 
 func (s *SignerServer) handleConnection(conn net.Conn) {
 	defer conn.Close()
-	reader := bufio.NewReader(conn)
+	reader := bufio.NewReaderSize(conn, 16*1024)
 
 	for {
-		line, err := reader.ReadBytes('\n')
+		line, err := readPrivvalLine(reader, maxPrivvalRequestBytes)
 		if err != nil {
+			if strings.Contains(err.Error(), "exceeds maximum allowed size") {
+				s.sendResponse(conn, SocketResponse{Success: false, Error: err.Error()})
+			}
 			return
 		}
 
@@ -134,6 +192,13 @@ func (s *SignerServer) handleConnection(conn net.Conn) {
 }
 
 func (s *SignerServer) processRequest(req SocketRequest) SocketResponse {
+	s.mu.Lock()
+	requiredToken := s.authToken
+	s.mu.Unlock()
+	if requiredToken != "" && !hmac.Equal([]byte(req.AuthToken), []byte(requiredToken)) {
+		return SocketResponse{Success: false, Error: "unauthorized: invalid or missing privval auth token"}
+	}
+
 	switch req.Type {
 	case "ping":
 		return SocketResponse{Success: true, HSMType: s.hsm.GetHSMType()}

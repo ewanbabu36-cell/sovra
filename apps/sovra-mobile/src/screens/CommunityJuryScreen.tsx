@@ -26,40 +26,25 @@ export interface CommunityJuryScreenProps {
 }
 
 export function CommunityJuryScreen({ onClose }: CommunityJuryScreenProps): React.JSX.Element {
-  const [activeCases, setActiveCases] = useState<DisputeCase[]>([
-    {
-      id: 'disp_2026_01',
-      targetType: 'Public Mesh Dispatch',
-      reportedHandle: '@david_p2p',
-      reason: 'Misinformation & Manipulated Media',
-      evidenceSummary: 'Video alleges simulated zero-knowledge proof failure on testnet without reproduction steps.',
-      authorDefense: 'Provided full reproducible shell command trace in public repository issue #402. Not manipulated.',
-      hoursRemaining: 18,
-      votesKeep: 142,
-      votesRemove: 38,
-    },
-    {
-      id: 'disp_2026_02',
-      targetType: 'Channel Broadcast',
-      reportedHandle: '@defi_alpha',
-      reason: 'Spam, Bots & Coordinated Inauthentic Behavior',
-      evidenceSummary: 'Repetitive broadcast loops detected across 4 relays within 10 minutes.',
-      authorDefense: 'Automated script glitch during mesh relay upgrade. Fixed in v2.4.',
-      hoursRemaining: 9,
-      votesKeep: 85,
-      votesRemove: 110,
-    },
-  ]);
+  const [activeCases, setActiveCases] = useState<DisputeCase[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
 
   useEffect(() => {
     let mounted = true;
     const fetchCases = async () => {
+      setIsLoading(true);
+      setLoadError(null);
       try {
         const res = await fetch(`${getApiBaseUrl()}/api/moderation/cases`);
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status} loading community jury docket`);
+        }
         const data = await res.json();
-        if (mounted && data && data.ok && Array.isArray(data.cases) && data.cases.length > 0) {
-          setActiveCases(data.cases.map((c: any) => ({
+        if (mounted) {
+          const rawCases = data && data.ok && Array.isArray(data.cases) ? data.cases : [];
+          setActiveCases(rawCases.map((c: any) => ({
             id: c.caseId || c.id,
             targetType: c.targetType || 'Content Violation',
             reportedHandle: c.reportedHandle || '@peer',
@@ -71,13 +56,21 @@ export function CommunityJuryScreen({ onClose }: CommunityJuryScreenProps): Reac
             votesRemove: c.votesRemove || 0,
           })));
         }
-      } catch (_) {}
+      } catch (err: any) {
+        if (mounted) {
+          setLoadError(err?.message || 'Unable to reach sovereign moderation node');
+          setActiveCases([]);
+        }
+      } finally {
+        if (mounted) setIsLoading(false);
+      }
     };
     fetchCases();
     return () => { mounted = false; };
   }, []);
 
   const handleVote = async (caseId: string, choice: 'keep' | 'remove') => {
+    const previous = activeCases;
     setActiveCases((prev) =>
       prev.map((c) => {
         if (c.id === caseId) {
@@ -91,14 +84,22 @@ export function CommunityJuryScreen({ onClose }: CommunityJuryScreenProps): Reac
         return c;
       })
     );
-    setFeedbackMsg(`⚖️ Anonymous quadratic vote cast: ${choice === 'keep' ? 'Preserve Content' : 'Quarantine Content'}`);
     try {
-      await fetch(`${getApiBaseUrl()}/api/jury/vote`, {
+      const res = await fetch(`${getApiBaseUrl()}/api/jury/vote`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ballotId: caseId, vote: choice, weight: 1 }),
       });
-    } catch (_) {}
+      if (!res.ok) {
+        setActiveCases(previous);
+        setFeedbackMsg(`⚠️ Ballot submission rejected (HTTP ${res.status})`);
+      } else {
+        setFeedbackMsg(`⚖️ Anonymous quadratic vote cast: ${choice === 'keep' ? 'Preserve Content' : 'Quarantine Content'}`);
+      }
+    } catch (_) {
+      setActiveCases(previous);
+      setFeedbackMsg('⚠️ Network error submitting community ballot');
+    }
     setTimeout(() => setFeedbackMsg(null), 3000);
   };
 
@@ -201,6 +202,21 @@ export function CommunityJuryScreen({ onClose }: CommunityJuryScreenProps): Reac
 
         {/* Dispute Cases */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {isLoading && (
+            <div style={{ textAlign: 'center', color: '#94a3b8', fontSize: '0.8rem', padding: '18px 0' }}>
+              Loading live community jury cases...
+            </div>
+          )}
+          {!isLoading && loadError && (
+            <div style={{ backgroundColor: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: 12, padding: 12, color: '#f87171', fontSize: '0.78rem' }}>
+              {loadError}
+            </div>
+          )}
+          {!isLoading && !loadError && activeCases.length === 0 && (
+            <div style={{ textAlign: 'center', color: '#94a3b8', fontSize: '0.8rem', padding: '18px 0' }}>
+              No active moderation disputes on this node.
+            </div>
+          )}
           {activeCases.map((cs) => (
             <div
               key={cs.id}

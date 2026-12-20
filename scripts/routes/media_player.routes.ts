@@ -10,6 +10,7 @@ import http from 'node:http';
 import https from 'node:https';
 import dns from 'node:dns';
 import net from 'node:net';
+import { buildCorsHeaders } from './route-security.ts';
 
 export function isPrivateOrReservedIp(ip: string): boolean {
   if (!ip) return true;
@@ -173,11 +174,31 @@ export async function handleMediaPlayerRoutes(ctx: MediaPlayerContext): Promise<
           }
         }
 
+        const upstreamContentType = String(proxyRes.headers['content-type'] || '').toLowerCase();
+        const isSafeMediaMime =
+          !upstreamContentType ||
+          upstreamContentType.startsWith('video/') ||
+          upstreamContentType.startsWith('audio/') ||
+          (upstreamContentType.startsWith('image/') && !upstreamContentType.includes('svg')) ||
+          upstreamContentType.includes('mpegurl') ||
+          upstreamContentType.includes('dash+xml') ||
+          upstreamContentType.startsWith('application/octet-stream');
+        if (!isSafeMediaMime) {
+          proxyRes.resume();
+          res.writeHead(415, {
+            'Content-Type': 'application/json',
+            'X-Content-Type-Options': 'nosniff',
+          });
+          res.end(JSON.stringify({ ok: false, error: 'Unsupported media Content-Type from upstream host' }));
+          return;
+        }
+
         const responseHeaders: Record<string, string | string[] | undefined> = {
           'Access-Control-Allow-Origin': '*',
           'Access-Control-Allow-Methods': 'GET, OPTIONS',
           'Access-Control-Allow-Headers': 'Range, Content-Type',
           'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges',
+          'X-Content-Type-Options': 'nosniff',
           'Accept-Ranges': 'bytes',
           'Cache-Control': 'public, max-age=3600',
         };
@@ -272,7 +293,7 @@ export async function handleMediaPlayerRoutes(ctx: MediaPlayerContext): Promise<
 
     res.writeHead(200, {
       'Content-Type': 'application/json',
-      'Access-Control-Allow-Origin': '*',
+      ...buildCorsHeaders(req, 'GET, OPTIONS'),
     });
     res.end(JSON.stringify({ ok: true, samples }));
     return true;

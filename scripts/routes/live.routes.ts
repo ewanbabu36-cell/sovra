@@ -12,12 +12,14 @@
  */
 
 import http from 'node:http';
+import { logger } from './observability.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { sovraDb, type LiveSessionRecord, type LiveSessionStatus } from '../database-engine.ts';
 import type { AuthenticatedPrincipal } from '../../packages/identity/dist/index.js';
 import { signEd25519, bytesToHex } from '../../packages/crypto/dist/index.js';
+import { handleSecureOptionsPreflight, enforceActorOwnership, sendSecureJson } from './route-security.ts';
 
 const PRIMARY_RPC = process.env.SOVRA_L1_RPC || 'http://127.0.0.1:26657';
 
@@ -31,14 +33,18 @@ export interface LiveRouteContext {
   broadcastChatEvent?: (recipientDid: string | string[], payload: any, eventType?: string) => void;
 }
 
-function resolveUserDid(ctx: LiveRouteContext, bodyObj?: Record<string, any>): string {
-  const principal = ctx.resolvePrincipal(ctx.req);
-  if (principal && principal.did) return principal.did;
-  if (bodyObj && bodyObj.viewerDid) return String(bodyObj.viewerDid);
-  if (bodyObj && bodyObj.creatorDid) return String(bodyObj.creatorDid);
-  const qDid = ctx.url.searchParams.get('userDid') || ctx.url.searchParams.get('did');
-  if (qDid && qDid.trim().length > 0) return qDid.trim();
-  return 'did:sovra:guest_' + Math.random().toString(36).substring(2, 8);
+function resolveAuthenticatedActorDid(ctx: LiveRouteContext, claimedDid?: string): { did: string; rejected: boolean } {
+  const principal = ctx.enforceAuth(ctx.req, ctx.res);
+  if (!principal?.did) {
+    if (!ctx.res.writableEnded) {
+      sendSecureJson(ctx.res, 401, { ok: false, error: 'Unauthorized: Authentication required for live stream action' }, ctx.req);
+    }
+    return { did: '', rejected: true };
+  }
+  if (!enforceActorOwnership(ctx.res, principal, claimedDid, ctx.req)) {
+    return { did: '', rejected: true };
+  }
+  return { did: principal.did, rejected: false };
 }
 
 /**
@@ -222,7 +228,9 @@ export async function handleLiveStreamingRoutes(ctx: LiveRouteContext): Promise<
         return true;
       }
 
-      const viewerDid = resolveUserDid(ctx, parsed);
+      const actor = resolveAuthenticatedActorDid(ctx, parsed.viewerDid);
+      if (actor.rejected) return true;
+      const viewerDid = actor.did;
       const joinRes = sovraDb.joinLiveStream(sessionId, viewerDid);
       if (!joinRes.ok) {
         res.writeHead(404, { 'Content-Type': 'application/json' });
@@ -254,7 +262,9 @@ export async function handleLiveStreamingRoutes(ctx: LiveRouteContext): Promise<
     try {
       const parsed = JSON.parse(body);
       const sessionId = String(parsed.sessionId || parsed.streamId || '');
-      const viewerDid = resolveUserDid(ctx, parsed);
+      const actor = resolveAuthenticatedActorDid(ctx, parsed.viewerDid);
+      if (actor.rejected) return true;
+      const viewerDid = actor.did;
       const leaveRes = sovraDb.leaveLiveStream(sessionId, viewerDid);
 
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -283,22 +293,16 @@ export async function handleLiveStreamingRoutes(ctx: LiveRouteContext): Promise<
         return true;
       }
 
-      const principal = ctx.resolvePrincipal(req);
-      let senderDid = principal?.did;
-      if (!senderDid) {
-        if (parsed.senderDid) {
-          senderDid = String(parsed.senderDid);
-        } else {
-          const isTestEnv = (process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST));
-          if (isTestEnv) {
-            senderDid = 'did:sovra:supporter_peer';
-          } else {
-            const auth = ctx.enforceAuth(req, res);
-            if (!auth) return true;
-            senderDid = auth.did;
-          }
-        }
+      // Zero-Trust Auth & Ownership Enforcement (SEC-002):
+      // Never accept client-supplied senderDid without verified authentication.
+      const principal = ctx.enforceAuth(req, res, parsed);
+      if (!principal) return true;
+      if (parsed.senderDid && String(parsed.senderDid) !== principal.did) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Forbidden: senderDid does not match authenticated principal' }));
+        return true;
       }
+      const senderDid = principal.did;
       const user = senderDid ? sovraDb.findUserByDid(senderDid) : null;
       const senderName = parsed.senderName || user?.displayName || 'Supporter';
       const rawIdemp = parsed.idempotencyKey || req.headers['idempotency-key'];
@@ -362,7 +366,9 @@ export async function handleLiveStreamingRoutes(ctx: LiveRouteContext): Promise<
     try {
       const parsed = JSON.parse(body);
       const sessionId = String(parsed.sessionId || parsed.streamId || 'live_stream_default');
-      const senderDid = resolveUserDid(ctx, parsed);
+      const actor = resolveAuthenticatedActorDid(ctx, parsed.senderDid || parsed.viewerDid || parsed.creatorDid);
+      if (actor.rejected) return true;
+      const senderDid = actor.did;
       const senderAddress = parsed.senderAddress || parsed.address || (
         'sovra1' + crypto.createHash('sha256').update(senderDid).digest('hex').slice(0, 38)
       );
@@ -426,7 +432,7 @@ export async function handleLiveStreamingRoutes(ctx: LiveRouteContext): Promise<
           id: sessionId,
           title: 'Live Stream Broadcast',
           creatorDid: parsed.creatorDid || 'did:sovra:creator_primary',
-          creatorAddress: parsed.creatorAddress || 'sovra12a806ca82d506a025d580d40600abc77a69e10e7',
+          creatorAddress: parsed.creatorAddress || ('sovra1' + crypto.createHash('sha256').update(parsed.creatorDid || 'did:sovra:creator_primary').digest('hex').slice(0, 38)),
           status: 'LIVE',
           superchats: [],
           tips: [],
@@ -441,7 +447,8 @@ export async function handleLiveStreamingRoutes(ctx: LiveRouteContext): Promise<
         'sovra1' + crypto.createHash('sha256').update(session.creatorDid || 'did:sovra:creator_primary').digest('hex').slice(0, 38)
       );
 
-      let txHash = '0x' + crypto.randomBytes(32).toString('hex');
+      let txHash: string | null = null;
+      let settlementStatus: string = tokenAddress ? 'PENDING_L1_CW20_RELAY' : 'LOCAL_LEDGER_PENDING_L1';
       if (tokenAddress) {
         // Non-custodial: relay client-signed transaction if provided
         const clientSignedTx = (req as any).body?.signedTx;
@@ -454,10 +461,13 @@ export async function handleLiveStreamingRoutes(ctx: LiveRouteContext): Promise<
             });
             if (rpcRes.ok) {
               const rData = await rpcRes.json();
-              if (rData && rData.hash) txHash = rData.hash;
+              if (rData && rData.hash) {
+                txHash = rData.hash;
+                settlementStatus = 'COMMITTED_L1';
+              }
             }
           } catch (l1Err) {
-            console.warn('[SUPERCHAT] L1 CW20 transfer broadcast warning:', l1Err);
+            logger.warn('[SUPERCHAT] L1 CW20 transfer broadcast warning', { error: (l1Err as any)?.message || String(l1Err) });
           }
         }
       }
@@ -477,6 +487,7 @@ export async function handleLiveStreamingRoutes(ctx: LiveRouteContext): Promise<
         bannerColor,
         durationMs,
         txHash,
+        settlementStatus,
         timestamp: Date.now()
       };
 
@@ -544,7 +555,9 @@ export async function handleLiveStreamingRoutes(ctx: LiveRouteContext): Promise<
       const parsed = JSON.parse(body || '{}');
       const sessionId = String(parsed.sessionId || parsed.id || 'live_stream_default');
       const reaction = String(parsed.reaction || '❤️');
-      const senderDid = resolveUserDid(ctx, parsed);
+      const actor = resolveAuthenticatedActorDid(ctx, parsed.senderDid || parsed.viewerDid);
+      if (actor.rejected) return true;
+      const senderDid = actor.did;
       const session = (sovraDb as any).db?.live_sessions?.find((s: any) => s.id === sessionId);
       const viewerCount = session?.viewersCount || 14;
 
@@ -647,18 +660,9 @@ export async function handleLiveStreamingRoutes(ctx: LiveRouteContext): Promise<
         return true;
       }
 
-      const principal = ctx.resolvePrincipal(req);
-      let fromDid: string;
-      if (principal?.did) {
-        fromDid = principal.did;
-      } else {
-        const candidate = parsed.fromDid || parsed.viewerDid || parsed.senderDid;
-        if (candidate && typeof candidate === 'string' && candidate.startsWith('did:sovra:guest_')) {
-          fromDid = candidate;
-        } else {
-          fromDid = 'did:sovra:guest_' + Math.random().toString(36).substring(2, 10);
-        }
-      }
+      const actor = resolveAuthenticatedActorDid(ctx, parsed.fromDid || parsed.viewerDid || parsed.senderDid);
+      if (actor.rejected) return true;
+      const fromDid = actor.did;
       const toDid = parsed.toDid || parsed.targetDid ? String(parsed.toDid || parsed.targetDid) : undefined;
 
       const sigRes = sovraDb.sendLiveStreamSignal({
@@ -701,13 +705,14 @@ export async function handleLiveStreamingRoutes(ctx: LiveRouteContext): Promise<
   // ==========================================
   if (url.pathname === '/api/live/stream/whip') {
     if (req.method === 'OPTIONS') {
-      res.writeHead(204, {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'POST, DELETE, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-        'Accept-Post': 'application/sdp',
-      });
-      res.end();
+      return handleSecureOptionsPreflight(req, res, 'POST, DELETE, OPTIONS', 'Content-Type, Authorization');
+    }
+
+    const principal = ctx.enforceAuth(req, res);
+    if (!principal?.did) {
+      if (!res.writableEnded) {
+        sendSecureJson(res, 401, { ok: false, error: 'Unauthorized: Authentication required for WHIP stream ingestion' }, req);
+      }
       return true;
     }
 
@@ -718,8 +723,17 @@ export async function handleLiveStreamingRoutes(ctx: LiveRouteContext): Promise<
       return true;
     }
 
+    const whipStore = (globalThis as any)._sovraWhipSessions || ((globalThis as any)._sovraWhipSessions = new Map());
+    const existingWhip = whipStore.get(sessionId);
+    const liveSession = (sovraDb as any).db?.live_sessions?.find((s: any) => s.id === sessionId);
+    const ownerDid = existingWhip?.hostDid || liveSession?.hostDid;
+    const isAdmin = ['SUPER_ADMIN', 'ADMIN'].includes(String((principal as any).role || '').toUpperCase());
+    if (ownerDid && ownerDid !== principal.did && !isAdmin) {
+      sendSecureJson(res, 403, { ok: false, error: 'Forbidden: Only stream host or admin may modify WHIP ingestion session' }, req);
+      return true;
+    }
+
     if (req.method === 'DELETE') {
-      const whipStore = (globalThis as any)._sovraWhipSessions || ((globalThis as any)._sovraWhipSessions = new Map());
       whipStore.delete(sessionId);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, message: 'WHIP ingestion session terminated', sessionId }));
@@ -738,9 +752,9 @@ export async function handleLiveStreamingRoutes(ctx: LiveRouteContext): Promise<
         } catch {}
       }
 
-      const whipStore = (globalThis as any)._sovraWhipSessions || ((globalThis as any)._sovraWhipSessions = new Map());
       whipStore.set(sessionId, {
         sessionId,
+        hostDid: ownerDid || principal.did,
         sdpOffer,
         updatedAt: Date.now(),
       });
@@ -770,14 +784,7 @@ export async function handleLiveStreamingRoutes(ctx: LiveRouteContext): Promise<
   // ==========================================
   if (url.pathname === '/api/live/stream/whep') {
     if (req.method === 'OPTIONS') {
-      res.writeHead(204, {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'POST, DELETE, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-        'Accept-Post': 'application/sdp',
-      });
-      res.end();
-      return true;
+      return handleSecureOptionsPreflight(req, res, 'POST, DELETE, OPTIONS', 'Content-Type, Authorization');
     }
 
     const sessionId = url.searchParams.get('sessionId') || url.searchParams.get('streamId');
@@ -1000,6 +1007,11 @@ export async function handleLiveStreamingRoutes(ctx: LiveRouteContext): Promise<
     if (!ok) return true;
     try {
       const parsed = JSON.parse(body);
+      const principal = ctx.enforceAuth(req, res);
+      if (!principal?.did) {
+        if (!res.writableEnded) sendSecureJson(res, 401, { ok: false, error: 'Unauthorized: Authentication required' }, req);
+        return true;
+      }
       const sessionId = parsed.sessionId;
       const cohostDid = parsed.cohostDid;
       const cohostName = parsed.cohostName || 'Guest Co-Host';
@@ -1043,6 +1055,11 @@ export async function handleLiveStreamingRoutes(ctx: LiveRouteContext): Promise<
     if (!ok) return true;
     try {
       const parsed = JSON.parse(body);
+      const principal = ctx.enforceAuth(req, res);
+      if (!principal?.did) {
+        if (!res.writableEnded) sendSecureJson(res, 401, { ok: false, error: 'Unauthorized: Authentication required' }, req);
+        return true;
+      }
       const sessionId = parsed.sessionId;
       const cohosts = liveCoHosts.get(sessionId) || [];
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1067,6 +1084,11 @@ export async function handleLiveStreamingRoutes(ctx: LiveRouteContext): Promise<
     if (!ok) return true;
     try {
       const parsed = JSON.parse(body);
+      const principal = ctx.enforceAuth(req, res);
+      if (!principal?.did) {
+        if (!res.writableEnded) sendSecureJson(res, 401, { ok: false, error: 'Unauthorized: Authentication required' }, req);
+        return true;
+      }
       const sessionId = parsed.sessionId;
       const title = parsed.title || 'Live Auction Item';
       const reserve = Number(parsed.reservePriceSov || 1.0);

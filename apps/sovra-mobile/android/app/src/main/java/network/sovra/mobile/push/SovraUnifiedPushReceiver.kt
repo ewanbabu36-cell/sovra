@@ -28,6 +28,7 @@ object SovraUnifiedPushHub {
     private const val PREFS_NAME = "sovra_unifiedpush_prefs"
     private const val KEY_LAST_ENDPOINT = "last_endpoint"
     private const val KEY_LAST_TOKEN = "last_token"
+    private const val KEY_EXPECTED_TOKENS = "expected_tokens"
     const val WAKEUP_CHANNEL_ID = "sovra_unifiedpush_wakeup"
 
     private var activityRef: WeakReference<Activity>? = null
@@ -36,6 +37,33 @@ object SovraUnifiedPushHub {
     fun attachUi(activity: Activity, webView: WebView) {
         activityRef = WeakReference(activity)
         webViewRef = WeakReference(webView)
+    }
+
+    fun registerExpectedToken(context: Context, token: String) {
+        if (token.isBlank()) return
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val current = prefs.getStringSet(KEY_EXPECTED_TOKENS, emptySet())?.toMutableSet() ?: mutableSetOf()
+        current.add(token)
+        prefs.edit().putStringSet(KEY_EXPECTED_TOKENS, current).apply()
+    }
+
+    fun isExpectedToken(context: Context, token: String): Boolean {
+        if (token.isBlank()) return false
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val expected = prefs.getStringSet(KEY_EXPECTED_TOKENS, emptySet()) ?: emptySet()
+        // Fail closed once at least one instance token has been registered
+        return expected.isNotEmpty() && expected.contains(token)
+    }
+
+    fun isSafeEndpointUrl(endpoint: String): Boolean {
+        return try {
+            val u = java.net.URL(endpoint)
+            val proto = u.protocol.lowercase()
+            val host = u.host.lowercase()
+            proto == "https" || (proto == "http" && (host == "localhost" || host == "127.0.0.1" || host == "::1"))
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun saveEndpoint(context: Context, endpoint: String, token: String) {
@@ -67,10 +95,11 @@ object SovraUnifiedPushHub {
     fun emitDomEvent(eventName: String, detail: JSONObject): Boolean {
         val act = activityRef?.get() ?: return false
         val wv = webViewRef?.get() ?: return false
-        val payload = detail.toString()
+        val safeEventLiteral = JSONObject.quote(eventName)
+        val safeJsonLiteral = JSONObject.quote(detail.toString())
         act.runOnUiThread {
             wv.evaluateJavascript(
-                "window.dispatchEvent(new CustomEvent('$eventName', { detail: $payload }));",
+                "window.dispatchEvent(new CustomEvent($safeEventLiteral, { detail: JSON.parse($safeJsonLiteral) }));",
                 null
             )
         }
@@ -88,11 +117,16 @@ class SovraUnifiedPushReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
-        val token = intent.getStringExtra("token") ?: "default"
+        val token = intent.getStringExtra("token") ?: return
+        // Reject unauthenticated/unrecognized broadcast intents from rogue apps
+        if (!SovraUnifiedPushHub.isExpectedToken(context, token)) {
+            return
+        }
 
         when (action) {
             ACTION_NEW_ENDPOINT -> {
                 val endpoint = intent.getStringExtra("endpoint") ?: return
+                if (!SovraUnifiedPushHub.isSafeEndpointUrl(endpoint)) return
                 SovraUnifiedPushHub.saveEndpoint(context, endpoint, token)
                 SovraUnifiedPushHub.emitDomEvent(
                     "sovraUnifiedPushEndpoint",
@@ -204,12 +238,18 @@ class SovraUnifiedPushJsBridge(private val context: Context) {
     @JavascriptInterface
     fun registerDistributor(distributorPackage: String, instanceToken: String): Boolean {
         return try {
+            val effectiveToken = instanceToken.ifBlank {
+                val bytes = ByteArray(16)
+                java.security.SecureRandom().nextBytes(bytes)
+                bytes.joinToString("") { "%02x".format(it) }
+            }
+            SovraUnifiedPushHub.registerExpectedToken(context, effectiveToken)
             val intent = Intent("org.unifiedpush.android.distributor.REGISTER").apply {
                 if (distributorPackage.isNotBlank()) {
                     setPackage(distributorPackage)
                 }
                 putExtra("application", context.packageName)
-                putExtra("token", instanceToken.ifBlank { "sovra-default" })
+                putExtra("token", effectiveToken)
                 putStringArrayListExtra("features", arrayListOf("bytesMessage"))
             }
             context.sendBroadcast(intent)

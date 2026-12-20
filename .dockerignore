@@ -1,0 +1,40 @@
+# Version control & local artifacts
+.git
+.github
+.gitignore
+docs
+scratch
+reports
+*.md
+!README.md
+
+# Dependencies & caches
+node_modules
+**/node_modules
+**/.turbo
+.pnpm-store
+
+# Local state, databases, secrets & keys
+.sovra-storage-*
+**/.sovra-storage-*
+.sovra-fullnode
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.key
+*.pem
+*.jks
+*.p8
+.env
+.env.*
+docker/.env
+
+# Local dev testnet & mobile build caches
+chain/mytestnet
+apps/sovra-mobile/android/.gradle
+apps/sovra-mobile/android/app/build
+apps/sovra-mobile/android/local.properties
+**/*.tsbuildinfo
+**/*.js.map
+**/*.css.map

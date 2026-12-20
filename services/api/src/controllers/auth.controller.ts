@@ -11,6 +11,7 @@
 
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { ApiDurableStore, apiDurableStore } from '../storage/api-durable-store.js';
 
 export interface UserSession {
   did: string;
@@ -20,16 +21,68 @@ export interface UserSession {
   sessionToken: string;
   role: 'citizen' | 'creator' | 'admin' | 'guest';
   createdAt: number;
+  expiresAt?: number | undefined;
+}
+
+interface StoredCredentialUser {
+  did: string;
+  handle: string;
+  displayName: string;
+  avatar: string;
+  role: 'citizen' | 'creator' | 'admin' | 'guest';
+  pinHash?: string | undefined;
+  publicKey?: string | undefined;
+}
+
+const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+
+function hashSecretPin(pin: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(pin, salt, 32).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+function verifySecretPin(pin: string, storedHash: string): boolean {
+  const parts = storedHash.split(':');
+  if (parts.length !== 2) return false;
+  const [salt, hex] = parts;
+  if (!salt || !hex) return false;
+  try {
+    const actual = crypto.scryptSync(pin, salt, 32);
+    const expected = Buffer.from(hex, 'hex');
+    return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+  } catch {
+    return false;
+  }
 }
 
 export class AuthController {
-  private activeSessions = new Map<string, UserSession>();
+  private readonly store: ApiDurableStore;
 
-  constructor() {}
+  constructor(store?: ApiDurableStore) {
+    this.store = store || apiDurableStore;
+  }
 
   public getSession(token: string): UserSession | undefined {
     const cleanToken = token.startsWith('Bearer ') ? token.slice(7).trim() : token.trim();
-    return this.activeSessions.get(cleanToken);
+    const session = this.store.getSession(cleanToken);
+    if (!session) return undefined;
+    if (session.expiresAt && Date.now() > session.expiresAt) {
+      this.store.deleteSession(cleanToken);
+      return undefined;
+    }
+    return session;
+  }
+
+  public async getSessionAsync(token: string): Promise<UserSession | undefined> {
+    const cleanToken = token.startsWith('Bearer ') ? token.slice(7).trim() : token.trim();
+    const session = await this.store.getSessionAsync(cleanToken);
+    if (!session) return undefined;
+    if (session.expiresAt && Date.now() > session.expiresAt) {
+      await this.store.deleteSessionAsync(cleanToken);
+      return undefined;
+    }
+    return session;
   }
 
   /**
@@ -85,20 +138,40 @@ export class AuthController {
       }
 
       const cleanHandle = String(handle).toLowerCase().replace(/^@/, '').trim();
+      if (await this.store.getUserByHandleAsync(cleanHandle)) {
+        return this.sendJson(res, 409, { ok: false, error: 'Handle is already registered.' });
+      }
+      const rawPin = body.pin !== undefined ? String(body.pin).trim() : (body.password !== undefined ? String(body.password).trim() : '');
+      const pinHash = rawPin ? hashSecretPin(rawPin) : undefined;
+      const publicKey = typeof body.publicKey === 'string' && body.publicKey.trim() ? body.publicKey.trim() : undefined;
       const did = `did:sovra:${crypto.randomBytes(16).toString('hex')}`;
       const sessionToken = `sov_sess_${crypto.randomBytes(32).toString('hex')}`;
+
+      const avatar = body.avatar || `https://api.dicebear.com/7.x/identicon/svg?seed=${cleanHandle}`;
+      const displayNameClean = String(displayName).trim();
+      const storedUser: StoredCredentialUser = {
+        did,
+        handle: cleanHandle,
+        displayName: displayNameClean,
+        avatar,
+        role: 'citizen',
+        pinHash,
+        publicKey,
+      };
+      await this.store.saveUserAsync(storedUser);
 
       const session: UserSession = {
         did,
         handle: cleanHandle,
-        displayName: String(displayName).trim(),
-        avatar: body.avatar || `https://api.dicebear.com/7.x/identicon/svg?seed=${cleanHandle}`,
+        displayName: displayNameClean,
+        avatar,
         sessionToken,
         role: 'citizen',
         createdAt: Date.now(),
+        expiresAt: Date.now() + SESSION_TTL_MS,
       };
 
-      this.activeSessions.set(sessionToken, session);
+      await this.store.saveSessionAsync(session);
 
       this.sendJson(res, 201, {
         ok: true,
@@ -133,20 +206,35 @@ export class AuthController {
       }
 
       const cleanHandle = String(handle).toLowerCase().replace(/^@/, '').trim();
-      const did = `did:sovra:${crypto.createHash('sha256').update(cleanHandle).digest('hex').substring(0, 32)}`;
+      const existingUser = await this.store.getUserByHandleAsync(cleanHandle);
+      const suppliedPin = body.pin !== undefined ? String(body.pin).trim() : (body.password !== undefined ? String(body.password).trim() : '');
+
+      if (!existingUser) {
+        return this.sendJson(res, 401, { ok: false, error: 'Unauthorized: Unknown account or invalid credentials.' });
+      }
+      if (existingUser.pinHash) {
+        if (!suppliedPin || !verifySecretPin(suppliedPin, existingUser.pinHash)) {
+          return this.sendJson(res, 401, { ok: false, error: 'Unauthorized: Invalid credentials.' });
+        }
+      } else {
+        return this.sendJson(res, 401, { ok: false, error: 'Unauthorized: Password/PIN or cryptographic challenge verification required.' });
+      }
+
+      const did = existingUser?.did || `did:sovra:${crypto.createHash('sha256').update(cleanHandle).digest('hex').substring(0, 32)}`;
       const sessionToken = `sov_sess_${crypto.randomBytes(32).toString('hex')}`;
 
       const session: UserSession = {
         did,
         handle: cleanHandle,
-        displayName: cleanHandle.charAt(0).toUpperCase() + cleanHandle.slice(1),
-        avatar: `https://api.dicebear.com/7.x/identicon/svg?seed=${cleanHandle}`,
+        displayName: existingUser?.displayName || (cleanHandle.charAt(0).toUpperCase() + cleanHandle.slice(1)),
+        avatar: existingUser?.avatar || `https://api.dicebear.com/7.x/identicon/svg?seed=${cleanHandle}`,
         sessionToken,
-        role: 'citizen',
+        role: existingUser?.role || 'citizen',
         createdAt: Date.now(),
+        expiresAt: Date.now() + SESSION_TTL_MS,
       };
 
-      this.activeSessions.set(sessionToken, session);
+      await this.store.saveSessionAsync(session);
 
       this.sendJson(res, 200, {
         ok: true,
@@ -168,23 +256,25 @@ export class AuthController {
   /**
    * Retrieves authenticated profile.
    */
-  public handleGetMe(req: IncomingMessage, res: ServerResponse): void {
+  public async handleGetMe(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const authHeader = req.headers.authorization || '';
     const token = authHeader.replace(/^Bearer\s+/i, '').trim();
 
-    if (token && this.activeSessions.has(token)) {
-      const session = this.activeSessions.get(token)!;
-      return this.sendJson(res, 200, {
-        ok: true,
-        authenticated: true,
-        user: {
-          did: session.did,
-          handle: session.handle,
-          displayName: session.displayName,
-          avatar: session.avatar,
-          role: session.role,
-        },
-      });
+    if (token) {
+      const session = await this.getSessionAsync(token);
+      if (session) {
+        return this.sendJson(res, 200, {
+          ok: true,
+          authenticated: true,
+          user: {
+            did: session.did,
+            handle: session.handle,
+            displayName: session.displayName,
+            avatar: session.avatar,
+            role: session.role,
+          },
+        });
+      }
     }
 
     // Default guest session fallback
@@ -204,11 +294,11 @@ export class AuthController {
   /**
    * Handles user logout.
    */
-  public handleLogout(req: IncomingMessage, res: ServerResponse): void {
+  public async handleLogout(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const authHeader = req.headers.authorization || '';
     const token = authHeader.replace(/^Bearer\s+/i, '').trim();
     if (token) {
-      this.activeSessions.delete(token);
+      await this.store.deleteSessionAsync(token);
     }
     this.sendJson(res, 200, { ok: true, message: 'Logged out successfully.' });
   }

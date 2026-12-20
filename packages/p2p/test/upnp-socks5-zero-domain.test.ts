@@ -307,10 +307,27 @@ describe('Zero-Domain Home Router Auto-Port-Mapping (UPnP / NAT-PMP) & Tor .onio
     cleanups.push(() => new Promise<void>(r => upnpServer.close(() => r())));
 
     const mapper = new AutoPortMapper();
+    // SSRF guard: cloud metadata and default loopback are blocked without explicit test flag
+    const ssrfBlocked = await mapper.mapPort({
+      internalPort: 4512,
+      upnpLocationUrl: 'http://169.254.169.254/latest/meta-data',
+      timeoutMs: 300,
+      allowLoopbackForTesting: true,
+    });
+    expect(ssrfBlocked.ok).toBe(false);
+
+    const loopbackDefaultBlocked = await mapper.mapPort({
+      internalPort: 4512,
+      upnpLocationUrl: `http://127.0.0.1:${upnpPort}/rootDesc.xml`,
+      timeoutMs: 300,
+    });
+    expect(loopbackDefaultBlocked.ok).toBe(false);
+
     const lease = await mapper.mapPort({
       internalPort: 4512,
       upnpLocationUrl: `http://127.0.0.1:${upnpPort}/rootDesc.xml`,
       timeoutMs: 500,
+      allowLoopbackForTesting: true,
     });
     expect(lease.ok).toBe(true);
     if (lease.ok) {

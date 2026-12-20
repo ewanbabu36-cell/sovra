@@ -25,9 +25,9 @@ export interface SovereignHeroAnchorCardProps {
 }
 
 export function SovereignHeroAnchorCard({
-  balance = '450.50 SOV',
-  peerCount = 7,
-  rttMs = 12,
+  balance = '0.00 SOV',
+  peerCount = 0,
+  rttMs = 0,
   onSendSov,
   onScanQr,
   onGoLive,

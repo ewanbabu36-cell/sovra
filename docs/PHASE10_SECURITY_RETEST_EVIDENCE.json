@@ -1,0 +1,499 @@
+{
+  "generatedAt": "2026-12-17T09:03:42.808Z",
+  "sourceRun": "vitest run (post-final-edit full 397-file suite)",
+  "fullSuiteSummary": {
+    "success": true,
+    "numTotalTestFiles": 397,
+    "numPassedTestFiles": 397,
+    "numFailedTestFiles": 0,
+    "numTotalTests": 3379,
+    "numPassedTests": 3379,
+    "numFailedTests": 0
+  },
+  "securityAndAuditSubset": {
+    "filesCount": 68,
+    "passedFiles": 68,
+    "failedFiles": 0,
+    "totalAssertions": 727,
+    "passedAssertions": 727,
+    "failedAssertions": 0,
+    "files": [
+      {
+        "file": "tests/audit/pre_launch_adversarial_audit.test.ts",
+        "status": "passed",
+        "passed": 11,
+        "failed": 0,
+        "durationMs": 206
+      },
+      {
+        "file": "tests/audit/pre_launch_master_control_audit.test.ts",
+        "status": "passed",
+        "passed": 26,
+        "failed": 0,
+        "durationMs": 154
+      },
+      {
+        "file": "tests/audit/world_standard_flagship_audit.test.ts",
+        "status": "passed",
+        "passed": 7,
+        "failed": 0,
+        "durationMs": 17
+      },
+      {
+        "file": "tests/security/admin_user_creator_moderation.test.ts",
+        "status": "passed",
+        "passed": 22,
+        "failed": 0,
+        "durationMs": 773
+      },
+      {
+        "file": "tests/security/adversarial-auth-bypass-remediation.test.ts",
+        "status": "passed",
+        "passed": 16,
+        "failed": 0,
+        "durationMs": 1440
+      },
+      {
+        "file": "tests/security/adversarial-bola-idor-matrix.test.ts",
+        "status": "passed",
+        "passed": 17,
+        "failed": 0,
+        "durationMs": 714
+      },
+      {
+        "file": "tests/security/adversarial-database-modernization.test.ts",
+        "status": "passed",
+        "passed": 5,
+        "failed": 0,
+        "durationMs": 130
+      },
+      {
+        "file": "tests/security/adversarial-phase2-remediation.test.ts",
+        "status": "passed",
+        "passed": 19,
+        "failed": 0,
+        "durationMs": 3031
+      },
+      {
+        "file": "tests/security/adversarial-phase3-remediation.test.ts",
+        "status": "passed",
+        "passed": 17,
+        "failed": 0,
+        "durationMs": 1591
+      },
+      {
+        "file": "tests/security/adversarial-phase33-remediation.test.ts",
+        "status": "passed",
+        "passed": 19,
+        "failed": 0,
+        "durationMs": 1155
+      },
+      {
+        "file": "tests/security/adversarial-phase35-remediation.test.ts",
+        "status": "passed",
+        "passed": 14,
+        "failed": 0,
+        "durationMs": 404
+      },
+      {
+        "file": "tests/security/adversarial-phase36-remediation.test.ts",
+        "status": "passed",
+        "passed": 7,
+        "failed": 0,
+        "durationMs": 1305
+      },
+      {
+        "file": "tests/security/adversarial-phase38-remediation.test.ts",
+        "status": "passed",
+        "passed": 7,
+        "failed": 0,
+        "durationMs": 46
+      },
+      {
+        "file": "tests/security/adversarial-remediation-gate.test.ts",
+        "status": "passed",
+        "passed": 25,
+        "failed": 0,
+        "durationMs": 617
+      },
+      {
+        "file": "tests/security/dependency-boundaries.test.ts",
+        "status": "passed",
+        "passed": 7,
+        "failed": 0,
+        "durationMs": 73
+      },
+      {
+        "file": "tests/security/did_spoofing.test.ts",
+        "status": "passed",
+        "passed": 17,
+        "failed": 0,
+        "durationMs": 308
+      },
+      {
+        "file": "tests/security/eight_vulnerabilities_hardening.test.ts",
+        "status": "passed",
+        "passed": 8,
+        "failed": 0,
+        "durationMs": 63
+      },
+      {
+        "file": "tests/security/enterprise-architecture.test.ts",
+        "status": "passed",
+        "passed": 5,
+        "failed": 0,
+        "durationMs": 709
+      },
+      {
+        "file": "tests/security/full-security-hardening.test.ts",
+        "status": "passed",
+        "passed": 13,
+        "failed": 0,
+        "durationMs": 1222
+      },
+      {
+        "file": "tests/security/governance_p0_remediation.test.ts",
+        "status": "passed",
+        "passed": 32,
+        "failed": 0,
+        "durationMs": 284
+      },
+      {
+        "file": "tests/security/independent-bip39-audit.test.ts",
+        "status": "passed",
+        "passed": 8,
+        "failed": 0,
+        "durationMs": 435
+      },
+      {
+        "file": "tests/security/independent-hmac-audit.test.ts",
+        "status": "passed",
+        "passed": 9,
+        "failed": 0,
+        "durationMs": 912
+      },
+      {
+        "file": "tests/security/industry-phase-a-gate.test.ts",
+        "status": "passed",
+        "passed": 3,
+        "failed": 0,
+        "durationMs": 221
+      },
+      {
+        "file": "tests/security/industry-phase-b-gate.test.ts",
+        "status": "passed",
+        "passed": 4,
+        "failed": 0,
+        "durationMs": 57
+      },
+      {
+        "file": "tests/security/industry-phase-c-gate.test.ts",
+        "status": "passed",
+        "passed": 3,
+        "failed": 0,
+        "durationMs": 368
+      },
+      {
+        "file": "tests/security/industry-phase-d-gate.test.ts",
+        "status": "passed",
+        "passed": 4,
+        "failed": 0,
+        "durationMs": 100
+      },
+      {
+        "file": "tests/security/live-stream-security.test.ts",
+        "status": "passed",
+        "passed": 8,
+        "failed": 0,
+        "durationMs": 156
+      },
+      {
+        "file": "tests/security/master_zero_trust_certification.test.ts",
+        "status": "passed",
+        "passed": 9,
+        "failed": 0,
+        "durationMs": 1318
+      },
+      {
+        "file": "tests/security/p0-phase38-remediation.test.ts",
+        "status": "passed",
+        "passed": 15,
+        "failed": 0,
+        "durationMs": 1567
+      },
+      {
+        "file": "tests/security/p0-phase39-remediation.test.ts",
+        "status": "passed",
+        "passed": 13,
+        "failed": 0,
+        "durationMs": 1241
+      },
+      {
+        "file": "tests/security/p0-phase5-verification.test.ts",
+        "status": "passed",
+        "passed": 9,
+        "failed": 0,
+        "durationMs": 433
+      },
+      {
+        "file": "tests/security/phase1-persistence-and-burst-gate.test.ts",
+        "status": "passed",
+        "passed": 5,
+        "failed": 0,
+        "durationMs": 4669
+      },
+      {
+        "file": "tests/security/phase11-hmac-replay-security.test.ts",
+        "status": "passed",
+        "passed": 13,
+        "failed": 0,
+        "durationMs": 327
+      },
+      {
+        "file": "tests/security/phase12-cors-validation.test.ts",
+        "status": "passed",
+        "passed": 10,
+        "failed": 0,
+        "durationMs": 181
+      },
+      {
+        "file": "tests/security/phase12-distributed-security-store.test.ts",
+        "status": "passed",
+        "passed": 7,
+        "failed": 0,
+        "durationMs": 128
+      },
+      {
+        "file": "tests/security/phase12-secret-and-auth-hardening.test.ts",
+        "status": "passed",
+        "passed": 17,
+        "failed": 0,
+        "durationMs": 246
+      },
+      {
+        "file": "tests/security/phase15-3-validator-transition-boundary.test.ts",
+        "status": "passed",
+        "passed": 19,
+        "failed": 0,
+        "durationMs": 517
+      },
+      {
+        "file": "tests/security/phase15-4-live-consensus-transition.test.ts",
+        "status": "passed",
+        "passed": 13,
+        "failed": 0,
+        "durationMs": 23
+      },
+      {
+        "file": "tests/security/phase16-sanitization-quarantine.test.ts",
+        "status": "passed",
+        "passed": 14,
+        "failed": 0,
+        "durationMs": 120
+      },
+      {
+        "file": "tests/security/phase1_1_adversarial_remediation.test.ts",
+        "status": "passed",
+        "passed": 35,
+        "failed": 0,
+        "durationMs": 571
+      },
+      {
+        "file": "tests/security/phase2-bridge-hsm-lightclient-gate.test.ts",
+        "status": "passed",
+        "passed": 4,
+        "failed": 0,
+        "durationMs": 216
+      },
+      {
+        "file": "tests/security/phase5-csp-zk-gate.test.ts",
+        "status": "passed",
+        "passed": 3,
+        "failed": 0,
+        "durationMs": 14
+      },
+      {
+        "file": "tests/security/phase7-governance-e2ee-adversarial.test.ts",
+        "status": "passed",
+        "passed": 13,
+        "failed": 0,
+        "durationMs": 174
+      },
+      {
+        "file": "tests/security/phase9-security-isolation.test.ts",
+        "status": "passed",
+        "passed": 5,
+        "failed": 0,
+        "durationMs": 625
+      },
+      {
+        "file": "tests/security/rbac-role-resource-matrix.test.ts",
+        "status": "passed",
+        "passed": 18,
+        "failed": 0,
+        "durationMs": 253
+      },
+      {
+        "file": "tests/security/risk-management-engine.test.ts",
+        "status": "passed",
+        "passed": 9,
+        "failed": 0,
+        "durationMs": 494
+      },
+      {
+        "file": "tests/security/sec07-session-security.test.ts",
+        "status": "passed",
+        "passed": 5,
+        "failed": 0,
+        "durationMs": 87
+      },
+      {
+        "file": "tests/security/seven_vulnerabilities_hardening.test.ts",
+        "status": "passed",
+        "passed": 7,
+        "failed": 0,
+        "durationMs": 325
+      },
+      {
+        "file": "tests/security/six_modules_remediation.test.ts",
+        "status": "passed",
+        "passed": 28,
+        "failed": 0,
+        "durationMs": 526
+      },
+      {
+        "file": "tests/security/sovra-coin-phase1-gate.test.ts",
+        "status": "passed",
+        "passed": 12,
+        "failed": 0,
+        "durationMs": 339
+      },
+      {
+        "file": "tests/security/sovra-coin-phase2-gate.test.ts",
+        "status": "passed",
+        "passed": 5,
+        "failed": 0,
+        "durationMs": 4707
+      },
+      {
+        "file": "tests/security/sovra-coin-phase3-gate.test.ts",
+        "status": "passed",
+        "passed": 3,
+        "failed": 0,
+        "durationMs": 286
+      },
+      {
+        "file": "tests/security/sovra-coin-phase4-gate.test.ts",
+        "status": "passed",
+        "passed": 5,
+        "failed": 0,
+        "durationMs": 1940
+      },
+      {
+        "file": "tests/security/stage9-p2-security-regression.test.ts",
+        "status": "passed",
+        "passed": 4,
+        "failed": 0,
+        "durationMs": 160
+      },
+      {
+        "file": "tests/security/target_a_wallet_voucher_hardening.test.ts",
+        "status": "passed",
+        "passed": 4,
+        "failed": 0,
+        "durationMs": 47
+      },
+      {
+        "file": "tests/security/target_b_guardian_recovery_hardening.test.ts",
+        "status": "passed",
+        "passed": 3,
+        "failed": 0,
+        "durationMs": 31
+      },
+      {
+        "file": "tests/security/target_c_media_proxy_ssrf_hardening.test.ts",
+        "status": "passed",
+        "passed": 5,
+        "failed": 0,
+        "durationMs": 11
+      },
+      {
+        "file": "tests/security/target_e2ee_client_side_hardening.test.ts",
+        "status": "passed",
+        "passed": 9,
+        "failed": 0,
+        "durationMs": 190
+      },
+      {
+        "file": "tests/security/target_financial_settlement_state_machine.test.ts",
+        "status": "passed",
+        "passed": 6,
+        "failed": 0,
+        "durationMs": 164
+      },
+      {
+        "file": "tests/security/target_multichain_bridge_settlement.test.ts",
+        "status": "passed",
+        "passed": 10,
+        "failed": 0,
+        "durationMs": 118
+      },
+      {
+        "file": "tests/security/target_sec07_session_cookie_hardening.test.ts",
+        "status": "passed",
+        "passed": 5,
+        "failed": 0,
+        "durationMs": 381
+      },
+      {
+        "file": "tests/security/target_ultrasound_monetary_invariants.test.ts",
+        "status": "passed",
+        "passed": 5,
+        "failed": 0,
+        "durationMs": 478
+      },
+      {
+        "file": "tests/security/target_zk_range_proofs.test.ts",
+        "status": "passed",
+        "passed": 10,
+        "failed": 0,
+        "durationMs": 4524
+      },
+      {
+        "file": "tests/security/tokenomics-seven-pillars.test.ts",
+        "status": "passed",
+        "passed": 2,
+        "failed": 0,
+        "durationMs": 485
+      },
+      {
+        "file": "tests/security/wal-forensic-erasure.test.ts",
+        "status": "passed",
+        "passed": 1,
+        "failed": 0,
+        "durationMs": 87
+      },
+      {
+        "file": "tests/security/wallet_gateway_decoupling.test.ts",
+        "status": "passed",
+        "passed": 11,
+        "failed": 0,
+        "durationMs": 584
+      },
+      {
+        "file": "tests/security/wallet_realworld_production.test.ts",
+        "status": "passed",
+        "passed": 10,
+        "failed": 0,
+        "durationMs": 350
+      },
+      {
+        "file": "tests/security/zero-domain-full-parity.test.ts",
+        "status": "passed",
+        "passed": 13,
+        "failed": 0,
+        "durationMs": 1048
+      }
+    ]
+  }
+}

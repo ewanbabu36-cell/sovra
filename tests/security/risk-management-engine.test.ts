@@ -401,7 +401,7 @@ describe('SOVRA Company Risk Management Engine, P&L & Leakage Prevention Suite',
       req: wdBlocked.req,
       res: wdBlocked.res,
       url: wdBlocked.url,
-      readBoundedBody: async () => ({ body: JSON.stringify({ amountSov: '100', payoutTarget: 'UPI' }), ok: true }),
+      readBoundedBody: async () => ({ body: JSON.stringify({ amountSov: '100', payoutTarget: 'UPI', idempotencyKey: globalThis.crypto.randomUUID() }), ok: true }),
       resolvePrincipal: () => ({ did: traderDid } as any),
       enforceAuth: () => ({ did: traderDid } as any),
     });

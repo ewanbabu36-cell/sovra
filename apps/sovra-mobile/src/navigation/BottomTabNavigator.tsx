@@ -102,38 +102,15 @@ export function BottomTabNavigator(): React.JSX.Element {
     isLocked: false,
   });
   const [followStats, setFollowStats] = useState({
-    followersCount: 142,
-    followingCount: 38,
-    friendsCount: 24,
+    followersCount: 0,
+    followingCount: 0,
+    friendsCount: 0,
     postsCount: 0,
   });
   const [userPosts, setUserPosts] = useState<any[]>([]);
   const [savedPosts, setSavedPosts] = useState<any[]>([]);
-  const [walletBalance, setWalletBalance] = useState('150.00');
-  const [walletAssets, setWalletAssets] = useState<WalletAssetItem[]>([
-    {
-      id: 'sov-native',
-      type: 'NATIVE',
-      name: 'Sovereign Token',
-      symbol: 'SOV',
-      decimals: 6,
-      balance: '150.00',
-      displayBalance: '150.00 SOV',
-      sovValue: '150.00',
-      icon: '⚡',
-    },
-    {
-      id: 'cw20-alice',
-      type: 'CW20',
-      name: 'Alice Creator Token',
-      symbol: 'ALICE',
-      decimals: 6,
-      balance: '2500.00',
-      displayBalance: '2,500 ALICE',
-      sovValue: '25.00',
-      icon: '🎨',
-    },
-  ]);
+  const [walletBalance, setWalletBalance] = useState('0.00');
+  const [walletAssets, setWalletAssets] = useState<WalletAssetItem[]>([]);
 
   // Load Authoritative Profile, Posts & Wallet Data from SQLite / Node Engine
   useEffect(() => {

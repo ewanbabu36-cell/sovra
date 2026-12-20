@@ -17,10 +17,18 @@ function syncBundleAssetsToAndroid(outDir: string): void {
   if (!fs.existsSync(androidAssetsDir)) {
     fs.mkdirSync(androidAssetsDir, { recursive: true });
   }
-  for (const fileName of ['index.html', 'bundle.js', 'bundle.js.map']) {
+  for (const fileName of ['index.html', 'bundle.js']) {
     const srcPath = path.join(outDir, fileName);
     if (fs.existsSync(srcPath)) {
       fs.copyFileSync(srcPath, path.join(androidAssetsDir, fileName));
+    }
+  }
+  for (const staleMap of [
+    path.join(androidAssetsDir, 'bundle.js.map'),
+    path.join(outDir, 'bundle.js.map'),
+  ]) {
+    if (fs.existsSync(staleMap)) {
+      fs.unlinkSync(staleMap);
     }
   }
   console.log(`[Mobile Build] Synced dist/ assets to ${androidAssetsDir}`);
@@ -44,7 +52,7 @@ export async function buildMobileBundle(): Promise<string> {
     outfile: outFile,
     bundle: true,
     minify: true,
-    sourcemap: true,
+    sourcemap: false,
     format: 'iife',
     globalName: 'SovraMobileApp',
     platform: 'browser',

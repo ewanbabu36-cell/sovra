@@ -7,9 +7,11 @@
  */
 
 import http from 'node:http';
+import { logger } from './observability.ts';
 import crypto from 'node:crypto';
 import { sovraDb } from '../database-engine.ts';
 import { dispatchCallWebPush } from './push.routes.ts';
+import { buildCorsHeaders } from './route-security.ts';
 import type { AuthenticatedPrincipal } from '../../packages/identity/dist/index.js';
 import type { BlindPushRelayServer } from '../../packages/messaging/dist/index.js';
 
@@ -337,7 +339,7 @@ export async function handleCallSignalingRoutes(ctx: CallRouteContext): Promise<
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache, no-transform',
       'Connection': 'keep-alive',
-      'Access-Control-Allow-Origin': '*',
+      ...buildCorsHeaders(req, 'GET, OPTIONS'),
     });
     res.write(`: sse connected\nevent: ready\ndata: ${JSON.stringify({ ok: true, callId, status: anyCall?.status || 'active' })}\n\n`);
 
@@ -702,7 +704,7 @@ export async function handleCallSignalingRoutes(ctx: CallRouteContext): Promise<
           caption: wasConnected ? 'Call completed' : (isDeclined ? 'Declined call' : 'Missed call'),
         });
       } catch (bubbleErr) {
-        console.warn('[Call] Failed to append call log bubble to chat:', bubbleErr);
+        logger.warn('[Call] Failed to append call log bubble to chat', { error: (bubbleErr as any)?.message || String(bubbleErr) });
       }
 
       if (broadcastChatEvent) {
@@ -938,7 +940,7 @@ export async function handleCallSignalingRoutes(ctx: CallRouteContext): Promise<
     }
 
     const callId = url.searchParams.get('callId') || undefined;
-    const isAdmin = principal.role === 'SUPER_ADMIN' || principal.role === 'SECURITY_ADMIN' || principal.did.startsWith('did:sovra:admin');
+    const isAdmin = principal.role === 'SUPER_ADMIN' || principal.role === 'SECURITY_ADMIN';
     const metrics = sovraDb.getCallMetrics({
       callId,
       userDid: isAdmin ? undefined : principal.did,
@@ -956,7 +958,7 @@ export async function handleCallSignalingRoutes(ctx: CallRouteContext): Promise<
       const dominant = callVadSpeakerMap.get(callId) || null;
       res.writeHead(200, {
         'Content-Type': 'application/json',
-        'Access-Control-Allow-Origin': '*',
+        ...buildCorsHeaders(req, 'GET, POST, OPTIONS'),
       });
       res.end(JSON.stringify({ ok: true, callId, dominantSpeaker: dominant }));
       return true;
@@ -998,7 +1000,7 @@ export async function handleCallSignalingRoutes(ctx: CallRouteContext): Promise<
 
       res.writeHead(200, {
         'Content-Type': 'application/json',
-        'Access-Control-Allow-Origin': '*',
+        ...buildCorsHeaders(req, 'GET, POST, OPTIONS'),
       });
       res.end(JSON.stringify({
         ok: true,

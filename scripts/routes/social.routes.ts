@@ -7,6 +7,7 @@
  */
 
 import http from 'node:http';
+import crypto from 'node:crypto';
 import { sovraDb, toPublicUserDTO, type FriendRelationshipRecord, type UserRecord } from '../database-engine.ts';
 import type { AuthenticatedPrincipal } from '../../packages/identity/dist/index.js';
 import { executeHandleBurnSink } from './economy.routes.ts';
@@ -672,7 +673,7 @@ export async function handleSocialRoutes(ctx: SocialRouteContext): Promise<boole
       }
 
       const newChan = {
-        id: 'chan_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
+        id: 'chan_' + Date.now() + '_' + crypto.randomBytes(3).toString('hex'),
         name: reqName,
         handle,
         desc: String(parsed.desc || `Official channel for ${reqName}`),
@@ -792,7 +793,7 @@ export async function handleSocialRoutes(ctx: SocialRouteContext): Promise<boole
       const handle = '@' + String(rawHandle).trim().replace(/^@+/, '').toLowerCase();
 
       const newPage = {
-        id: 'pg_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
+        id: 'pg_' + Date.now() + '_' + crypto.randomBytes(3).toString('hex'),
         name: reqName,
         handle,
         category: String(parsed.category || 'Technology'),

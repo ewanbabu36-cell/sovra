@@ -6,6 +6,8 @@
  * canMessageMe, canSendFriendRequests) and blocked peers list with unblock controls.
  */
 
+import { escapeHtml } from './htmlEscape.js';
+import { buildIdentityHeaders } from './authHeaders.js';
 import { UserPrivacySettings, PublicUserDTO } from './types.js';
 
 export interface SovraPrivacySurfaceOptions {
@@ -40,9 +42,9 @@ export class SovraPrivacySurface {
 
   public async fetchPrivacy(): Promise<void> {
     try {
-      const token = typeof localStorage !== 'undefined' ? localStorage.getItem('sovra_session_token') : null;
       const res = await fetch('/api/user/privacy', {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        credentials: 'same-origin',
+        headers: buildIdentityHeaders(false),
       });
       const data = await res.json();
       if (data.ok && data.privacySettings) {
@@ -53,9 +55,9 @@ export class SovraPrivacySurface {
 
   public async fetchBlocked(): Promise<void> {
     try {
-      const token = typeof localStorage !== 'undefined' ? localStorage.getItem('sovra_session_token') : null;
       const res = await fetch('/api/social/blocked', {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        credentials: 'same-origin',
+        headers: buildIdentityHeaders(false),
       });
       const data = await res.json();
       if (data.ok && Array.isArray(data.blockedUsers)) {
@@ -120,13 +122,13 @@ export class SovraPrivacySurface {
             ` : this.blockedUsers.map(u => `
               <div style="display: flex; align-items: center; justify-content: space-between; padding: 6px 10px; background: rgba(0,0,0,0.3); border-radius: 8px;">
                 <div style="display: flex; align-items: center; gap: 8px;">
-                  <span style="font-size: 1rem;">${u.avatar || '👤'}</span>
+                  <span style="font-size: 1rem;">${escapeHtml(u.avatar || '👤')}</span>
                   <div>
-                    <div style="font-size: 0.78rem; font-weight: 600; color: #f8fafc;">${u.displayName || u.name}</div>
-                    <div style="font-size: 0.7rem; color: #94a3b8;">${u.handle}</div>
+                    <div style="font-size: 0.78rem; font-weight: 600; color: #f8fafc;">${escapeHtml(u.displayName || u.name)}</div>
+                    <div style="font-size: 0.7rem; color: #94a3b8;">${escapeHtml(u.handle)}</div>
                   </div>
                 </div>
-                <button class="action-pill-btn action-pill-secondary btn-unblock-peer" data-did="${u.did}" style="padding: 4px 10px; font-size: 0.7rem;">Unblock</button>
+                <button class="action-pill-btn action-pill-secondary btn-unblock-peer" data-did="${escapeHtml(u.did)}" style="padding: 4px 10px; font-size: 0.7rem;">Unblock</button>
               </div>
             `).join('')}
           </div>
@@ -147,10 +149,10 @@ export class SovraPrivacySurface {
       btn.addEventListener('click', async (e) => {
         const targetDid = (e.currentTarget as HTMLElement).getAttribute('data-did');
         if (!targetDid) return;
-        const token = typeof localStorage !== 'undefined' ? localStorage.getItem('sovra_session_token') : null;
         await fetch('/api/social/unblock', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+          credentials: 'same-origin',
+          headers: buildIdentityHeaders(true),
           body: JSON.stringify({ targetDid }),
         });
         await this.fetchBlocked();
@@ -172,10 +174,10 @@ export class SovraPrivacySurface {
         showOnlineStatus: true,
       };
 
-      const token = typeof localStorage !== 'undefined' ? localStorage.getItem('sovra_session_token') : null;
       await fetch('/api/user/privacy', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        credentials: 'same-origin',
+        headers: buildIdentityHeaders(true),
         body: JSON.stringify(payload),
       });
 

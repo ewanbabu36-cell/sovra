@@ -14,6 +14,21 @@ import { chatController } from '../controllers/chat.controller.js';
 import { securityMiddleware } from '../middleware/security.middleware.js';
 import { authMiddleware } from '../middleware/auth.middleware.js';
 
+function decodeSinglePassSegment(raw: string): string | null {
+  if (!raw || /%25/i.test(raw) || /%00|\x00/i.test(raw)) {
+    return null;
+  }
+  try {
+    const decoded = decodeURIComponent(raw);
+    if (!decoded || decoded.includes('/') || decoded.includes('\\') || decoded === '..' || decoded === '.') {
+      return null;
+    }
+    return decoded;
+  } catch {
+    return null;
+  }
+}
+
 export async function dispatchApiRequest(
   req: IncomingMessage,
   res: ServerResponse,
@@ -46,12 +61,12 @@ export async function dispatchApiRequest(
     return true;
   }
   if (pathname === '/api/auth/logout' && req.method === 'POST') {
-    authController.handleLogout(req, res);
+    await authController.handleLogout(req, res);
     return true;
   }
   if (pathname === '/api/user/me' && req.method === 'GET') {
     await authMiddleware.authenticate(req);
-    authController.handleGetMe(req, res);
+    await authController.handleGetMe(req, res);
     return true;
   }
 
@@ -59,7 +74,7 @@ export async function dispatchApiRequest(
   if (pathname === '/api/wallet/balance' && req.method === 'GET') {
     const auth = await authMiddleware.requireAuth(req, res);
     if (!auth) return true;
-    walletController.handleGetBalance(req, res);
+    await walletController.handleGetBalance(req, res);
     return true;
   }
   if (pathname === '/api/wallet/transfer' && req.method === 'POST') {
@@ -71,7 +86,7 @@ export async function dispatchApiRequest(
   if (pathname === '/api/wallet/transactions' && req.method === 'GET') {
     const auth = await authMiddleware.requireAuth(req, res);
     if (!auth) return true;
-    walletController.handleGetTransactions(req, res);
+    await walletController.handleGetTransactions(req, res);
     return true;
   }
 
@@ -138,21 +153,33 @@ export async function dispatchApiRequest(
   }
   const chatMessagesMatch = pathname.match(/^\/api\/chat\/messages\/([^/]+)$/);
   if (chatMessagesMatch && req.method === 'GET') {
-    const threadId = chatMessagesMatch[1];
-    if (threadId) {
+    const rawThreadId = chatMessagesMatch[1];
+    if (rawThreadId) {
       const auth = await authMiddleware.requireAuth(req, res);
       if (!auth) return true;
-      chatController.handleGetMessages(res, threadId);
+      const threadId = decodeSinglePassSegment(rawThreadId);
+      if (!threadId) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Invalid or double-encoded threadId parameter' }));
+        return true;
+      }
+      chatController.handleGetMessages(req, res, threadId);
       return true;
     }
   }
   const chatReadMatch = pathname.match(/^\/api\/chat\/messages\/([^/]+)\/read$/);
   if (chatReadMatch && req.method === 'POST') {
-    const messageId = chatReadMatch[1];
-    if (messageId) {
+    const rawMessageId = chatReadMatch[1];
+    if (rawMessageId) {
       const auth = await authMiddleware.requireAuth(req, res);
       if (!auth) return true;
-      chatController.handleMarkRead(res, messageId);
+      const messageId = decodeSinglePassSegment(rawMessageId);
+      if (!messageId) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Invalid or double-encoded messageId parameter' }));
+        return true;
+      }
+      chatController.handleMarkRead(req, res, messageId);
       return true;
     }
   }

@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "productionCriticalPatterns": [
+    "chain/genesis.json",
+    "chain/sovra-mainnet-node/genesis.json",
+    "chain/sovra-mainnet-node/config.json",
+    "chain/sovra-mainnet-node/keyring/",
+    "deploy/",
+    "docker/"
+  ],
+  "historicalExceptions": [
+    {
+      "path": "chain/genesis-phase2-public.json",
+      "justification": "Archived Phase 2 public testnet genesis fixture (public keys/addresses only; chain_id=sovra-testnet-0)",
+      "approvedBy": "PENDING_OWNER_SIGN_OFF",
+      "expiresOn": "2027-03-31",
+      "allowOnlyPublicMetadata": true
+    },
+    {
+      "path": "chain/mytestnet/node0/config.json",
+      "justification": "Archived local testnet config fixture (public node_address only; chain_id=sovra-testnet-0)",
+      "approvedBy": "PENDING_OWNER_SIGN_OFF",
+      "expiresOn": "2027-03-31",
+      "allowOnlyPublicMetadata": true
+    },
+    {
+      "path": "chain/mytestnet/node0/genesis.json",
+      "justification": "Archived local testnet genesis fixture (public keys/addresses only; chain_id=sovra-testnet-0)",
+      "approvedBy": "PENDING_OWNER_SIGN_OFF",
+      "expiresOn": "2027-03-31",
+      "allowOnlyPublicMetadata": true
+    },
+    {
+      "path": "chain/mytestnet/node1/config.json",
+      "justification": "Archived local testnet config fixture (public node_address only; chain_id=sovra-testnet-0)",
+      "approvedBy": "PENDING_OWNER_SIGN_OFF",
+      "expiresOn": "2027-03-31",
+      "allowOnlyPublicMetadata": true
+    },
+    {
+      "path": "chain/mytestnet/node1/genesis.json",
+      "justification": "Archived local testnet genesis fixture (public keys/addresses only; chain_id=sovra-testnet-0)",
+      "approvedBy": "PENDING_OWNER_SIGN_OFF",
+      "expiresOn": "2027-03-31",
+      "allowOnlyPublicMetadata": true
+    },
+    {
+      "path": "chain/mytestnet/node2/config.json",
+      "justification": "Archived local testnet config fixture (public node_address only; chain_id=sovra-testnet-0)",
+      "approvedBy": "PENDING_OWNER_SIGN_OFF",
+      "expiresOn": "2027-03-31",
+      "allowOnlyPublicMetadata": true
+    },
+    {
+      "path": "chain/mytestnet/node2/genesis.json",
+      "justification": "Archived local testnet genesis fixture (public keys/addresses only; chain_id=sovra-testnet-0)",
+      "approvedBy": "PENDING_OWNER_SIGN_OFF",
+      "expiresOn": "2027-03-31",
+      "allowOnlyPublicMetadata": true
+    },
+    {
+      "path": "chain/mytestnet/node3/config.json",
+      "justification": "Archived local testnet config fixture (public node_address only; chain_id=sovra-testnet-0)",
+      "approvedBy": "PENDING_OWNER_SIGN_OFF",
+      "expiresOn": "2027-03-31",
+      "allowOnlyPublicMetadata": true
+    },
+    {
+      "path": "chain/mytestnet/node3/genesis.json",
+      "justification": "Archived local testnet genesis fixture (public keys/addresses only; chain_id=sovra-testnet-0)",
+      "approvedBy": "PENDING_OWNER_SIGN_OFF",
+      "expiresOn": "2027-03-31",
+      "allowOnlyPublicMetadata": true
+    },
+    {
+      "path": "chain/mytestnet/node4/config.json",
+      "justification": "Archived local testnet config fixture (public node_address only; chain_id=sovra-testnet-0)",
+      "approvedBy": "PENDING_OWNER_SIGN_OFF",
+      "expiresOn": "2027-03-31",
+      "allowOnlyPublicMetadata": true
+    },
+    {
+      "path": "chain/mytestnet/node4/genesis.json",
+      "justification": "Archived local testnet genesis fixture (public keys/addresses only; chain_id=sovra-testnet-0)",
+      "approvedBy": "PENDING_OWNER_SIGN_OFF",
+      "expiresOn": "2027-03-31",
+      "allowOnlyPublicMetadata": true
+    }
+  ]
+}

@@ -58,8 +58,15 @@ export interface CircuitBreakerState {
   expiresAt?: number;
 }
 
+export interface AdminSecurityPersistenceAdapter {
+  saveMultisigProposalSync?: (proposal: any) => void;
+  saveCircuitBreakerSync?: (cb: any) => void;
+  loadMultisigProposalsSync?: () => any[];
+}
+
 export class SovereignAdminSecurityEngine {
   private proposals: Map<string, MultiSigProposal> = new Map();
+  private persistenceAdapter: AdminSecurityPersistenceAdapter | null = null;
   private circuitBreaker: CircuitBreakerState = {
     active: false,
     pausedScopes: [],
@@ -108,6 +115,17 @@ export class SovereignAdminSecurityEngine {
 
   constructor() {
     // Zero-trust initialization: proposals must be created explicitly by authenticated principals
+  }
+
+  public attachStore(adapter: AdminSecurityPersistenceAdapter | null): void {
+    if (!adapter || this.persistenceAdapter === adapter) return;
+    this.persistenceAdapter = adapter;
+    const loaded = adapter.loadMultisigProposalsSync?.() || [];
+    for (const p of loaded) {
+      if (p?.id && !this.proposals.has(p.id)) {
+        this.proposals.set(p.id, p);
+      }
+    }
   }
 
   private seedDefaultProposal() {
@@ -186,6 +204,7 @@ export class SovereignAdminSecurityEngine {
     };
 
     this.proposals.set(id, proposal);
+    try { this.persistenceAdapter?.saveMultisigProposalSync?.(proposal); } catch {}
     return { ok: true, proposal };
   }
 
@@ -212,6 +231,7 @@ export class SovereignAdminSecurityEngine {
     if (proposal.expiresAt && Date.now() > proposal.expiresAt) {
       proposal.status = 'REJECTED';
       proposal.rejectionReason = 'Proposal expired before reaching quorum threshold';
+      try { this.persistenceAdapter?.saveMultisigProposalSync?.(proposal); } catch {}
       return { ok: false, error: 'Proposal expired before reaching quorum threshold' };
     }
 
@@ -245,6 +265,7 @@ export class SovereignAdminSecurityEngine {
       }
     }
 
+    try { this.persistenceAdapter?.saveMultisigProposalSync?.(proposal); } catch {}
     return { ok: true, proposal, executed };
   }
 
@@ -263,6 +284,7 @@ export class SovereignAdminSecurityEngine {
     }
     proposal.status = 'EXECUTED';
     proposal.executedAt = Date.now();
+    try { this.persistenceAdapter?.saveMultisigProposalSync?.(proposal); } catch {}
     return { ok: true, proposal };
   }
 
@@ -287,6 +309,7 @@ export class SovereignAdminSecurityEngine {
       timestamp: now,
       expiresAt: active ? (now + (72 * 3600 * 1000)) : undefined, // 72-Hour Constitutional Timelock
     };
+    try { this.persistenceAdapter?.saveCircuitBreakerSync?.(this.circuitBreaker); } catch {}
     return this.circuitBreaker;
   }
 

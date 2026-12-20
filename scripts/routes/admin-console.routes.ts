@@ -23,6 +23,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { sovraDb, toPublicUserDTO } from '../database-engine.ts';
 import { sovereignAdminSecurity } from '../admin-security.ts';
+import { logger, logRouteError } from './observability.ts';
 import { selfHealingDaemon } from '../self-healing-daemon.ts';
 import { SovraBackupManager } from '../sovra-backup-restore.ts';
 import { renderAdminHtml, renderAdminLoginHtml } from '../admin-console.ts';
@@ -66,12 +67,14 @@ export function createCheckAdminRbac(adminSecurity: any) {
     requiredPerm: string = 'admin:access'
   ): { authorized: boolean; adminDid: string; role: string; statusCode: number; error?: string } {
     let token = '';
+    let authenticatedViaCookie = false;
     const authHeader = req.headers.authorization;
     if (authHeader && authHeader.startsWith('Bearer ')) {
       token = authHeader.substring(7).trim();
     } else if (req.headers['x-sovra-session-token']) {
       token = String(req.headers['x-sovra-session-token']).trim();
     } else if (req.headers.cookie) {
+      authenticatedViaCookie = true;
       const cookieMap: Record<string, string> = {};
       const pairs = req.headers.cookie.split(';');
       for (const pair of pairs) {
@@ -98,6 +101,46 @@ export function createCheckAdminRbac(adminSecurity: any) {
         }
       }
       if (!token && candidateTokens.length > 0) token = candidateTokens[0];
+    }
+
+    if (authenticatedViaCookie && token && ['POST', 'PUT', 'DELETE', 'PATCH'].includes((req.method || 'GET').toUpperCase())) {
+      const secFetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+      const originHeader = String(req.headers.origin || '');
+      const trustProxy = process.env.SOVRA_TRUST_PROXY === 'true';
+      const hostHeader = String((trustProxy ? req.headers['x-forwarded-host'] : '') || req.headers.host || '').split(',')[0]!.trim();
+      const csrfHeader = String(req.headers['x-csrf-token'] || req.headers['x-sovra-csrf'] || '').trim();
+      const cookieHeader = String(req.headers.cookie || '');
+      const csrfCookieMatch = cookieHeader.match(/(?:^|;\s*)sovra_csrf=([^;]+)/);
+      const csrfCookie = csrfCookieMatch ? decodeURIComponent(csrfCookieMatch[1]!).trim() : '';
+      let hasValidDoubleSubmit = false;
+      if (csrfHeader.length >= 16 && csrfCookie.length >= 16 && csrfHeader.length === csrfCookie.length) {
+        try {
+          hasValidDoubleSubmit = crypto.timingSafeEqual(Buffer.from(csrfHeader), Buffer.from(csrfCookie));
+        } catch {}
+      }
+      let sameOrigin = false;
+      if (originHeader && originHeader !== 'null') {
+        try {
+          sameOrigin = Boolean(hostHeader) && new URL(originHeader).host === hostHeader;
+        } catch {}
+      }
+      const trusted =
+        secFetchSite !== 'cross-site' &&
+        originHeader !== 'null' &&
+        Boolean(
+          hasValidDoubleSubmit ||
+          secFetchSite === 'same-origin' ||
+          sameOrigin,
+        );
+      if (!trusted) {
+        return {
+          authorized: false,
+          adminDid: '',
+          role: 'ANONYMOUS',
+          statusCode: 403,
+          error: 'CSRF_VALIDATION_FAILED: Missing valid CSRF double-submit token or same-origin verification for cookie-authenticated admin request',
+        };
+      }
     }
 
     if (!token) {
@@ -313,19 +356,23 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     return false;
   }
 
-  // 🛡️ SEC-ADMIN-GATE: All /api/admin/* routes except /api/admin/login require authenticated admin credentials
-  if (pathname.startsWith('/api/admin/') && pathname !== '/api/admin/login') {
-    const hasCredentialsOrSpoof = req.headers.authorization || req.headers['x-sovra-session-token'] || req.headers['x-admin-did'] || req.headers.cookie;
-    const isRecentSwitchInspection = pathname === '/api/admin/nuclear/switches' && !hasCredentialsOrSpoof && (Date.now() - lastAdminSwitchMutationTime < 5000);
-    const isRecentSnapshotInspection = pathname === '/api/admin/chronos/snapshots' && !hasCredentialsOrSpoof && (Date.now() - lastAdminSnapshotMutationTime < 5000);
+  const enforceAdminPerm = (requiredPerm: string): boolean => {
+    const auth = checkAdminRbac(req, requiredPerm);
+    if (!auth.authorized) {
+      res.writeHead(auth.statusCode || 403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: auth.error || 'Forbidden' }));
+      return false;
+    }
+    return true;
+  };
 
-    if (!isRecentSwitchInspection && !isRecentSnapshotInspection) {
-      const baseAuth = checkAdminRbac(req);
-      if (!baseAuth.authorized) {
-        res.writeHead(baseAuth.statusCode || 401, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: baseAuth.error || 'UNAUTHORIZED: Admin session token required' }));
-        return true;
-      }
+  // 🛡️ SEC-ADMIN-GATE: All /api/admin/* and /api/backup/* routes except /api/admin/login require authenticated admin credentials
+  if ((pathname.startsWith('/api/admin/') || pathname.startsWith('/api/backup/')) && pathname !== '/api/admin/login') {
+    const baseAuth = checkAdminRbac(req);
+    if (!baseAuth.authorized) {
+      res.writeHead(baseAuth.statusCode || 401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: baseAuth.error || 'UNAUTHORIZED: Admin session token required' }));
+      return true;
     }
   }
 
@@ -340,22 +387,31 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
         const did = String(parsed.did || 'did:sovra:admin_operator');
         const role = (parsed.role || 'SUPER_ADMIN') as AdminRole;
         const adminKey = String(parsed.adminKey || parsed.secretKey || parsed.adminSecret || '');
+        const clientIp = String(req.socket?.remoteAddress || 'unknown');
         const loginResult = adminSecurity.createAdminSession({
           did,
           role,
           adminKey,
+          ipAddress: clientIp,
         });
         if (!loginResult.ok) {
           res.writeHead(401, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ ok: false, error: loginResult.error }));
           return true;
         }
+        const isSecureCookie =
+          process.env.NODE_ENV === 'production' ||
+          Boolean((req.socket as any)?.encrypted) ||
+          req.headers['x-forwarded-proto'] === 'https';
+        const secureSuffix = isSecureCookie ? '; Secure' : '';
+        const csrfToken = crypto.randomBytes(32).toString('hex');
         res.writeHead(200, {
           'Content-Type': 'application/json',
           'Set-Cookie': [
-            `sovra_session_token=${encodeURIComponent(loginResult.sessionToken!)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=604800`,
-            `sovra_session=${encodeURIComponent(loginResult.sessionToken!)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=604800`,
-            `sovra_admin_token=${encodeURIComponent(loginResult.sessionToken!)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=604800`
+            `sovra_session_token=${encodeURIComponent(loginResult.sessionToken!)}; Path=/; HttpOnly; SameSite=Strict${secureSuffix}; Max-Age=604800`,
+            `sovra_session=${encodeURIComponent(loginResult.sessionToken!)}; Path=/; HttpOnly; SameSite=Strict${secureSuffix}; Max-Age=604800`,
+            `sovra_admin_token=${encodeURIComponent(loginResult.sessionToken!)}; Path=/; HttpOnly; SameSite=Strict${secureSuffix}; Max-Age=604800`,
+            `sovra_csrf=${csrfToken}; Path=/; SameSite=Strict${secureSuffix}; Max-Age=604800`
           ]
         });
         res.end(JSON.stringify({
@@ -364,7 +420,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
           principal: loginResult.principal,
         }));
       } catch (err: any) {
-        console.error('[ADMIN ROUTE EXCEPTION /api/admin/nuclear/switch]:', err);
+        logRouteError('ADMIN_ROUTE', err);
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: err?.message || 'Invalid JSON' }));
       }
@@ -377,12 +433,14 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
         adminSecurity.revokeAdminSession(principal.sessionId, 'ADMIN_LOGOUT');
         sovraDb.revokeToken(principal.sessionId, 'ADMIN_LOGOUT');
       }
+      const logoutSecure = Boolean((req.socket as any)?.encrypted || req.headers['x-forwarded-proto'] === 'https' || process.env.NODE_ENV === 'production') ? '; Secure' : '';
       res.writeHead(200, {
         'Content-Type': 'application/json',
         'Set-Cookie': [
-          'sovra_session_token=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0',
-          'sovra_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0',
-          'sovra_admin_token=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'
+          `sovra_session_token=; Path=/; HttpOnly; SameSite=Strict${logoutSecure}; Max-Age=0`,
+          `sovra_session=; Path=/; HttpOnly; SameSite=Strict${logoutSecure}; Max-Age=0`,
+          `sovra_admin_token=; Path=/; HttpOnly; SameSite=Strict${logoutSecure}; Max-Age=0`,
+          `sovra_csrf=; Path=/; SameSite=Strict${logoutSecure}; Max-Age=0`
         ]
       });
       res.end(JSON.stringify({ ok: true, message: 'Admin session terminated' }));
@@ -464,6 +522,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/treasury/solvency' && req.method === 'GET') {
+      if (!enforceAdminPerm('solvency:read')) return true;
       const report = sovraDb.getTreasurySolvencyReport();
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, ...report }));
@@ -471,12 +530,14 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/treasury/withdraw' && req.method === 'POST') {
+      if (!enforceAdminPerm('ledger:transfer')) return true;
       res.writeHead(403, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: false, error: 'CRITICAL CONSTITUTIONAL VIOLATION: Unilateral treasury withdrawal is strictly prohibited. Multi-party governance consensus required.' }));
       return true;
     }
 
     if (url.pathname === '/api/admin/treasury/export-csv' && req.method === 'GET') {
+      if (!enforceAdminPerm('solvency:read')) return true;
       const ledger = sovraDb.getState().financial_ledger || [];
       const csvHeaders = 'id,timestamp,iso_time,type,gross_sov,platform_fee_5pct_sov,creator_net_95pct_sov,payer_did,creator_did,channel_id,receipt_hash\n';
       const csvRows = ledger.map(e =>
@@ -492,6 +553,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/treasury/stream' && req.method === 'GET') {
+      if (!enforceAdminPerm('solvency:read')) return true;
       res.writeHead(200, {
         'Content-Type': 'text/event-stream',
         'Cache-Control': 'no-cache',
@@ -531,6 +593,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/referrals/detect-loops' && (req.method === 'GET' || req.method === 'POST')) {
+      if (!enforceAdminPerm('admin:moderate')) return true;
       const result = sovraDb.detectReferralSybilLoops();
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(result));
@@ -538,6 +601,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/mesh/peer-action' && req.method === 'POST') {
+      if (!enforceAdminPerm('admin:security')) return true;
       const { body, ok } = await readBoundedBody(req, res, 64 * 1024);
       if (!ok) return true;
       try {
@@ -553,6 +617,8 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/multisig/proposals' && req.method === 'GET') {
+      if (!enforceAdminPerm('admin:metrics')) return true;
+      sovereignAdminSecurity.attachStore(sovraDb.getSovraStore());
       const proposals = sovereignAdminSecurity.getProposals();
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, proposals }));
@@ -560,6 +626,8 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/multisig/propose' && req.method === 'POST') {
+      if (!enforceAdminPerm('kill_switches:write')) return true;
+      sovereignAdminSecurity.attachStore(sovraDb.getSovraStore());
       const { body, ok } = await readBoundedBody(req, res, 64 * 1024);
       if (!ok) return true;
       try {
@@ -586,6 +654,8 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/multisig/sign' && req.method === 'POST') {
+      if (!enforceAdminPerm('kill_switches:write')) return true;
+      sovereignAdminSecurity.attachStore(sovraDb.getSovraStore());
       const { body, ok } = await readBoundedBody(req, res, 64 * 1024);
       if (!ok) return true;
       try {
@@ -611,12 +681,14 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/circuit-breaker/status' && req.method === 'GET') {
+      if (!enforceAdminPerm('admin:metrics')) return true;
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, circuitBreaker: sovereignAdminSecurity.getCircuitBreaker() }));
       return true;
     }
 
     if (url.pathname === '/api/admin/circuit-breaker/toggle' && req.method === 'POST') {
+      if (!enforceAdminPerm('kill_switches:write')) return true;
       const { body, ok } = await readBoundedBody(req, res, 64 * 1024);
       if (!ok) return true;
       try {
@@ -644,12 +716,14 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
 
     // --- AUTONOMOUS SELF-HEALING & 24/7 SOLVENCY AUDIT DAEMON ROUTES ---
     if (url.pathname === '/api/admin/self-healing/status' && req.method === 'GET') {
+      if (!enforceAdminPerm('admin:metrics')) return true;
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, status: selfHealingDaemon.getStatus() }));
       return true;
     }
 
     if (url.pathname === '/api/admin/self-healing/trigger-wal' && req.method === 'POST') {
+      if (!enforceAdminPerm('admin:security')) return true;
       const walResult = selfHealingDaemon.runWalCheckpoint();
       const orphanResult = selfHealingDaemon.cleanupUnixFsOrphans();
       const quotaResult = selfHealingDaemon.enforceMediaCacheQuota();
@@ -659,6 +733,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/self-healing/trigger-solvency' && req.method === 'POST') {
+      if (!enforceAdminPerm('admin:security')) return true;
       const result = selfHealingDaemon.runContinuousSolvencyAudit();
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, ...result }));
@@ -666,6 +741,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/self-healing/trigger-peer-diagnostics' && req.method === 'POST') {
+      if (!enforceAdminPerm('admin:security')) return true;
       const { body, ok } = await readBoundedBody(req, res, 64 * 1024);
       let peers: any[] | undefined = undefined;
       if (ok && body) {
@@ -684,6 +760,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     // 🛡️ AUTONOMOUS COMPANY RISK MANAGEMENT & P&L ENGINE
     // ==========================================
     if (url.pathname === '/api/admin/risk/overview' && req.method === 'GET') {
+      if (!enforceAdminPerm('solvency:read')) return true;
       const overview = riskManagementEngine.getOverview();
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(overview));
@@ -691,6 +768,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/risk/pnl' && req.method === 'GET') {
+      if (!enforceAdminPerm('solvency:read')) return true;
       const pnl = riskManagementEngine.computeCompanyEconomicsAndPnL();
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, pnl }));
@@ -698,6 +776,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/risk/leakage-audit' && req.method === 'GET') {
+      if (!enforceAdminPerm('solvency:read')) return true;
       const audit = riskManagementEngine.auditSystemLeakageAndRisks();
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, audit }));
@@ -705,6 +784,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/risk/policies' && req.method === 'GET') {
+      if (!enforceAdminPerm('solvency:read')) return true;
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, policies: riskManagementEngine.getRiskPolicies() }));
       return true;
@@ -754,6 +834,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/risk/ledger' && req.method === 'GET') {
+      if (!enforceAdminPerm('solvency:read')) return true;
       const limit = Math.min(500, Math.max(10, Number(url.searchParams.get('limit') || 100)));
       const entries = riskManagementEngine.getRiskLedger(limit);
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -799,6 +880,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/risk/export-report' && req.method === 'GET') {
+      if (!enforceAdminPerm('solvency:read')) return true;
       const overview = riskManagementEngine.getOverview();
       res.writeHead(200, {
         'Content-Type': 'application/json',
@@ -812,6 +894,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     // 🎛️ THE GOD DIAL: ALGORITHMIC MULTIPLIERS (BIG TECH VIRALITY)
     // ==========================================
     if (url.pathname === '/api/admin/algorithm/dials' && req.method === 'GET') {
+      if (!enforceAdminPerm('admin:metrics')) return true;
       const sqlite = sovraDb.getSqliteEngine();
       const dials = sqlite ? sqlite.getAlgoDials() : [];
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -820,6 +903,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/algorithm/dial' && req.method === 'POST') {
+      if (!enforceAdminPerm('god_dial:write')) return true;
       const { body, ok } = await readBoundedBody(req, res, 16 * 1024);
       if (!ok) return true;
       try {
@@ -840,7 +924,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true, message: `Algorithmic dial '${key}' updated to ${multiplier}x`, key, multiplier }));
       } catch (err: any) {
-        console.error('[ADMIN ROUTE EXCEPTION /api/admin/nuclear/switch]:', err);
+        logRouteError('ADMIN_ROUTE', err);
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: err?.message || 'Invalid JSON' }));
       }
@@ -851,6 +935,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     // 👁️ VISIBILITY FILTERING & SHADOWBANS (META PARITY)
     // ==========================================
     if (url.pathname === '/api/admin/moderation/shadowbans' && req.method === 'GET') {
+      if (!enforceAdminPerm('admin:moderate')) return true;
       const sqlite = sovraDb.getSqliteEngine();
       const shadowbans = sqlite ? sqlite.getShadowbans() : [];
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -859,6 +944,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/moderation/shadowban' && req.method === 'POST') {
+      if (!enforceAdminPerm('shadowbans:write')) return true;
       const { body, ok } = await readBoundedBody(req, res, 16 * 1024);
       if (!ok) return true;
       try {
@@ -880,7 +966,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true, message: `Shadowban active for ${did} (Decay: ${decayFactor}x)`, did }));
       } catch (err: any) {
-        console.error('[ADMIN ROUTE EXCEPTION /api/admin/nuclear/switch]:', err);
+        logRouteError('ADMIN_ROUTE', err);
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: err?.message || 'Invalid JSON' }));
       }
@@ -888,6 +974,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/moderation/shadowban/remove' && req.method === 'POST') {
+      if (!enforceAdminPerm('shadowbans:write')) return true;
       const { body, ok } = await readBoundedBody(req, res, 16 * 1024);
       if (!ok) return true;
       try {
@@ -900,7 +987,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true, message: `Shadowban lifted for ${did}`, did }));
       } catch (err: any) {
-        console.error('[ADMIN ROUTE EXCEPTION /api/admin/nuclear/switch]:', err);
+        logRouteError('ADMIN_ROUTE', err);
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: err?.message || 'Invalid JSON' }));
       }
@@ -911,6 +998,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     // 🚩 CANARY FEATURE FLAGS & DYNAMIC ROLLOUTS (LAUNCHDARKLY PARITY)
     // ==========================================
     if (url.pathname === '/api/admin/flags' && req.method === 'GET') {
+      if (!enforceAdminPerm('admin:metrics')) return true;
       const sqlite = sovraDb.getSqliteEngine();
       const flags = sqlite ? sqlite.getFeatureFlags() : [];
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -919,6 +1007,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/flags/update' && req.method === 'POST') {
+      if (!enforceAdminPerm('flags:write')) return true;
       const { body, ok } = await readBoundedBody(req, res, 16 * 1024);
       if (!ok) return true;
       try {
@@ -935,7 +1024,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: success, message: `Flag '${id}' updated: ${enabled ? 'ENABLED' : 'DISABLED'} (${rolloutPercentage}%)` }));
       } catch (err: any) {
-        console.error('[ADMIN ROUTE EXCEPTION /api/admin/nuclear/switch]:', err);
+        logRouteError('ADMIN_ROUTE', err);
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: err?.message || 'Invalid JSON' }));
       }
@@ -969,6 +1058,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/broadcast/alerts' && req.method === 'GET') {
+      if (!enforceAdminPerm('admin:metrics')) return true;
       const sqlite = sovraDb.getSqliteEngine();
       const alerts = sqlite ? sqlite.getBroadcastAlerts() : [];
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -977,6 +1067,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/broadcast/publish' && req.method === 'POST') {
+      if (!enforceAdminPerm('broadcasts:write')) return true;
       const { body, ok } = await readBoundedBody(req, res, 32 * 1024);
       if (!ok) return true;
       try {
@@ -1001,7 +1092,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true, alertId, message: 'Broadcast alert published to active swarm' }));
       } catch (err: any) {
-        console.error('[ADMIN ROUTE EXCEPTION /api/admin/nuclear/switch]:', err);
+        logRouteError('ADMIN_ROUTE', err);
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: err?.message || 'Invalid JSON' }));
       }
@@ -1009,6 +1100,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/broadcast/dismiss' && req.method === 'POST') {
+      if (!enforceAdminPerm('broadcasts:write')) return true;
       const { body, ok } = await readBoundedBody(req, res, 16 * 1024);
       if (!ok) return true;
       try {
@@ -1021,7 +1113,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true, message: `Alert '${id}' dismissed` }));
       } catch (err: any) {
-        console.error('[ADMIN ROUTE EXCEPTION /api/admin/nuclear/switch]:', err);
+        logRouteError('ADMIN_ROUTE', err);
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: err?.message || 'Invalid JSON' }));
       }
@@ -1032,6 +1124,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     // 🛡️ 1-CLICK FORENSIC DOSSIER & COMPLIANCE VAULT (META SRM PARITY)
     // ==========================================
     if (url.pathname.startsWith('/api/admin/compliance/dossier') && req.method === 'GET') {
+      if (!enforceAdminPerm('forensics:read')) return true;
       const segments = url.pathname.split('/').filter(Boolean);
       const targetDid = decodeURIComponent(segments[segments.length - 1] || '');
       if (!targetDid || targetDid === 'dossier') {
@@ -1052,6 +1145,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/compliance/legal-holds' && req.method === 'GET') {
+      if (!enforceAdminPerm('forensics:read')) return true;
       const sqlite = sovraDb.getSqliteEngine();
       const legalHolds = sqlite ? sqlite.getLegalHolds() : [];
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1060,6 +1154,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/compliance/legal-hold' && req.method === 'POST') {
+      if (!enforceAdminPerm('admin:security')) return true;
       const { body, ok } = await readBoundedBody(req, res, 16 * 1024);
       if (!ok) return true;
       try {
@@ -1085,7 +1180,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
           res.end(JSON.stringify({ ok: true, message: `Legal hold sealed for ${did}`, legalHold: true, caseReference }));
         }
       } catch (err: any) {
-        console.error('[ADMIN ROUTE EXCEPTION /api/admin/nuclear/switch]:', err);
+        logRouteError('ADMIN_ROUTE', err);
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: err?.message || 'Invalid JSON' }));
       }
@@ -1096,6 +1191,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     // 💸 REVENUE LEAKAGE RADAR & MONETIZATION (PHASE 2)
     // ==========================================
     if (url.pathname === '/api/admin/revenue/solvency-audit' && req.method === 'GET') {
+      if (!enforceAdminPerm('solvency:read')) return true;
       const sqlite = sovraDb.getSqliteEngine();
       const report = sqlite ? sqlite.getTreasurySolvencyReport() : sovraDb.getTreasurySolvencyReport();
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1104,6 +1200,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/revenue/take-rate' && req.method === 'GET') {
+      if (!enforceAdminPerm('solvency:read')) return true;
       const sqlite = sovraDb.getSqliteEngine();
       const takeRatePct = sqlite ? sqlite.getPlatformTakeRate() : 5.0;
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1154,7 +1251,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
           message: `Platform take-rate set to ${updatedRate}%`,
         }));
       } catch (err: any) {
-        console.error('[ADMIN ROUTE EXCEPTION /api/admin/revenue/take-rate]:', err);
+        logRouteError('ADMIN_REVENUE_TAKE_RATE', err);
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: err?.message || 'Invalid JSON' }));
       }
@@ -1162,6 +1259,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/revenue/scan-leakage' && req.method === 'POST') {
+      if (!enforceAdminPerm('take_rate:write')) return true;
       const { body, ok } = await readBoundedBody(req, res, 32 * 1024);
       if (!ok) return true;
       try {
@@ -1182,7 +1280,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true, ...scanResult }));
       } catch (err: any) {
-        console.error('[ADMIN ROUTE EXCEPTION /api/admin/nuclear/switch]:', err);
+        logRouteError('ADMIN_ROUTE', err);
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: err?.message || 'Invalid JSON' }));
       }
@@ -1190,6 +1288,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/revenue/disintermediation-events' && req.method === 'GET') {
+      if (!enforceAdminPerm('solvency:read')) return true;
       const sqlite = sovraDb.getSqliteEngine();
       const events = sqlite ? sqlite.getDisintermediationEvents(50) : [];
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1198,6 +1297,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/revenue/wash-trading-cycles' && req.method === 'GET') {
+      if (!enforceAdminPerm('solvency:read')) return true;
       const sqlite = sovraDb.getSqliteEngine();
       const cycles = sqlite ? sqlite.detectWashTradingCycles(72) : [];
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1206,6 +1306,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/revenue/transfer' && req.method === 'POST') {
+      if (!enforceAdminPerm('ledger:transfer')) return true;
       const { body, ok } = await readBoundedBody(req, res, 16 * 1024);
       if (!ok) return true;
       try {
@@ -1228,7 +1329,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true, transferId, fromDid, toDid, amountSov }));
       } catch (err: any) {
-        console.error('[ADMIN ROUTE EXCEPTION /api/admin/nuclear/switch]:', err);
+        logRouteError('ADMIN_ROUTE', err);
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: err?.message || 'Invalid JSON' }));
       }
@@ -1239,6 +1340,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     // 👁️ GOD-MODE OMNISCIENT APIS (PANOPTICON, NUCLEAR & GHOST)
     // ==========================================
     if (url.pathname === '/api/admin/panopticon/sessions' && req.method === 'GET') {
+      if (!enforceAdminPerm('admin:security')) return true;
       const sqlite = sovraDb.getSqliteEngine();
       const sessions = sqlite ? sqlite.getPanopticonSessions(100) : [];
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1247,6 +1349,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/panopticon/terminate' && req.method === 'POST') {
+      if (!enforceAdminPerm('sessions:terminate')) return true;
       const { body, ok } = await readBoundedBody(req, res, 16 * 1024);
       if (!ok) return true;
       try {
@@ -1263,7 +1366,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: success, message: 'Session terminated and credentials revoked' }));
       } catch (err: any) {
-        console.error('[ADMIN ROUTE EXCEPTION /api/admin/nuclear/switch]:', err);
+        logRouteError('ADMIN_ROUTE', err);
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: err?.message || 'Invalid JSON' }));
       }
@@ -1273,6 +1376,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
 
 
     if (url.pathname === '/api/admin/nuclear/switches' && req.method === 'GET') {
+      if (!enforceAdminPerm('admin:metrics')) return true;
       const sqlite = sovraDb.getSqliteEngine();
       const switches = sqlite ? sqlite.getKillSwitches() : [];
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1312,7 +1416,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: success, message: `Kill switch '${switchId}' set to ${active ? 'ACTIVE (FROZEN)' : 'STANDBY'}` }));
       } catch (err: any) {
-        console.error('[ADMIN ROUTE EXCEPTION /api/admin/nuclear/switch]:', err);
+        logRouteError('ADMIN_ROUTE', err);
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: err?.message || 'Invalid JSON' }));
       }
@@ -1320,6 +1424,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/honeypot/intrusions' && req.method === 'GET') {
+      if (!enforceAdminPerm('admin:security')) return true;
       const sqlite = sovraDb.getSqliteEngine();
       const intrusions = sqlite ? sqlite.getHoneypotIntrusions(50) : [];
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1363,7 +1468,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
           ghostUrl: `/?ghostToken=${session.ghostToken}`,
         }));
       } catch (err: any) {
-        console.error('[ADMIN ROUTE EXCEPTION /api/admin/nuclear/switch]:', err);
+        logRouteError('ADMIN_ROUTE', err);
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: err?.message || 'Invalid JSON' }));
       }
@@ -1371,6 +1476,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/sentinel/status' && req.method === 'GET') {
+      if (!enforceAdminPerm('admin:metrics')) return true;
       const sqlite = sovraDb.getSqliteEngine();
       const status = sqlite ? sqlite.runSentinelHealthAudit() : { threatLevel: 'GREEN', score: 10 };
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1382,6 +1488,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     // 📡 WIRETAP X-RAY & UNIT ECONOMICS APIS (PHASE 4)
     // ==========================================
     if (url.pathname === '/api/admin/wiretap/stream' && req.method === 'GET') {
+      if (!enforceAdminPerm('wiretap:read')) return true;
       const sqlite = sovraDb.getSqliteEngine();
       const telemetry = sqlite ? sqlite.getWiretapRequests(50) : [];
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1390,6 +1497,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/economics/runway' && req.method === 'GET') {
+      if (!enforceAdminPerm('admin:metrics')) return true;
       const sqlite = sovraDb.getSqliteEngine();
       const runway = sqlite ? sqlite.getRunwayForecast() : null;
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1398,6 +1506,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/economics/creator-roi' && req.method === 'GET') {
+      if (!enforceAdminPerm('admin:metrics')) return true;
       const sqlite = sovraDb.getSqliteEngine();
       const creators = sqlite ? sqlite.getCreatorRoiAttribution() : [];
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1406,6 +1515,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/chronos/snapshot' && req.method === 'POST') {
+      if (!enforceAdminPerm('snapshots:write')) return true;
       const { body, ok } = await readBoundedBody(req, res, 16 * 1024);
       if (!ok) return true;
       try {
@@ -1422,7 +1532,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true, snapshot, message: 'Chronos immutable point-in-time snapshot sealed' }));
       } catch (err: any) {
-        console.error('[ADMIN ROUTE EXCEPTION /api/admin/nuclear/switch]:', err);
+        logRouteError('ADMIN_ROUTE', err);
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: err?.message || 'Invalid JSON' }));
       }
@@ -1430,6 +1540,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/chronos/snapshots' && req.method === 'GET') {
+      if (!enforceAdminPerm('admin:metrics')) return true;
       const sqlite = sovraDb.getSqliteEngine();
       const snapshots = sqlite ? sqlite.listChronosSnapshots() : [];
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1441,6 +1552,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     // 🔐 RBAC STATION & CRYPTOGRAPHIC AUDIT LEDGER ENDPOINTS
     // ==========================================
     if (url.pathname === '/api/admin/rbac/roles' && req.method === 'GET') {
+      if (!enforceAdminPerm('admin:metrics')) return true;
       const sqlite = sovraDb.getSqliteEngine();
       const roles = sqlite ? sqlite.listRbacRoles() : [];
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1469,7 +1581,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true, message: `Role '${role}' assigned to ${adminDid}` }));
       } catch (err: any) {
-        console.error('[ADMIN ROUTE EXCEPTION /api/admin/nuclear/switch]:', err);
+        logRouteError('ADMIN_ROUTE', err);
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: err?.message || 'Invalid JSON' }));
       }
@@ -1477,6 +1589,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/audit/ledger' && req.method === 'GET') {
+      if (!enforceAdminPerm('admin:security')) return true;
       const limit = Number(url.searchParams.get('limit') || 100);
       const sqlite = sovraDb.getSqliteEngine();
       const ledger = sqlite ? sqlite.getTamperProofAuditLedger(limit) : [];
@@ -1486,6 +1599,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if (url.pathname === '/api/admin/audit/verify-chain' && req.method === 'GET') {
+      if (!enforceAdminPerm('admin:metrics')) return true;
       const sqlite = sovraDb.getSqliteEngine();
       const audit = sqlite ? sqlite.verifyTamperProofAuditChain() : { isValid: false, totalEntries: 0, headHash: 'EMPTY' };
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1535,6 +1649,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     // ⚡ ZERO-BLOCKING ASYNC WASH-TRADING CYCLE SCANNER
     // ==========================================
     if (url.pathname === '/api/admin/revenue/wash-trading-async' && req.method === 'GET') {
+      if (!enforceAdminPerm('solvency:read')) return true;
       const sqlite = sovraDb.getSqliteEngine();
       if (!sqlite) {
         res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -2085,7 +2200,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: delRes.ok, channelId }));
       } catch (err: any) {
-        console.error('[ADMIN ROUTE EXCEPTION /api/admin/nuclear/switch]:', err);
+        logRouteError('ADMIN_ROUTE', err);
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: err?.message || 'Invalid JSON' }));
       }
@@ -2125,7 +2240,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: delRes.ok, pageId }));
       } catch (err: any) {
-        console.error('[ADMIN ROUTE EXCEPTION /api/admin/nuclear/switch]:', err);
+        logRouteError('ADMIN_ROUTE', err);
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: err?.message || 'Invalid JSON' }));
       }
@@ -2184,7 +2299,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
           return true;
         }
 
-        console.log(`[SECURITY] Authenticated Emergency Panic triggered by ${principal!.did} (${principal!.role})`);
+        logger.info('[SECURITY] Authenticated Emergency Panic triggered', { did: principal!.did, role: principal!.role });
 
         const panicResult = await adminSecurity.executeEmergencyPanic({
           principal: principal!,
@@ -2195,7 +2310,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
             try {
               await node.stop();
             } catch (err) {
-              console.warn('[SECURITY] Network stop warning during panic:', err);
+              logger.warn('[SECURITY] Network stop warning during panic', { error: err instanceof Error ? err.message : String(err) });
             }
           },
           onRevokeSessions: async () => {
@@ -2214,7 +2329,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
                 }
               }
             } catch (err) {
-              console.warn('[SECURITY] Cache clearing warning during panic:', err);
+              logger.warn('[SECURITY] Cache clearing warning during panic', { error: err instanceof Error ? err.message : String(err) });
             }
           },
         });
@@ -2235,6 +2350,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     // 💾 DISASTER RECOVERY & SYSTEM SNAPSHOT BACKUPS
     // ==========================================
     if ((url.pathname === '/api/admin/backup/status' || url.pathname === '/api/backup/status') && req.method === 'GET') {
+      if (!enforceAdminPerm('telemetry:read')) return true;
       try {
         const mgr = new SovraBackupManager(STORAGE_DIR);
         const backups = mgr.listBackups();
@@ -2248,6 +2364,7 @@ export async function handleAdminConsoleRoutes(ctx: AdminConsoleRouteContext): P
     }
 
     if ((url.pathname === '/api/admin/backup/create' || url.pathname === '/api/backup/create') && req.method === 'POST') {
+      if (!enforceAdminPerm('admin:security')) return true;
       try {
         const mgr = new SovraBackupManager(STORAGE_DIR);
         const result = mgr.createBackup({ tag: 'api_trigger' });

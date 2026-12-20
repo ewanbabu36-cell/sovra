@@ -53,8 +53,19 @@ function createMockReqRes(method: string, url: string, bodyObj?: any) {
 describe('Cycle 2: Self-Sovereign Autonomous On-Node AI Agents (OpenAI Swarm Killer)', () => {
   const ownerDid = `did:sovra:agent_commander_${Date.now()}`;
   let agentId = '';
+  const ownerCtx = {
+    resolvePrincipal: () => ({ did: ownerDid, role: 'USER' } as any),
+    enforceAuth: () => ({ did: ownerDid, role: 'USER' } as any),
+  };
 
-  it('POST /api/agents/deploy launches an autonomous agent daemon with a bounded sub-wallet', async () => {
+  it('POST /api/agents/deploy blocks unauthenticated callers (401) and deploys for authenticated owner', async () => {
+    const unauth = createMockReqRes('POST', '/api/agents/deploy', {
+      ownerDid,
+      name: 'Unauthorized Bot',
+    });
+    await handleAgentRoutes(unauth.req, unauth.res);
+    expect(unauth.getResponse().statusCode).toBe(401);
+
     const { req, res, getResponse } = createMockReqRes('POST', '/api/agents/deploy', {
       ownerDid,
       name: 'P2P Arbitrage Scout',
@@ -63,7 +74,7 @@ describe('Cycle 2: Self-Sovereign Autonomous On-Node AI Agents (OpenAI Swarm Kil
       permissions: ['p2p_trade', 'price_oracle_read', 'micro_settle'],
     });
 
-    const handled = await handleAgentRoutes(req, res);
+    const handled = await handleAgentRoutes(req, res, ownerCtx);
     expect(handled).toBe(true);
 
     const resp = getResponse();
@@ -81,7 +92,7 @@ describe('Cycle 2: Self-Sovereign Autonomous On-Node AI Agents (OpenAI Swarm Kil
 
   it('GET /api/agents/list retrieves autonomous agents belonging to commander DID', async () => {
     const { req, res, getResponse } = createMockReqRes('GET', `/api/agents/list?ownerDid=${encodeURIComponent(ownerDid)}`);
-    const handled = await handleAgentRoutes(req, res);
+    const handled = await handleAgentRoutes(req, res, ownerCtx);
     expect(handled).toBe(true);
 
     const resp = getResponse();
@@ -93,13 +104,23 @@ describe('Cycle 2: Self-Sovereign Autonomous On-Node AI Agents (OpenAI Swarm Kil
     expect(json.agents.some((a: any) => a.id === agentId)).toBe(true);
   });
 
-  it('POST /api/agents/trigger-cycle executes autonomous reasoning cycle within safety sandbox', async () => {
+  it('POST /api/agents/trigger-cycle rejects non-owners (403) and executes for owner', async () => {
+    const nonOwnerTrigger = createMockReqRes('POST', '/api/agents/trigger-cycle', {
+      agentId,
+      triggerReason: 'hijack_attempt',
+    });
+    await handleAgentRoutes(nonOwnerTrigger.req, nonOwnerTrigger.res, {
+      resolvePrincipal: () => ({ did: 'did:sovra:attacker_agent', role: 'USER' } as any),
+      enforceAuth: () => ({ did: 'did:sovra:attacker_agent', role: 'USER' } as any),
+    });
+    expect(nonOwnerTrigger.getResponse().statusCode).toBe(403);
+
     const { req, res, getResponse } = createMockReqRes('POST', '/api/agents/trigger-cycle', {
       agentId,
       triggerReason: 'cron_tick_opportunity_scan',
     });
 
-    const handled = await handleAgentRoutes(req, res);
+    const handled = await handleAgentRoutes(req, res, ownerCtx);
     expect(handled).toBe(true);
 
     const resp = getResponse();

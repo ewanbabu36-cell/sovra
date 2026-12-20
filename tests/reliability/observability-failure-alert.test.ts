@@ -51,8 +51,14 @@ describe('Sovra Observability, Health Probes & Telemetry Suite', () => {
     expect(data.database.journalMode).toBe('WAL');
   });
 
-  it('GET /metrics provides Prometheus-formatted scrapable telemetry', async () => {
-    const res = await fetch(`${BASE_URL}/metrics`);
+  it('GET /metrics blocks unauthenticated scraping (401) and provides Prometheus telemetry with operator/metrics token', async () => {
+    const unauthRes = await fetch(`${BASE_URL}/metrics`);
+    expect(unauthRes.status).toBe(401);
+
+    const metricsToken = process.env.METRICS_BEARER_TOKEN || process.env.ADMIN_SECRET_KEY || 'sovra-test-admin-secret-key-32-chars-ok!';
+    const res = await fetch(`${BASE_URL}/metrics`, {
+      headers: { Authorization: `Bearer ${metricsToken}` },
+    });
     expect(res.status).toBe(200);
     expect(res.headers.get('Content-Type')).toContain('text/plain');
 

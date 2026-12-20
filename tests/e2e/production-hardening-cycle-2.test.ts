@@ -46,6 +46,14 @@ describe('Production Hardening Cycle 2 Verification Suite', () => {
         const data = await regRes.json();
         sessionToken = data.sessionToken;
         testUserDid = data.user?.did || data.did || 'did:sovra:testuser';
+        await fetch(`${DEV_SERVER_HTTP}/api/wallet/faucet/claim`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${sessionToken}`,
+          },
+          body: JSON.stringify({ did: testUserDid, amount: 50 }),
+        });
       }
     } catch {
       // Dev server may run without registration requirement in mock mode
@@ -177,12 +185,21 @@ describe('Production Hardening Cycle 2 Verification Suite', () => {
   // 3. CLIENT-SIDE DOUBLE RATCHET WIRE ENCRYPTION (CHACHA20-POLY1305)
   // ============================================================
   describe('Dimension 1 & 5: Double Ratchet Wire Encryption', () => {
-    it('encrypts and decrypts payloads symmetrically with advancing ratchet chains', () => {
+    it('encrypts and decrypts payloads symmetrically with advancing ratchet chains', async () => {
       const aliceDid = 'did:sovra:alice_device_1';
       const bobDid = 'did:sovra:bob_device_2';
 
       const aliceEngine = new DoubleRatchetChatEngine(aliceDid);
       const bobEngine = new DoubleRatchetChatEngine(bobDid);
+
+      // Fail-closed: cannot encrypt/decrypt using deterministic public-DID derivation
+      expect(() => aliceEngine.encryptPayload(bobDid, 'uninitialized')).toThrow(/sharedRootSecret/i);
+
+      const { generateX25519KeyPair } = await import('../../packages/crypto/src/primitives.ts');
+      const aliceKx = generateX25519KeyPair();
+      const bobKx = generateX25519KeyPair();
+      aliceEngine.establishX25519Session(bobDid, aliceKx.privateKey, bobKx.publicKey);
+      bobEngine.establishX25519Session(aliceDid, bobKx.privateKey, aliceKx.publicKey);
 
       const plaintext1 = 'Secret message: meet at 0200 UTC at the mesh gateway.';
 
@@ -216,12 +233,17 @@ describe('Production Hardening Cycle 2 Verification Suite', () => {
       expect(aliceDec).toBe(bobReply);
     });
 
-    it('fails decryption with authentication error if ciphertext is tampered', () => {
+    it('fails decryption with authentication error if ciphertext is tampered', async () => {
       const aliceDid = 'did:sovra:alice_device_1';
       const bobDid = 'did:sovra:bob_device_2';
 
       const aliceEngine = new DoubleRatchetChatEngine(aliceDid);
       const bobEngine = new DoubleRatchetChatEngine(bobDid);
+      const { generateX25519KeyPair } = await import('../../packages/crypto/src/primitives.ts');
+      const aliceKx = generateX25519KeyPair();
+      const bobKx = generateX25519KeyPair();
+      aliceEngine.establishX25519Session(bobDid, aliceKx.privateKey, bobKx.publicKey);
+      bobEngine.establishX25519Session(aliceDid, bobKx.privateKey, aliceKx.publicKey);
 
       const enc = aliceEngine.encryptPayload(bobDid, 'Integrity verification payload');
 

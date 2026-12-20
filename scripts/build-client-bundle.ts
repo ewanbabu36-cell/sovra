@@ -18,13 +18,17 @@ export async function buildClientBundle(): Promise<string> {
     fs.mkdirSync(outDir, { recursive: true });
   }
 
+  const includeSourceMap =
+    process.env.BUNDLE_SOURCE_MAP === 'true' &&
+    process.env.NODE_ENV !== 'production';
+
   console.log('[Build] Compiling and bundling client assets...');
   const result = await esbuild.build({
     entryPoints: [entryPath],
     outfile: outFile,
     bundle: true,
     minify: true,
-    sourcemap: true,
+    sourcemap: includeSourceMap,
     format: 'iife',
     globalName: 'SovraApp',
     platform: 'browser',
@@ -56,8 +60,12 @@ export async function buildClientBundle(): Promise<string> {
   // Mirror to sovra.bundle.js for modern asset routing
   const sovraOutFile = path.join(outDir, 'sovra.bundle.js');
   fs.copyFileSync(outFile, sovraOutFile);
-  if (fs.existsSync(outFile + '.map')) {
+  if (includeSourceMap && fs.existsSync(outFile + '.map')) {
     fs.copyFileSync(outFile + '.map', sovraOutFile + '.map');
+  } else {
+    for (const staleMap of [outFile + '.map', sovraOutFile + '.map']) {
+      try { if (fs.existsSync(staleMap)) fs.unlinkSync(staleMap); } catch {}
+    }
   }
 
   // Compile and minify CSS bundle
@@ -70,10 +78,25 @@ export async function buildClientBundle(): Promise<string> {
       outfile: outCssFile,
       bundle: true,
       minify: true,
-      sourcemap: true,
+      sourcemap: includeSourceMap,
     });
+    if (!includeSourceMap && fs.existsSync(outCssFile + '.map')) {
+      try { fs.unlinkSync(outCssFile + '.map'); } catch {}
+    }
     const cssStats = fs.statSync(outCssFile);
     console.log(`[Build] Stylesheet bundle successfully generated: ${outCssFile} (${cssStats.size} bytes)`);
+  }
+
+  // Clean up any stale .map artifacts in dist & static when sourcemaps are disabled
+  if (!includeSourceMap) {
+    for (const dir of [outDir, path.resolve(rootDir, 'chain/cmd/sovrad/static')]) {
+      if (!fs.existsSync(dir)) continue;
+      for (const f of fs.readdirSync(dir)) {
+        if (f.endsWith('.map')) {
+          try { fs.unlinkSync(path.join(dir, f)); } catch {}
+        }
+      }
+    }
   }
 
   // Sync updated client artifacts & BitSwap SW to embedded sovrad static dir

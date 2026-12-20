@@ -285,10 +285,11 @@ func initNode(moniker string, flags NodeFlags, rpcPort, p2pPort int) {
 	cfgBz, _ := json.MarshalIndent(cfg, "", "  ")
 	_ = os.WriteFile(filepath.Join(homeDir, "config.json"), cfgBz, 0644)
 
-	// Create default genesis with 30M SOV allocated to validator
+	// Create default genesis with 30M SOV allocated to validator and bounded block gas
 	gen := node.GenesisState{
-		ChainID:     chainID,
-		GenesisTime: time.Now().Unix(),
+		ChainID:         chainID,
+		GenesisTime:     time.Now().Unix(),
+		ConsensusParams: node.DefaultBoundedConsensusParams(),
 		Accounts: map[string]string{
 			ks.Address: issuancetypes.GenesisCap.String(), // 30M SOV in uSOV
 		},
@@ -649,11 +650,12 @@ func generateTestnet(numVals int, baseDir string, passphrase string, insecurePla
 
 	// Single unified genesis state
 	gen := node.GenesisState{
-		ChainID:     chainID,
-		GenesisTime: genesisTime,
-		Accounts:    accounts,
-		Validators:  validators,
-		SeedNodes:   seedNodes,
+		ChainID:         chainID,
+		GenesisTime:     genesisTime,
+		ConsensusParams: node.DefaultBoundedConsensusParams(),
+		Accounts:        accounts,
+		Validators:      validators,
+		SeedNodes:       seedNodes,
 	}
 	genBz, _ := json.MarshalIndent(gen, "", "  ")
 
@@ -777,6 +779,7 @@ func startNode(flags NodeFlags) {
 	// Load validator signing mechanism: either via remote PrivValidator daemon (TMKMS/CloudHSM) or local keystore
 	var privVal privval.PrivValidator
 	var pubKey ed25519.PublicKey
+	var p2pPrivKey ed25519.PrivateKey
 	var nodeAddr string
 
 	remotePrivValAddr := ""
@@ -866,6 +869,7 @@ func startNode(flags NodeFlags) {
 		}
 
 		if len(privKey) > 0 {
+			p2pPrivKey = privKey
 			privVal = privval.NewLocalPrivValidator(privKey)
 		}
 	}
@@ -1131,6 +1135,12 @@ func startNode(flags NodeFlags) {
 		},
 	}
 
+	if len(p2pPrivKey) > 0 {
+		cfg.P2P.NodePrivKey = p2pPrivKey
+		if !strings.EqualFold(os.Getenv("SOVRA_P2P_DISABLE_TLS"), "true") {
+			cfg.P2P.EnableTLS = true
+		}
+	}
 	p2pSwitch = p2p.NewSwitch(cfg.P2P, nodeID, cfg.Moniker, cfg.ChainID, cfg.P2PPort, swCallbacks)
 	if err := p2pSwitch.Start(); err != nil {
 		fmt.Printf("Warning: P2P Switch failed to start: %v\n", err)

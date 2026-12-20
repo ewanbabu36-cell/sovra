@@ -1,0 +1,319 @@
+status,category,risk_tier,file_path,rationale,bytes
+"M","feature_implementation","medium",".env.example","Application, UI, SDK, script, or helper source code",3557
+"M","configuration_changes","high",".github/workflows/ci.yml","CI/CD, deployment container/K8s, build, or security configuration",2085
+"M","configuration_changes","high",".github/workflows/mobile-release.yml","CI/CD, deployment container/K8s, build, or security configuration",7144
+"M","configuration_changes","high",".github/workflows/production-release.yml","CI/CD, deployment container/K8s, build, or security configuration",3482
+"M","configuration_changes","high",".gitignore","CI/CD, deployment container/K8s, build, or security configuration",1734
+"M","feature_implementation","medium","Dockerfile","Application, UI, SDK, script, or helper source code",2119
+"M","dependency_changes","high","apps/sovra-admin/package.json","Manifest or lockfile change affecting dependency graph",640
+"M","dependency_changes","high","apps/sovra-app/package.json","Manifest or lockfile change affecting dependency graph",857
+"M","feature_implementation","medium","apps/sovra-app/src/hooks/useE2EEMessenger.ts","Application, UI, SDK, script, or helper source code",3154
+"M","tests","medium","apps/sovra-app/test/frontend-layers.test.ts","Automated unit, security, E2E, Go, or Playwright test",16619
+"M","configuration_changes","high","apps/sovra-app/tsconfig.json","CI/CD, deployment container/K8s, build, or security configuration",199
+"M","configuration_changes","high","apps/sovra-mobile/android/app/build.gradle","CI/CD, deployment container/K8s, build, or security configuration",3406
+"M","security_and_protocol","critical","apps/sovra-mobile/android/app/src/main/AndroidManifest.xml","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",5535
+"M","generated_artifacts","medium","apps/sovra-mobile/android/app/src/main/assets/bundle.js","Compiled runtime binary or bundled static frontend assets",807569
+"D","generated_artifacts","medium","apps/sovra-mobile/android/app/src/main/assets/bundle.js.map","Compiled runtime binary or bundled static frontend assets",0
+"M","security_and_protocol","critical","apps/sovra-mobile/android/app/src/main/java/network/sovra/mobile/MainActivity.kt","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",37871
+"M","security_and_protocol","critical","apps/sovra-mobile/android/app/src/main/java/network/sovra/mobile/net/SovraHttpBridge.kt","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",18319
+"M","security_and_protocol","critical","apps/sovra-mobile/android/app/src/main/java/network/sovra/mobile/push/SovraUnifiedPushReceiver.kt","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",11385
+"M","security_and_protocol","critical","apps/sovra-mobile/android/app/src/main/java/network/sovra/mobile/security/SovraHardwareKeystore.kt","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",7337
+"M","security_and_protocol","critical","apps/sovra-mobile/android/app/src/main/res/xml/network_security_config.xml","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",665
+"M","configuration_changes","high","apps/sovra-mobile/android/build.gradle","CI/CD, deployment container/K8s, build, or security configuration",598
+"M","configuration_changes","high","apps/sovra-mobile/android/gradle.properties","CI/CD, deployment container/K8s, build, or security configuration",208
+"M","feature_implementation","medium","apps/sovra-mobile/build-mobile-bundle.ts","Application, UI, SDK, script, or helper source code",4140
+"M","configuration_changes","high","apps/sovra-mobile/eas.json","CI/CD, deployment container/K8s, build, or security configuration",1102
+"M","configuration_changes","high","apps/sovra-mobile/ios/SovraBleNative.podspec","CI/CD, deployment container/K8s, build, or security configuration",756
+"M","configuration_changes","high","apps/sovra-mobile/ios/SovraMobile/Info.plist","CI/CD, deployment container/K8s, build, or security configuration",2429
+"M","dependency_changes","high","apps/sovra-mobile/package.json","Manifest or lockfile change affecting dependency graph",1120
+"M","feature_implementation","medium","apps/sovra-mobile/src/components/CreatorStudioDrawer.tsx","Application, UI, SDK, script, or helper source code",18585
+"M","feature_implementation","medium","apps/sovra-mobile/src/components/SovereignCheckoutModal.tsx","Application, UI, SDK, script, or helper source code",18014
+"M","feature_implementation","medium","apps/sovra-mobile/src/components/SovereignHeroAnchorCard.tsx","Application, UI, SDK, script, or helper source code",11738
+"M","feature_implementation","medium","apps/sovra-mobile/src/navigation/BottomTabNavigator.tsx","Application, UI, SDK, script, or helper source code",44506
+"M","feature_implementation","medium","apps/sovra-mobile/src/screens/CommunityJuryScreen.tsx","Application, UI, SDK, script, or helper source code",11595
+"M","feature_implementation","medium","apps/sovra-mobile/src/screens/FeedScreen.tsx","Application, UI, SDK, script, or helper source code",131720
+"M","feature_implementation","medium","apps/sovra-mobile/src/screens/MeScreen.tsx","Application, UI, SDK, script, or helper source code",89415
+"M","feature_implementation","medium","apps/sovra-mobile/src/services/api.ts","Application, UI, SDK, script, or helper source code",85177
+"M","tests","medium","apps/sovra-mobile/test/dynamic-data-layer.test.ts","Automated unit, security, E2E, Go, or Playwright test",4868
+"M","configuration_changes","high","apps/sovra-mobile/tsconfig.json","CI/CD, deployment container/K8s, build, or security configuration",619
+"M","feature_implementation","medium","chain/cmd/rotate-keys/main.go","Application, UI, SDK, script, or helper source code",5342
+"M","feature_implementation","medium","chain/cmd/sovrad/main.go","Application, UI, SDK, script, or helper source code",99636
+"M","tests","medium","chain/cmd/sovrad/main_test.go","Automated unit, security, E2E, Go, or Playwright test",7451
+"M","generated_artifacts","medium","chain/cmd/sovrad/static/sovra.bundle.js","Compiled runtime binary or bundled static frontend assets",265721
+"M","generated_artifacts","medium","chain/cmd/sovrad/static/sovra.css","Compiled runtime binary or bundled static frontend assets",369930
+"M","feature_implementation","medium","chain/node/types.go","Application, UI, SDK, script, or helper source code",13337
+"M","tests","medium","chain/p2p/p2p_test.go","Automated unit, security, E2E, Go, or Playwright test",9525
+"M","security_and_protocol","critical","chain/p2p/peer.go","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",3470
+"M","security_and_protocol","critical","chain/p2p/switch.go","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",14982
+"M","security_and_protocol","critical","chain/p2p/types.go","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",5096
+"M","security_and_protocol","critical","chain/privval/hsm.go","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",19204
+"M","tests","medium","chain/privval/privval_test.go","Automated unit, security, E2E, Go, or Playwright test",11124
+"M","security_and_protocol","critical","chain/privval/remote.go","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",5999
+"M","security_and_protocol","critical","chain/privval/signer_server.go","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",7372
+"M","security_and_protocol","critical","chain/privval/types.go","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",4868
+"M","feature_implementation","medium","chain/sovra-mainnet-node/genesis.json","Application, UI, SDK, script, or helper source code",4913
+"M","configuration_changes","high","deploy/docker-compose.prod.yml","CI/CD, deployment container/K8s, build, or security configuration",3636
+"M","configuration_changes","high","deploy/kubernetes/sovra-node.yaml","CI/CD, deployment container/K8s, build, or security configuration",9592
+"M","configuration_changes","high","deploy/validators/docker-compose.validators.yml","CI/CD, deployment container/K8s, build, or security configuration",4131
+"M","feature_implementation","medium","docker-compose.prod.yml","Application, UI, SDK, script, or helper source code",1347
+"M","configuration_changes","high","docker/Dockerfile.production","CI/CD, deployment container/K8s, build, or security configuration",2002
+"M","configuration_changes","high","docker/Dockerfile.seed","CI/CD, deployment container/K8s, build, or security configuration",1216
+"M","configuration_changes","high","docker/Dockerfile.validator","CI/CD, deployment container/K8s, build, or security configuration",1252
+"M","configuration_changes","high","docker/docker-compose.decoupled.yml","CI/CD, deployment container/K8s, build, or security configuration",7363
+"M","configuration_changes","high","docker/docker-compose.production.yml","CI/CD, deployment container/K8s, build, or security configuration",4025
+"M","configuration_changes","high","docker/nginx.conf","CI/CD, deployment container/K8s, build, or security configuration",8008
+"M","openapi_spec","low","docs/api/openapi.json","OpenAPI 3.x API contract specification",1373175
+"M","configuration_changes","high","eslint.config.mjs","CI/CD, deployment container/K8s, build, or security configuration",988
+"M","dependency_changes","high","nodes/community-node/package.json","Manifest or lockfile change affecting dependency graph",685
+"M","feature_implementation","medium","nodes/community-node/src/index.ts","Application, UI, SDK, script, or helper source code",5930
+"M","tests","medium","nodes/community-node/test/index.test.ts","Automated unit, security, E2E, Go, or Playwright test",1639
+"M","dependency_changes","high","nodes/full-node/package.json","Manifest or lockfile change affecting dependency graph",680
+"M","feature_implementation","medium","nodes/full-node/src/index.ts","Application, UI, SDK, script, or helper source code",6432
+"M","tests","medium","nodes/full-node/test/index.test.ts","Automated unit, security, E2E, Go, or Playwright test",1821
+"M","dependency_changes","high","nodes/index-node/package.json","Manifest or lockfile change affecting dependency graph",606
+"M","dependency_changes","high","nodes/relay-node/package.json","Manifest or lockfile change affecting dependency graph",568
+"M","dependency_changes","high","nodes/storage-node/package.json","Manifest or lockfile change affecting dependency graph",643
+"M","dependency_changes","high","package.json","Manifest or lockfile change affecting dependency graph",3007
+"M","dependency_changes","high","packages/ai/package.json","Manifest or lockfile change affecting dependency graph",675
+"M","dependency_changes","high","packages/crypto/package.json","Manifest or lockfile change affecting dependency graph",650
+"M","security_and_protocol","critical","packages/crypto/src/pqc.ts","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",22647
+"M","security_and_protocol","critical","packages/crypto/src/zk.ts","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",21519
+"M","tests","medium","packages/crypto/test/pqc.test.ts","Automated unit, security, E2E, Go, or Playwright test",5133
+"M","tests","medium","packages/crypto/test/pqc_fips_vectors.test.ts","Automated unit, security, E2E, Go, or Playwright test",6860
+"M","dependency_changes","high","packages/identity/package.json","Manifest or lockfile change affecting dependency graph",569
+"M","security_and_protocol","critical","packages/identity/src/admin.ts","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",15070
+"M","security_and_protocol","critical","packages/identity/src/psi-discovery.ts","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",7891
+"M","tests","medium","packages/identity/test/admin-credentials.test.ts","Automated unit, security, E2E, Go, or Playwright test",6581
+"M","dependency_changes","high","packages/messaging/package.json","Manifest or lockfile change affecting dependency graph",646
+"M","feature_implementation","medium","packages/messaging/src/chat-engine.ts","Application, UI, SDK, script, or helper source code",19860
+"M","tests","medium","packages/messaging/test/chat-engine.test.ts","Automated unit, security, E2E, Go, or Playwright test",8949
+"M","dependency_changes","high","packages/moderation/package.json","Manifest or lockfile change affecting dependency graph",609
+"M","dependency_changes","high","packages/p2p/package.json","Manifest or lockfile change affecting dependency graph",640
+"M","security_and_protocol","critical","packages/p2p/src/light-client.ts","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",16666
+"M","tests","medium","packages/p2p/test/light-client.test.ts","Automated unit, security, E2E, Go, or Playwright test",9353
+"M","dependency_changes","high","packages/protocol/package.json","Manifest or lockfile change affecting dependency graph",607
+"M","dependency_changes","high","packages/shared/package.json","Manifest or lockfile change affecting dependency graph",471
+"M","dependency_changes","high","packages/social/package.json","Manifest or lockfile change affecting dependency graph",643
+"M","dependency_changes","high","packages/storage/package.json","Manifest or lockfile change affecting dependency graph",606
+"M","dependency_changes","high","packages/ui/package.json","Manifest or lockfile change affecting dependency graph",527
+"M","feature_implementation","medium","phase15_4-activation-evidence.json","Application, UI, SDK, script, or helper source code",1524
+"M","feature_implementation","medium","phase15_4-block-signing-identities.json","Application, UI, SDK, script, or helper source code",7148
+"M","feature_implementation","medium","phase15_4-live-validator-sets.json","Application, UI, SDK, script, or helper source code",2855
+"M","dependency_changes","high","pnpm-lock.yaml","Manifest or lockfile change affecting dependency graph",122858
+"M","feature_implementation","medium","pnpm-workspace.yaml","Application, UI, SDK, script, or helper source code",288
+"M","feature_implementation","medium","scripts/admin-console.ts","Application, UI, SDK, script, or helper source code",438051
+"M","feature_implementation","medium","scripts/admin-security.ts","Application, UI, SDK, script, or helper source code",12124
+"M","feature_implementation","medium","scripts/ble-mesh-engine.ts","Application, UI, SDK, script, or helper source code",22058
+"M","feature_implementation","medium","scripts/blockchain-explorer.ts","Application, UI, SDK, script, or helper source code",78631
+"M","feature_implementation","medium","scripts/build-client-bundle.ts","Application, UI, SDK, script, or helper source code",4895
+"M","feature_implementation","medium","scripts/chain-supervisor.ts","Application, UI, SDK, script, or helper source code",38179
+"M","security_and_protocol","critical","scripts/database-engine.ts","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",846307
+"M","security_and_protocol","critical","scripts/database-sqlite.ts","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",341955
+"M","security_and_protocol","critical","scripts/dev-server.ts","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",446369
+"M","feature_implementation","medium","scripts/env-validator.ts","Application, UI, SDK, script, or helper source code",11840
+"M","feature_implementation","medium","scripts/esbuild-node-shim.ts","Application, UI, SDK, script, or helper source code",12027
+"M","security_and_protocol","critical","scripts/l1-relayer.ts","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",24677
+"M","security_and_protocol","critical","scripts/routes/admin-console.routes.ts","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",104146
+"M","security_and_protocol","critical","scripts/routes/admin_features.routes.ts","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",46927
+"M","feature_implementation","medium","scripts/routes/agent.routes.ts","Application, UI, SDK, script, or helper source code",7821
+"M","feature_implementation","medium","scripts/routes/ai.routes.ts","Application, UI, SDK, script, or helper source code",20928
+"M","security_and_protocol","critical","scripts/routes/auth.routes.ts","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",103663
+"M","feature_implementation","medium","scripts/routes/call.routes.ts","Application, UI, SDK, script, or helper source code",40943
+"M","security_and_protocol","critical","scripts/routes/chat.routes.ts","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",70027
+"M","feature_implementation","medium","scripts/routes/contacts.routes.ts","Application, UI, SDK, script, or helper source code",7249
+"M","feature_implementation","medium","scripts/routes/dapp.routes.ts","Application, UI, SDK, script, or helper source code",12223
+"M","feature_implementation","medium","scripts/routes/depin.routes.ts","Application, UI, SDK, script, or helper source code",7190
+"M","security_and_protocol","critical","scripts/routes/economy.routes.ts","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",48664
+"M","security_and_protocol","critical","scripts/routes/enterprise-protocol.routes.ts","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",102002
+"M","security_and_protocol","critical","scripts/routes/explorer.routes.ts","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",48397
+"M","feature_implementation","medium","scripts/routes/jury-moderation.routes.ts","Application, UI, SDK, script, or helper source code",21763
+"M","feature_implementation","medium","scripts/routes/live.routes.ts","Application, UI, SDK, script, or helper source code",49635
+"M","feature_implementation","medium","scripts/routes/marketplace.routes.ts","Application, UI, SDK, script, or helper source code",10594
+"M","feature_implementation","medium","scripts/routes/media.routes.ts","Application, UI, SDK, script, or helper source code",25683
+"M","feature_implementation","medium","scripts/routes/media_player.routes.ts","Application, UI, SDK, script, or helper source code",11375
+"M","feature_implementation","medium","scripts/routes/notes.routes.ts","Application, UI, SDK, script, or helper source code",6092
+"M","feature_implementation","medium","scripts/routes/offline-pay.routes.ts","Application, UI, SDK, script, or helper source code",10614
+"M","feature_implementation","medium","scripts/routes/operator.routes.ts","Application, UI, SDK, script, or helper source code",17973
+"M","feature_implementation","medium","scripts/routes/push.routes.ts","Application, UI, SDK, script, or helper source code",50220
+"M","feature_implementation","medium","scripts/routes/quadratic.routes.ts","Application, UI, SDK, script, or helper source code",10887
+"M","feature_implementation","medium","scripts/routes/referral.routes.ts","Application, UI, SDK, script, or helper source code",12882
+"M","feature_implementation","medium","scripts/routes/social.routes.ts","Application, UI, SDK, script, or helper source code",62077
+"M","feature_implementation","medium","scripts/routes/spaces.routes.ts","Application, UI, SDK, script, or helper source code",14605
+"M","feature_implementation","medium","scripts/routes/storage.routes.ts","Application, UI, SDK, script, or helper source code",7121
+"M","feature_implementation","medium","scripts/routes/studio.routes.ts","Application, UI, SDK, script, or helper source code",126545
+"M","feature_implementation","medium","scripts/routes/trading.routes.ts","Application, UI, SDK, script, or helper source code",23003
+"M","feature_implementation","medium","scripts/routes/video.routes.ts","Application, UI, SDK, script, or helper source code",68820
+"M","security_and_protocol","critical","scripts/routes/wallet.routes.ts","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",132225
+"M","feature_implementation","medium","scripts/routes/webrtc.routes.ts","Application, UI, SDK, script, or helper source code",3025
+"M","feature_implementation","medium","scripts/routes/wellbeing.routes.ts","Application, UI, SDK, script, or helper source code",8507
+"M","security_and_protocol","critical","scripts/routes/zk.routes.ts","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",14355
+"M","feature_implementation","medium","scripts/sovra-backup-restore.ts","Application, UI, SDK, script, or helper source code",17611
+"M","security_and_protocol","critical","scripts/storage/sovra-store.ts","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",89271
+"M","feature_implementation","medium","scripts/views/layout.view.ts","Application, UI, SDK, script, or helper source code",1504563
+"M","feature_implementation","medium","scripts/views/scripts.view.ts","Application, UI, SDK, script, or helper source code",3149823
+"M","feature_implementation","medium","scripts/webauthn-engine.ts","Application, UI, SDK, script, or helper source code",21444
+"M","feature_implementation","medium","scripts/webrtc-config.ts","Application, UI, SDK, script, or helper source code",6996
+"M","dependency_changes","high","services/api/package.json","Manifest or lockfile change affecting dependency graph",670
+"M","feature_implementation","medium","services/api/src/controllers/auth.controller.ts","Application, UI, SDK, script, or helper source code",10003
+"M","feature_implementation","medium","services/api/src/controllers/chat.controller.ts","Application, UI, SDK, script, or helper source code",8234
+"M","feature_implementation","medium","services/api/src/controllers/social.controller.ts","Application, UI, SDK, script, or helper source code",12626
+"M","feature_implementation","medium","services/api/src/controllers/wallet.controller.ts","Application, UI, SDK, script, or helper source code",5817
+"M","feature_implementation","medium","services/api/src/middleware/auth.middleware.ts","Application, UI, SDK, script, or helper source code",9309
+"M","feature_implementation","medium","services/api/src/routes/index.ts","Application, UI, SDK, script, or helper source code",6955
+"M","feature_implementation","medium","services/api/src/server.ts","Application, UI, SDK, script, or helper source code",28697
+"M","feature_implementation","medium","services/api/src/storage/shared-security-store.ts","Application, UI, SDK, script, or helper source code",12214
+"M","tests","medium","services/api/test/security.test.ts","Automated unit, security, E2E, Go, or Playwright test",16280
+"M","dependency_changes","high","services/moderation-worker/package.json","Manifest or lockfile change affecting dependency graph",656
+"M","dependency_changes","high","services/search/package.json","Manifest or lockfile change affecting dependency graph",569
+"M","dependency_changes","high","services/transcoder/package.json","Manifest or lockfile change affecting dependency graph",608
+"M","tests","medium","tests/audit/pre_launch_adversarial_audit.test.ts","Automated unit, security, E2E, Go, or Playwright test",16440
+"M","tests","medium","tests/e2e/algorithmic-horizon-and-notes.test.ts","Automated unit, security, E2E, Go, or Playwright test",5141
+"M","tests","medium","tests/e2e/autonomous-agents.test.ts","Automated unit, security, E2E, Go, or Playwright test",5028
+"M","tests","medium","tests/e2e/creator-token-amm-and-gating.test.ts","Automated unit, security, E2E, Go, or Playwright test",14518
+"M","tests","medium","tests/e2e/creator-vip-and-mesh-radar.test.ts","Automated unit, security, E2E, Go, or Playwright test",18178
+"M","tests","medium","tests/e2e/cw721-nft-and-livestream-superchat.test.ts","Automated unit, security, E2E, Go, or Playwright test",11982
+"M","tests","medium","tests/e2e/depin-mesh-hotspot.test.ts","Automated unit, security, E2E, Go, or Playwright test",4880
+"M","tests","medium","tests/e2e/fediverse-and-reputation-engine.test.ts","Automated unit, security, E2E, Go, or Playwright test",15353
+"M","tests","medium","tests/e2e/field-push-and-mute.test.ts","Automated unit, security, E2E, Go, or Playwright test",6330
+"M","tests","medium","tests/e2e/final-production-apex.test.ts","Automated unit, security, E2E, Go, or Playwright test",22642
+"M","tests","medium","tests/e2e/global-commercial-expansion.test.ts","Automated unit, security, E2E, Go, or Playwright test",15337
+"M","tests","medium","tests/e2e/master-two-user-journey.test.ts","Automated unit, security, E2E, Go, or Playwright test",32731
+"M","tests","medium","tests/e2e/media-lifecycle-streaming.test.ts","Automated unit, security, E2E, Go, or Playwright test",7732
+"M","tests","medium","tests/e2e/mini-dapp-runtime.test.ts","Automated unit, security, E2E, Go, or Playwright test",6943
+"M","tests","medium","tests/e2e/modern-ui-ux.test.ts","Automated unit, security, E2E, Go, or Playwright test",15397
+"M","tests","medium","tests/e2e/multihost-live-and-auctions.test.ts","Automated unit, security, E2E, Go, or Playwright test",7613
+"M","tests","medium","tests/e2e/post-quantum-and-zk-bridge.test.ts","Automated unit, security, E2E, Go, or Playwright test",18906
+"M","tests","medium","tests/e2e/production-hardening-cycle-2.test.ts","Automated unit, security, E2E, Go, or Playwright test",15274
+"M","tests","medium","tests/e2e/production-hardening-cycle-6.test.ts","Automated unit, security, E2E, Go, or Playwright test",10796
+"M","tests","medium","tests/e2e/production-hardening-cycle-7.test.ts","Automated unit, security, E2E, Go, or Playwright test",9188
+"M","tests","medium","tests/e2e/production-hardening-cycle-9.test.ts","Automated unit, security, E2E, Go, or Playwright test",9049
+"M","tests","medium","tests/e2e/production-hardening-milestones.test.ts","Automated unit, security, E2E, Go, or Playwright test",8980
+"M","tests","medium","tests/e2e/production-zero-mock-hardening.test.ts","Automated unit, security, E2E, Go, or Playwright test",10530
+"M","tests","medium","tests/e2e/profile-node-dashboard-dynamic.test.ts","Automated unit, security, E2E, Go, or Playwright test",18038
+"M","tests","medium","tests/e2e/quadratic-escrows.test.ts","Automated unit, security, E2E, Go, or Playwright test",6549
+"M","tests","medium","tests/e2e/sovereign-importer-and-spaces.test.ts","Automated unit, security, E2E, Go, or Playwright test",15699
+"M","tests","medium","tests/e2e/sovra-live-streaming-broadcast.test.ts","Automated unit, security, E2E, Go, or Playwright test",25934
+"M","tests","medium","tests/e2e/sovra-media-phase5.test.ts","Automated unit, security, E2E, Go, or Playwright test",34564
+"M","tests","medium","tests/e2e/sovra-wellbeing-screentime-phase8.test.ts","Automated unit, security, E2E, Go, or Playwright test",13385
+"M","tests","medium","tests/e2e/tor-governance-and-group-e2ee.test.ts","Automated unit, security, E2E, Go, or Playwright test",16635
+"M","tests","medium","tests/e2e/unbeatable_transformation.test.ts","Automated unit, security, E2E, Go, or Playwright test",14240
+"M","tests","medium","tests/e2e/universal-links-and-blind-push.test.ts","Automated unit, security, E2E, Go, or Playwright test",5654
+"M","tests","medium","tests/e2e/whatsapp-lockscreen-call-standard.test.ts","Automated unit, security, E2E, Go, or Playwright test",12747
+"M","tests","medium","tests/integration/founder-disappears-and-adversarial.test.ts","Automated unit, security, E2E, Go, or Playwright test",28872
+"M","tests","medium","tests/reliability/cloud-deployment-artifacts.test.ts","Automated unit, security, E2E, Go, or Playwright test",6835
+"M","tests","medium","tests/reliability/observability-failure-alert.test.ts","Automated unit, security, E2E, Go, or Playwright test",5380
+"M","tests","medium","tests/reliability/production-deployment-drill.test.ts","Automated unit, security, E2E, Go, or Playwright test",14381
+"M","tests","medium","tests/security/adversarial-phase2-remediation.test.ts","Automated unit, security, E2E, Go, or Playwright test",20691
+"M","tests","medium","tests/security/adversarial-phase38-remediation.test.ts","Automated unit, security, E2E, Go, or Playwright test",11649
+"M","tests","medium","tests/security/enterprise-architecture.test.ts","Automated unit, security, E2E, Go, or Playwright test",33353
+"M","tests","medium","tests/security/p0-phase38-remediation.test.ts","Automated unit, security, E2E, Go, or Playwright test",15914
+"M","tests","medium","tests/security/p0-phase5-verification.test.ts","Automated unit, security, E2E, Go, or Playwright test",12236
+"M","tests","medium","tests/security/phase12-secret-and-auth-hardening.test.ts","Automated unit, security, E2E, Go, or Playwright test",16374
+"M","tests","medium","tests/security/phase16-sanitization-quarantine.test.ts","Automated unit, security, E2E, Go, or Playwright test",18372
+"M","tests","medium","tests/security/phase7-governance-e2ee-adversarial.test.ts","Automated unit, security, E2E, Go, or Playwright test",10594
+"M","tests","medium","tests/security/risk-management-engine.test.ts","Automated unit, security, E2E, Go, or Playwright test",36892
+"M","tests","medium","tests/security/seven_vulnerabilities_hardening.test.ts","Automated unit, security, E2E, Go, or Playwright test",16416
+"M","tests","medium","tests/security/six_modules_remediation.test.ts","Automated unit, security, E2E, Go, or Playwright test",21871
+"M","tests","medium","tests/security/target_multichain_bridge_settlement.test.ts","Automated unit, security, E2E, Go, or Playwright test",14000
+"M","tests","medium","tests/security/target_zk_range_proofs.test.ts","Automated unit, security, E2E, Go, or Playwright test",8004
+"M","tests","medium","tests/security/tokenomics-seven-pillars.test.ts","Automated unit, security, E2E, Go, or Playwright test",19081
+"M","tests","medium","tests/security/wallet_gateway_decoupling.test.ts","Automated unit, security, E2E, Go, or Playwright test",17698
+"M","tests","medium","tests/unit/modular-api-dispatch.test.ts","Automated unit, security, E2E, Go, or Playwright test",15144
+"M","tests","medium","tests/unit/passkey-frictionless-onboarding.test.ts","Automated unit, security, E2E, Go, or Playwright test",2998
+"M","tests","medium","tests/unit/sovereign-totp-authenticator.test.ts","Automated unit, security, E2E, Go, or Playwright test",5959
+"M","configuration_changes","high","tsconfig.json","CI/CD, deployment container/K8s, build, or security configuration",1627
+"M","configuration_changes","high","vitest.config.ts","CI/CD, deployment container/K8s, build, or security configuration",2814
+"??","feature_implementation","medium",".dockerignore","Application, UI, SDK, script, or helper source code",569
+"??","documentation","low","LICENSE","Audit/architecture/legal documentation, signoff, or notices",8780
+"??","documentation","low","THIRD_PARTY_NOTICES.md","Audit/architecture/legal documentation, signoff, or notices",14260
+"??","security_and_protocol","critical","apps/sovra-mobile/android/app/src/main/java/network/sovra/mobile/security/SovraPlayIntegrityModule.kt","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",2925
+"??","security_and_protocol","critical","apps/sovra-mobile/ios/SovraMobile/SovraAppAttestModule.swift","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",3542
+"??","security_and_protocol","critical","apps/sovra-mobile/ios/SovraMobile/SovraCallKitBridge.swift","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",3220
+"??","security_and_protocol","critical","apps/sovra-mobile/ios/SovraMobile/SovraKeychainEnclave.swift","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",7167
+"??","security_and_protocol","critical","apps/sovra-mobile/ios/SovraMobile/SovraSecurityBridge.m","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",1925
+"??","security_and_protocol","critical","apps/sovra-mobile/ios/SovraMobile/SovraTlsPinningDelegate.swift","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",6228
+"??","tests","medium","chain/cmd/rotate-keys/main_test.go","Automated unit, security, E2E, Go, or Playwright test",1949
+"??","security_and_protocol","critical","chain/p2p/tls.go","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",4583
+"??","security_and_protocol","critical","chain/privval/hsm_pkcs11_cgo.go","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",8745
+"??","security_and_protocol","critical","chain/privval/tls.go","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",4619
+"??","feature_implementation","medium","chain/scripts/scrub-compromised-keys-history.ps1","Application, UI, SDK, script, or helper source code",1915
+"??","tests","medium","chain/x/bank/keeper_test.go","Automated unit, security, E2E, Go, or Playwright test",3430
+"??","tests","medium","chain/x/wasm/keeper/keeper_test.go","Automated unit, security, E2E, Go, or Playwright test",2324
+"??","tests","medium","chain/x/wasm/types/types_test.go","Automated unit, security, E2E, Go, or Playwright test",1033
+"??","tests","medium","chain/x/wasm/vm/vm_test.go","Automated unit, security, E2E, Go, or Playwright test",3058
+"??","documentation","low","docs/API_AUDIT_REPORT.md","Audit/architecture/legal documentation, signoff, or notices",13751
+"??","documentation","low","docs/API_SECURITY_AUDIT.md","Audit/architecture/legal documentation, signoff, or notices",6653
+"??","documentation","low","docs/APPLICATION_COMPONENT_INVENTORY.md","Audit/architecture/legal documentation, signoff, or notices",8417
+"??","documentation","low","docs/ARCHITECTURE_AUDIT.md","Audit/architecture/legal documentation, signoff, or notices",11985
+"??","documentation","low","docs/AUTHENTICATION_AUTHORIZATION_AUDIT.md","Audit/architecture/legal documentation, signoff, or notices",8290
+"??","documentation","low","docs/COMPLETE_PROJECT_AUDIT.md","Audit/architecture/legal documentation, signoff, or notices",11139
+"??","documentation","low","docs/DATABASE_AUDIT_REPORT.md","Audit/architecture/legal documentation, signoff, or notices",23363
+"??","documentation","low","docs/DATABASE_SECURITY_AUDIT.md","Audit/architecture/legal documentation, signoff, or notices",5171
+"??","documentation","low","docs/DEPENDENCY_SECURITY_REPORT.md","Audit/architecture/legal documentation, signoff, or notices",3181
+"??","documentation","low","docs/FAILURE_RECOVERY_REPORT.md","Audit/architecture/legal documentation, signoff, or notices",11417
+"??","documentation","low","docs/FUNCTIONAL_BUG_REPORT.md","Audit/architecture/legal documentation, signoff, or notices",15442
+"??","documentation","low","docs/GIT_SECURITY_BASELINE.md","Audit/architecture/legal documentation, signoff, or notices",5874
+"??","documentation","low","docs/INDUSTRY_GAP_AND_REMEDIATION_PROMPT.md","Audit/architecture/legal documentation, signoff, or notices",20768
+"??","documentation","low","docs/INDUSTRY_STANDARD_CERTIFICATION.md","Audit/architecture/legal documentation, signoff, or notices",6063
+"??","documentation","low","docs/PERFORMANCE_TEST_REPORT.md","Audit/architecture/legal documentation, signoff, or notices",10881
+"??","documentation","low","docs/PRIORITY_WISE_REMEDIATION_PLAN.md","Audit/architecture/legal documentation, signoff, or notices",13177
+"??","documentation","low","docs/PRODUCTION_READINESS_CHECKLIST.md","Audit/architecture/legal documentation, signoff, or notices",15170
+"??","documentation","low","docs/PRODUCTION_SECURITY_READINESS.md","Audit/architecture/legal documentation, signoff, or notices",3639
+"??","documentation","low","docs/PRODUCTION_SIGNOFF_REPORT.md","Audit/architecture/legal documentation, signoff, or notices",12393
+"??","documentation","low","docs/REPOSITORY_BASELINE.md","Audit/architecture/legal documentation, signoff, or notices",3822
+"??","documentation","low","docs/SECRET_EXPOSURE_AUDIT.md","Audit/architecture/legal documentation, signoff, or notices",5005
+"??","documentation","low","docs/SECURITY_AUDIT_REPORT.md","Audit/architecture/legal documentation, signoff, or notices",20210
+"??","documentation","low","docs/SECURITY_REMEDIATION_REPORT.md","Audit/architecture/legal documentation, signoff, or notices",10349
+"??","documentation","low","docs/SECURITY_TEST_RESULTS.md","Audit/architecture/legal documentation, signoff, or notices",7771
+"??","documentation","low","docs/SECURITY_VULNERABILITY_REGISTER.md","Audit/architecture/legal documentation, signoff, or notices",11020
+"??","documentation","low","docs/SOVRA_API_SECURITY_INVENTORY.md","Audit/architecture/legal documentation, signoff, or notices",9737
+"??","documentation","low","docs/SOVRA_AUTHORIZATION_MATRIX.md","Audit/architecture/legal documentation, signoff, or notices",9264
+"??","documentation","low","docs/SOVRA_CRYPTOGRAPHY_AUDIT.md","Audit/architecture/legal documentation, signoff, or notices",5078
+"??","documentation","low","docs/SOVRA_DATABASE_SECURITY_REPORT.md","Audit/architecture/legal documentation, signoff, or notices",5347
+"??","documentation","low","docs/SOVRA_DEPLOYMENT_SECURITY_CHECKLIST.md","Audit/architecture/legal documentation, signoff, or notices",4270
+"??","documentation","low","docs/SOVRA_MOBILE_SECURITY_REPORT.md","Audit/architecture/legal documentation, signoff, or notices",4723
+"??","documentation","low","docs/SOVRA_REGRESSION_RESULTS.md","Audit/architecture/legal documentation, signoff, or notices",8328
+"??","documentation","low","docs/SOVRA_REMAINING_RISKS.md","Audit/architecture/legal documentation, signoff, or notices",6103
+"??","documentation","low","docs/SOVRA_REMEDIATION_EVIDENCE.md","Audit/architecture/legal documentation, signoff, or notices",11913
+"??","documentation","low","docs/SOVRA_REMEDIATION_PLAN.md","Audit/architecture/legal documentation, signoff, or notices",7575
+"??","documentation","low","docs/SOVRA_ROLLBACK_PLAN.md","Audit/architecture/legal documentation, signoff, or notices",3977
+"??","documentation","low","docs/SOVRA_SECRET_EXPOSURE_REPORT.md","Audit/architecture/legal documentation, signoff, or notices",4032
+"??","documentation","low","docs/SOVRA_SECURITY_ARCHITECTURE_REPORT.md","Audit/architecture/legal documentation, signoff, or notices",4910
+"??","documentation","low","docs/SOVRA_SECURITY_FINDINGS_REGISTER.md","Audit/architecture/legal documentation, signoff, or notices",16398
+"??","documentation","low","docs/SOVRA_SECURITY_TEST_RESULTS.md","Audit/architecture/legal documentation, signoff, or notices",8426
+"??","documentation","low","docs/SOVRA_VULNERABILITY_REGISTER.md","Audit/architecture/legal documentation, signoff, or notices",68312
+"??","documentation","low","docs/SOVRA_ZERO_TRUST_FINAL_CERTIFICATION.md","Audit/architecture/legal documentation, signoff, or notices",6849
+"??","documentation","low","docs/SOVRA_ZERO_TRUST_SECURITY_AUDIT.md","Audit/architecture/legal documentation, signoff, or notices",7114
+"??","documentation","low","docs/STAGE9_ATTACK_SIMULATION_RESULTS.md","Audit/architecture/legal documentation, signoff, or notices",9473
+"??","documentation","low","docs/STAGE9_FINAL_CERTIFICATION.md","Audit/architecture/legal documentation, signoff, or notices",7588
+"??","documentation","low","docs/STAGE9_FORENSIC_AUDIT.md","Audit/architecture/legal documentation, signoff, or notices",21787
+"??","documentation","low","docs/STAGE9_FUNCTIONAL_REGRESSION.md","Audit/architecture/legal documentation, signoff, or notices",11515
+"??","documentation","low","docs/STAGE9_PRODUCTION_READINESS.md","Audit/architecture/legal documentation, signoff, or notices",9557
+"??","documentation","low","docs/STAGE9_SECURITY_VERIFICATION.md","Audit/architecture/legal documentation, signoff, or notices",14638
+"??","documentation","low","docs/STAGE9_TEST_FAILURE_REGISTER.md","Audit/architecture/legal documentation, signoff, or notices",8934
+"??","configuration_changes","high","playwright.config.ts","CI/CD, deployment container/K8s, build, or security configuration",410
+"??","feature_implementation","medium","scripts/core/","Application, UI, SDK, script, or helper source code",0
+"??","feature_implementation","medium","scripts/generate-openapi.ts","Application, UI, SDK, script, or helper source code",6336
+"??","feature_implementation","medium","scripts/generate-third-party-notices.ts","Application, UI, SDK, script, or helper source code",3772
+"??","security_and_protocol","critical","scripts/payments/kyc-provider.ts","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",15565
+"??","feature_implementation","medium","scripts/routes/observability.ts","Application, UI, SDK, script, or helper source code",1389
+"??","feature_implementation","medium","scripts/routes/route-security.ts","Application, UI, SDK, script, or helper source code",6965
+"??","security_and_protocol","critical","scripts/routes/security-attest.routes.ts","Security-critical consensus, HSM, custody, auth, ledger, or mobile native module",10672
+"??","feature_implementation","medium","services/api/src/storage/api-durable-store.ts","Application, UI, SDK, script, or helper source code",24379
+"??","tests","medium","tests/e2e/playwright/","Automated unit, security, E2E, Go, or Playwright test",0
+"??","tests","medium","tests/global-setup-vitest.ts","Automated unit, security, E2E, Go, or Playwright test",3617
+"??","tests","medium","tests/integration/p0-phase5-live-l1-cluster.test.ts","Automated unit, security, E2E, Go, or Playwright test",1610
+"??","tests","medium","tests/security/full-security-hardening.test.ts","Automated unit, security, E2E, Go, or Playwright test",36412
+"??","tests","medium","tests/security/industry-phase-a-gate.test.ts","Automated unit, security, E2E, Go, or Playwright test",9722
+"??","tests","medium","tests/security/industry-phase-b-gate.test.ts","Automated unit, security, E2E, Go, or Playwright test",7581
+"??","tests","medium","tests/security/industry-phase-c-gate.test.ts","Automated unit, security, E2E, Go, or Playwright test",8279
+"??","tests","medium","tests/security/industry-phase-d-gate.test.ts","Automated unit, security, E2E, Go, or Playwright test",15783
+"??","tests","medium","tests/security/master_zero_trust_certification.test.ts","Automated unit, security, E2E, Go, or Playwright test",25955
+"??","tests","medium","tests/security/phase1-persistence-and-burst-gate.test.ts","Automated unit, security, E2E, Go, or Playwright test",10472
+"??","tests","medium","tests/security/phase2-bridge-hsm-lightclient-gate.test.ts","Automated unit, security, E2E, Go, or Playwright test",11399
+"??","tests","medium","tests/security/phase5-csp-zk-gate.test.ts","Automated unit, security, E2E, Go, or Playwright test",2748
+"??","tests","medium","tests/security/sovra-coin-phase1-gate.test.ts","Automated unit, security, E2E, Go, or Playwright test",26836
+"??","tests","medium","tests/security/sovra-coin-phase2-gate.test.ts","Automated unit, security, E2E, Go, or Playwright test",15792
+"??","tests","medium","tests/security/sovra-coin-phase3-gate.test.ts","Automated unit, security, E2E, Go, or Playwright test",12201
+"??","tests","medium","tests/security/sovra-coin-phase4-gate.test.ts","Automated unit, security, E2E, Go, or Playwright test",17542
+"??","configuration_changes","high","vitest.infra.config.ts","CI/CD, deployment container/K8s, build, or security configuration",2139

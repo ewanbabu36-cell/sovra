@@ -11,6 +11,7 @@
 
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { apiDurableStore } from '../storage/api-durable-store.js';
 
 export interface ChatMessage {
   id: string;
@@ -96,8 +97,10 @@ export class ChatController {
     }
     const userDid = principal.did;
 
+    const storedMsgs = apiDurableStore.listMessagesForUser(userDid);
+    const sourceMsgs = storedMsgs.length > 0 ? storedMsgs : this.messages;
     const threadMap = new Map<string, ChatThread>();
-    for (const msg of this.messages) {
+    for (const msg of sourceMsgs) {
       if (msg.senderDid === userDid || msg.recipientDid === userDid) {
         const otherDid = msg.senderDid === userDid ? msg.recipientDid : msg.senderDid;
         const threadId = msg.threadId;
@@ -124,11 +127,33 @@ export class ChatController {
   /**
    * GET /api/chat/messages/:threadId: Returns messages in thread.
    */
-  public handleGetMessages(res: ServerResponse, threadId: string): void {
-    const threadMessages = this.messages.filter(m => m.threadId === threadId);
+  public handleGetMessages(req: IncomingMessage, res: ServerResponse, threadId: string): void {
+    const principal = (req as any).principal;
+    if (!principal?.did) {
+      return this.sendJson(res, 401, { ok: false, error: 'Unauthorized: Authentication required' });
+    }
+    const cleanThreadId = String(threadId || '').trim();
+    if (!cleanThreadId || /%25/i.test(cleanThreadId)) {
+      return this.sendJson(res, 400, { ok: false, error: 'Invalid threadId parameter' });
+    }
+    const dbMsgs = apiDurableStore.listThreadMessages(cleanThreadId);
+    const threadMessages = dbMsgs.length > 0 ? dbMsgs : this.messages.filter(m => m.threadId === cleanThreadId);
+    if (threadMessages.length > 0) {
+      if (!threadMessages.some(m => m.senderDid === principal.did || m.recipientDid === principal.did)) {
+        return this.sendJson(res, 403, { ok: false, error: 'Forbidden: You are not a participant of this thread' });
+      }
+    } else {
+      const secondDidIdx = cleanThreadId.indexOf('_did:');
+      const isPairwiseParticipant =
+        secondDidIdx > 0 &&
+        (cleanThreadId.slice(0, secondDidIdx) === principal.did || cleanThreadId.slice(secondDidIdx + 1) === principal.did);
+      if (!isPairwiseParticipant) {
+        return this.sendJson(res, 403, { ok: false, error: 'Forbidden: You are not a participant of this thread' });
+      }
+    }
     this.sendJson(res, 200, {
       ok: true,
-      threadId,
+      threadId: cleanThreadId,
       messages: threadMessages,
     });
   }
@@ -177,6 +202,7 @@ export class ChatController {
       };
 
       this.messages.push(msg);
+      apiDurableStore.insertMessage(msg);
 
       this.sendJson(res, 201, {
         ok: true,
@@ -190,13 +216,21 @@ export class ChatController {
   /**
    * POST /api/chat/messages/:id/read: Mark message as read.
    */
-  public handleMarkRead(res: ServerResponse, messageId: string): void {
-    const msg = this.messages.find(m => m.id === messageId);
+  public handleMarkRead(req: IncomingMessage, res: ServerResponse, messageId: string): void {
+    const principal = (req as any).principal;
+    if (!principal?.did) {
+      return this.sendJson(res, 401, { ok: false, error: 'Unauthorized: Authentication required' });
+    }
+    const msg = this.messages.find(m => m.id === messageId) || apiDurableStore.getMessageById(messageId);
     if (!msg) {
       return this.sendJson(res, 404, { ok: false, error: 'Message not found.' });
     }
+    if (msg.recipientDid !== principal.did && msg.senderDid !== principal.did) {
+      return this.sendJson(res, 403, { ok: false, error: 'Forbidden: Cannot modify read status for another user message' });
+    }
 
     msg.isRead = true;
+    apiDurableStore.markMessageRead(messageId);
     this.sendJson(res, 200, { ok: true, messageId, isRead: true });
   }
 }

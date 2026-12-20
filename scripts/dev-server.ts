@@ -8,7 +8,9 @@ import net from 'node:net';
 import vm from 'node:vm';
 import zlib from 'node:zlib';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
-import { validateEnvironment } from './env-validator.ts';
+import { validateEnvironment, logger } from './env-validator.ts';
+import { attachCorrelationId } from './routes/observability.ts';
+import { serveStaticAssetAsync } from './core/asset-responder.ts';
 import { ensureDevTlsCertificates } from './tls-helper.ts';
 import { SovraBackupManager } from './sovra-backup-restore.ts';
 import { LocalDiskMediaDriver } from './media-storage-adapter.ts';
@@ -111,7 +113,17 @@ import { sovereignAdminSecurity } from './admin-security.ts';
 import { selfHealingDaemon } from './self-healing-daemon.ts';
 import { handleOperatorRoutes } from './routes/operator.routes.ts';
 import { handleAdminConsoleRoutes, createCheckAdminRbac } from './routes/admin-console.routes.ts';
+import {
+  buildCorsHeaders,
+  handleSecureOptionsPreflight,
+  sendSecureJson,
+  isStrictAuthRequired,
+  hasAuthCredentials,
+  enforceActorOwnership,
+  sanitizeErrorMessage,
+} from './routes/route-security.ts';
 import { handleJuryModerationRoutes } from './routes/jury-moderation.routes.ts';
+import { handleSecurityAttestRoutes } from './routes/security-attest.routes.ts';
 import { handleSecurityCanaryRoutes } from './routes/security-canary.routes.ts';
 import { handlePushRoutes } from './routes/push.routes.ts';
 import { handleFeedDiscoveryRoutes } from './routes/feed.routes.ts';
@@ -130,7 +142,11 @@ import { handleTradingRoutes } from './routes/trading.routes.ts';
 import { handleReferralRoutes } from './routes/referral.routes.ts';
 import { handleContactsRoutes } from './routes/contacts.routes.ts';
 import { handleMarketplaceRoutes } from './routes/marketplace.routes.ts';
-import { handleMediaTokenGatedRoutes } from './routes/media.routes.ts';
+import {
+  handleMediaTokenGatedRoutes,
+  createSignedStreamTicket,
+  verifySignedStreamTicket,
+} from './routes/media.routes.ts';
 import { handleDAppRoutes } from './routes/dapp.routes.ts';
 import { handleAiRoutes } from './routes/ai.routes.ts';
 import { handleOfflinePayRoutes } from './routes/offline-pay.routes.ts';
@@ -2138,11 +2154,15 @@ async function startDevServer() {
   console.log('------------------------------------------------------------');
 
   process.on('uncaughtException', (err: any) => {
-    console.error('[UNCAUGHT EXCEPTION PREVENTED CRASH]:', err?.message || err);
-    if (err?.stack) console.error(err.stack);
+    logger.error('[UNCAUGHT EXCEPTION PREVENTED CRASH]', {
+      message: err?.message || String(err),
+      ...(err?.stack ? { stack: String(err.stack).split('\n').slice(0, 6).join('\n') } : {}),
+    });
   });
   process.on('unhandledRejection', (reason: any) => {
-    console.error('[UNHANDLED REJECTION PREVENTED CRASH]:', reason?.message || reason);
+    logger.error('[UNHANDLED REJECTION PREVENTED CRASH]', {
+      message: reason?.message || String(reason),
+    });
   });
 
   console.log('[1/2] Initializing Cryptographic Identity, P2P Node, Storage Daemon & Social Graph...');
@@ -2189,9 +2209,10 @@ async function startDevServer() {
   const replayStore = new DurableReplayStore({
     filePath: path.join(STORAGE_DIR, 'replay-protection.json'),
   });
-  const adminSecret = process.env.ADMIN_SECRET_KEY || (process.env.NODE_ENV === 'production' ? undefined : 'sovra-test-admin-secret-key-32-chars-ok!');
+  const isVitestTest = process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST);
+  const adminSecret = process.env.ADMIN_SECRET_KEY || (process.env.NODE_ENV === 'production' ? undefined : (isVitestTest ? 'sovra-test-admin-secret-key-32-chars-ok!' : crypto.randomBytes(32).toString('hex')));
   const adminSecurity = new AdminSecurityEngine(adminSecret);
-  const isBenchmarkMode = process.env.SOVRA_BENCHMARK_MODE === 'true' || process.env.NODE_ENV === 'test';
+  const isBenchmarkMode = process.env.NODE_ENV !== 'production' && (process.env.SOVRA_BENCHMARK_MODE === 'true' || process.env.NODE_ENV === 'test');
   const rateLimiter = new TokenBucketRateLimiter(isBenchmarkMode ? 100000 : 200, isBenchmarkMode ? 50000 : 40);
   const authRateLimiter = new TokenBucketRateLimiter(isBenchmarkMode ? 10000 : 30, isBenchmarkMode ? 5000 : 5);
   const adminRateLimiter = new TokenBucketRateLimiter(isBenchmarkMode ? 10000 : 20, isBenchmarkMode ? 5000 : 2);
@@ -2534,43 +2555,47 @@ async function startDevServer() {
       return { valid: false, error: 'Malicious payload detected: executable binary format is strictly prohibited' };
     }
 
-    // Check for dangerous scripts or executables disguised as images
+    // Check for dangerous scripts or executables disguised as media
     const textSample = buffer.subarray(0, Math.min(buffer.length, 512)).toString('utf8').toLowerCase();
     if (textSample.includes('<script') || textSample.includes('<?php') || textSample.includes('#!/bin') || textSample.includes('<html>')) {
       return { valid: false, error: 'Malicious payload detected: executable or script content in media upload' };
     }
 
+    let detectedMime: string | undefined;
     // JPEG: FF D8 FF
     if (hex4.startsWith('ffd8ff')) {
-      return { valid: true, detectedMime: 'image/jpeg' };
-    }
-    // PNG: 89 50 4E 47 0D 0A 1A 0A
-    if (hex8.startsWith('89504e470d0a1a0a')) {
-      return { valid: true, detectedMime: 'image/png' };
-    }
-    // GIF: GIF87a (47 49 46 38 37 61) or GIF89a (47 49 46 38 39 61)
-    if (hex4.startsWith('47494638')) {
-      return { valid: true, detectedMime: 'image/gif' };
-    }
-    // WebP: RIFF (52 49 46 46) .... WEBP (57 45 42 50)
-    if (hex4.startsWith('52494646') && buffer.length >= 12 && buffer.subarray(8, 12).toString('ascii') === 'WEBP') {
-      return { valid: true, detectedMime: 'image/webp' };
-    }
-    // MP4: bytes 4-8 are 'ftyp'
-    if (buffer.length >= 8 && buffer.subarray(4, 8).toString('ascii') === 'ftyp') {
-      return { valid: true, detectedMime: 'video/mp4' };
-    }
-    // WebM / EBML: 1A 45 DF A3
-    if (hex4.startsWith('1a45dfa3')) {
-      return { valid: true, detectedMime: 'video/webm' };
+      detectedMime = 'image/jpeg';
+    } else if (hex8.startsWith('89504e470d0a1a0a')) {
+      // PNG: 89 50 4E 47 0D 0A 1A 0A
+      detectedMime = 'image/png';
+    } else if (hex4.startsWith('47494638')) {
+      // GIF: GIF87a / GIF89a
+      detectedMime = 'image/gif';
+    } else if (hex4.startsWith('52494646') && buffer.length >= 12 && buffer.subarray(8, 12).toString('ascii') === 'WEBP') {
+      // WebP: RIFF....WEBP
+      detectedMime = 'image/webp';
+    } else if (buffer.length >= 8 && buffer.subarray(4, 8).toString('ascii') === 'ftyp') {
+      // ISO-BMFF MP4 / M4V / MOV: bytes 4..8 are 'ftyp'
+      detectedMime = 'video/mp4';
+    } else if (hex4.startsWith('1a45dfa3')) {
+      // WebM / EBML: 1A 45 DF A3
+      detectedMime = 'video/webm';
     }
 
-    // Declared video format without prohibited executable/script payload
-    if (declaredMime && (declaredMime === 'video/mp4' || declaredMime === 'video/webm' || declaredMime.startsWith('video/'))) {
-      return { valid: true, detectedMime: declaredMime };
+    if (!detectedMime) {
+      return { valid: false, error: 'File header magic bytes do not match permitted image or video formats' };
     }
 
-    return { valid: false, error: 'File header magic bytes do not match permitted image or video formats' };
+    if (declaredMime) {
+      const normalized = declaredMime.split(';')[0]!.trim().toLowerCase();
+      const declaredFamily = normalized.startsWith('image/') ? 'image' : (normalized.startsWith('video/') ? 'video' : '');
+      const detectedFamily = detectedMime.startsWith('image/') ? 'image' : 'video';
+      if (declaredFamily && declaredFamily !== detectedFamily) {
+        return { valid: false, error: `Declared MIME '${normalized}' does not match detected container '${detectedMime}'` };
+      }
+    }
+
+    return { valid: true, detectedMime };
   }
 
   // Ephemeral stories are 100% dynamic and user/friend-generated
@@ -2808,27 +2833,32 @@ async function startDevServer() {
             // SEC-07: CSRF Protection for Cookie-Authenticated Mutating Requests
             const method = (req.method || 'GET').toUpperCase();
             if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(method)) {
-              const secFetchSite = req.headers['sec-fetch-site'];
-              const csrfHeader = req.headers['x-csrf-token'] || req.headers['x-sovra-csrf'] || req.headers['x-requested-with'];
-              const hasCustomAuthHeader = Boolean(req.headers['x-sovra-session-token'] || req.headers['x-sovra-nonce'] || req.headers['authorization']);
+              const secFetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+              const originHeader = String(req.headers.origin || '');
+              if (secFetchSite === 'cross-site' || originHeader === 'null') {
+                return null; // Reject cross-site or opaque null origin CSRF attempts
+              }
+              const trustProxy = process.env.SOVRA_TRUST_PROXY === 'true';
+              const hostHeader = String((trustProxy ? req.headers['x-forwarded-host'] : '') || req.headers.host || '').split(',')[0]!.trim();
+              const csrfHeader = String(req.headers['x-csrf-token'] || req.headers['x-sovra-csrf'] || '').trim();
+              const csrfCookie = String(cookieMap['sovra_csrf'] || '').trim();
+              let hasValidDoubleSubmit = false;
+              if (csrfHeader.length >= 16 && csrfCookie.length >= 16 && csrfHeader.length === csrfCookie.length) {
+                try {
+                  hasValidDoubleSubmit = crypto.timingSafeEqual(Buffer.from(csrfHeader), Buffer.from(csrfCookie));
+                } catch {}
+              }
               let isSameOriginOrTrusted = Boolean(
                 secFetchSite === 'same-origin' ||
-                secFetchSite === 'same-site' ||
-                secFetchSite === 'none' ||
-                csrfHeader ||
-                hasCustomAuthHeader
+                hasValidDoubleSubmit
               );
 
-              if (!isSameOriginOrTrusted && req.headers.origin && req.headers.origin !== 'null') {
+              if (!isSameOriginOrTrusted && originHeader && originHeader !== 'null') {
                 try {
-                  const originUrl = new URL(String(req.headers.origin));
-                  const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '');
+                  const originUrl = new URL(originHeader);
                   if (
-                    originUrl.host === hostHeader ||
-                    originUrl.hostname === 'localhost' ||
-                    originUrl.hostname === '127.0.0.1' ||
-                    originUrl.hostname.endsWith('.trycloudflare.com') ||
-                    net.isIP(originUrl.hostname)
+                    (hostHeader && originUrl.host === hostHeader) ||
+                    Boolean(resolveCorsOrigin(originHeader))
                   ) {
                     isSameOriginOrTrusted = true;
                   }
@@ -2836,9 +2866,7 @@ async function startDevServer() {
               }
 
               if (!isSameOriginOrTrusted) {
-                if (secFetchSite === 'cross-site' || (req.headers.origin && req.headers.origin !== 'null')) {
-                  return null; // CSRF blocked!
-                }
+                return null; // CSRF blocked: cookie-authenticated mutation lacks valid CSRF double-submit token or same-origin verification
               }
             }
             return princ;
@@ -2969,7 +2997,7 @@ async function startDevServer() {
     }
     if (!clientProvidedDid && req.url?.includes('/api/friends/respond')) {
       clientProvidedDid = parsedBody?.responderDid || parsedBody?.toDid;
-    } else if (!clientProvidedDid && !isTipEndpoint) {
+    } else if (!clientProvidedDid) {
       clientProvidedDid = parsedBody?.fromDid;
     }
 
@@ -3122,11 +3150,31 @@ async function startDevServer() {
   }
 
   function getClientIp(req: http.IncomingMessage): string {
-    const forwarded = req.headers['x-forwarded-for'];
-    if (typeof forwarded === 'string') {
-      return forwarded.split(',')[0]!.trim();
+    const socketIp = (req.socket.remoteAddress || '127.0.0.1').replace(/^::ffff:/, '');
+    if (process.env.SOVRA_TRUST_PROXY === 'true') {
+      const isTrustedSocket =
+        socketIp === '127.0.0.1' ||
+        socketIp === '::1' ||
+        socketIp.startsWith('10.') ||
+        socketIp.startsWith('192.168.') ||
+        /^172\.(1[6-9]|2\d|3[01])\./.test(socketIp);
+      const forwarded = req.headers['x-forwarded-for'];
+      if (isTrustedSocket && typeof forwarded === 'string' && forwarded.trim()) {
+        const hops = forwarded.split(',').map(h => h.trim().replace(/^::ffff:/, '')).filter(Boolean);
+        for (let i = hops.length - 1; i >= 0; i--) {
+          const hop = hops[i]!;
+          const isInternalHop =
+            hop === '127.0.0.1' ||
+            hop === '::1' ||
+            hop.startsWith('10.') ||
+            hop.startsWith('192.168.') ||
+            /^172\.(1[6-9]|2\d|3[01])\./.test(hop);
+          if (!isInternalHop) return hop;
+        }
+        return hops[0] || socketIp;
+      }
     }
-    return req.socket.remoteAddress || '127.0.0.1';
+    return socketIp;
   }
 
   function sanitizeCspUri(uri?: string): string {
@@ -3187,6 +3235,8 @@ async function startDevServer() {
       let modifiedOpenTag = openTag;
       if (tagName.toLowerCase() === 'script' && !/\bnonce=/i.test(openTag)) {
         modifiedOpenTag = openTag.replace(/<script\b/i, `<script nonce="${nonce}"`);
+      } else if (tagName.toLowerCase() === 'style' && !/\bnonce=/i.test(openTag)) {
+        modifiedOpenTag = openTag.replace(/<style\b/i, `<style nonce="${nonce}"`);
       }
       const token = `__SOVRA_CSP_PLACEHOLDER_${placeholders.length}__`;
       placeholders.push(`${modifiedOpenTag}${body}${closeTag}`);
@@ -3206,8 +3256,9 @@ async function startDevServer() {
       return placeholders[Number(idx)];
     });
 
-    // Inject nonce into any remaining script tags without nonce
+    // Inject nonce into any remaining script or style tags without nonce
     transformed = transformed.replace(/<script\b(?![^>]*\bnonce=)([^>]*)>/gi, `<script nonce="${nonce}"$1>`);
+    transformed = transformed.replace(/<style\b(?![^>]*\bnonce=)([^>]*)>/gi, `<style nonce="${nonce}"$1>`);
 
     // Prepend delegator script in head or body
     if (transformed.includes('<head>')) {
@@ -3232,9 +3283,14 @@ async function startDevServer() {
   let cachedAssetLinksContent: string | null = null;
 
   const requestHandler = async (req: http.IncomingMessage, res: http.ServerResponse) => {
+    attachCorrelationId(req, res);
     const isEncrypted = Boolean((req.socket as any).encrypted);
     const hostHeader = req.headers.host || (isEncrypted ? `localhost:${HTTPS_PORT}` : `localhost:${HTTP_PORT}`);
     const url = new URL(req.url ?? '/', `${isEncrypted ? 'https' : 'http'}://${hostHeader}`);
+    if (url.pathname.startsWith('/api/v1/')) {
+      url.pathname = '/api/' + url.pathname.slice('/api/v1/'.length);
+      req.url = url.pathname + url.search;
+    }
 
     // High-performance static fast-path: Digital Asset Links (sub-millisecond SLA)
     if (url.pathname === '/.well-known/assetlinks.json') {
@@ -3244,10 +3300,11 @@ async function startDevServer() {
       });
       if (!cachedAssetLinksContent) {
         const staticAssetLinksPath = path.join(process.cwd(), 'public', '.well-known', 'assetlinks.json');
+        let rawAssetLinks: string;
         if (fs.existsSync(staticAssetLinksPath)) {
-          cachedAssetLinksContent = fs.readFileSync(staticAssetLinksPath, 'utf-8');
+          rawAssetLinks = fs.readFileSync(staticAssetLinksPath, 'utf-8');
         } else {
-          cachedAssetLinksContent = JSON.stringify([
+          rawAssetLinks = JSON.stringify([
             {
               relation: ['delegate_permission/common.handle_all_urls'],
               target: {
@@ -3272,6 +3329,26 @@ async function startDevServer() {
             },
           ], null, 2);
         }
+        const envSha256List = (process.env.SOVRA_ANDROID_CERT_SHA256 || '')
+          .split(',')
+          .map(s => s.trim())
+          .filter(Boolean);
+        if (envSha256List.length > 0) {
+          try {
+            const parsed = JSON.parse(rawAssetLinks);
+            if (Array.isArray(parsed)) {
+              for (const entry of parsed) {
+                if (entry?.target && Array.isArray(entry.target.sha256_cert_fingerprints)) {
+                  entry.target.sha256_cert_fingerprints = envSha256List;
+                }
+              }
+            }
+            rawAssetLinks = JSON.stringify(parsed, null, 2);
+          } catch {
+            // Preserve valid raw JSON if parsing fails
+          }
+        }
+        cachedAssetLinksContent = rawAssetLinks;
       }
       res.end(cachedAssetLinksContent);
       return;
@@ -3349,9 +3426,15 @@ async function startDevServer() {
 
     const isRealtimeCallOrEvent = url.pathname.startsWith('/api/call/') || url.pathname.startsWith('/api/realtime/');
     const isLoopbackIp = clientIp === '127.0.0.1' || clientIp === '::1' || clientIp === 'localhost' || clientIp === '::ffff:127.0.0.1' || clientIp.endsWith('127.0.0.1');
-    const isBenchmarkRequest = isBenchmarkMode || (req.headers['x-sovra-benchmark'] === 'true' && isLoopbackIp);
+    const isBenchmarkRequest =
+      process.env.NODE_ENV !== 'production' &&
+      process.env.SOVRA_STRICT_AUTH !== 'true' &&
+      (isBenchmarkMode || (req.headers['x-sovra-benchmark'] === 'true' && isLoopbackIp));
     // Zero-Trust Hardening: Bypass headers are strictly disallowed in production
-    const isTestMode = (process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST)) && (
+    const isTestMode =
+      process.env.NODE_ENV !== 'production' &&
+      process.env.SOVRA_STRICT_AUTH !== 'true' &&
+      (process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST)) && (
       req.headers['x-sovra-test-bypass'] === 'true' ||
       req.headers['x-sovra-test-fixture'] === 'true' ||
       isLoopbackIp
@@ -3364,7 +3447,7 @@ async function startDevServer() {
 
     // Layered endpoint rate limits (P2-04)
     if (!isTestMode && !isBenchmarkRequest) {
-      if (url.pathname.startsWith('/api/user/register') || url.pathname.startsWith('/api/user/login')) {
+      if (url.pathname.startsWith('/api/user/register') || url.pathname.startsWith('/api/user/login') || url.pathname.startsWith('/api/auth/')) {
         if (!authRateLimiter.consume(clientIp)) {
           res.writeHead(429, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ ok: false, error: 'Too Many Requests: Auth rate limit exceeded.' }));
@@ -3397,16 +3480,10 @@ async function startDevServer() {
       }
     }
 
-    const allowedOrigin = resolveAllowedOrigin(req.headers.origin, DEFAULT_SECURITY_POLICY);
-    if (allowedOrigin && allowedOrigin !== '*') {
-      res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
-      res.setHeader('Access-Control-Allow-Credentials', 'true');
-    } else if (allowedOrigin === '*') {
-      res.setHeader('Access-Control-Allow-Origin', '*');
-      // Never set Access-Control-Allow-Credentials with wildcard
+    const corsHeaders = buildCorsHeaders(req, 'GET, POST, OPTIONS', 'Content-Type, Authorization, X-Sovra-Signature, X-Sovra-DID, X-Sovra-Nonce, X-Sovra-Timestamp, X-Sovra-Session-Token, X-CSRF-Token, X-Sovra-CSRF, X-Sovra-Refresh-Token, X-Requested-With');
+    for (const [hdrKey, hdrVal] of Object.entries(corsHeaders)) {
+      res.setHeader(hdrKey, hdrVal);
     }
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Sovra-Signature, X-Sovra-DID, X-Sovra-Nonce, X-Sovra-Timestamp, X-Sovra-Session-Token, X-CSRF-Token, X-Sovra-CSRF, X-Sovra-Refresh-Token, X-Requested-With');
 
     // Hardened Security Headers (OWASP Production Defense-in-Depth)
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -3422,10 +3499,16 @@ async function startDevServer() {
     const scriptPolicy = isProduction
       ? `script-src 'self' 'nonce-${cspNonce}' blob:;`
       : "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:;";
+    const stylePolicy = isProduction
+      ? `style-src 'self' 'nonce-${cspNonce}' https://fonts.googleapis.com; style-src-attr 'unsafe-inline';`
+      : "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;";
+    const connectPolicy = isProduction
+      ? "connect-src 'self' wss: https: stun: turns:;"
+      : "connect-src 'self' ws: wss: https: http: stun: turn: turns:;";
 
     res.setHeader(
       'Content-Security-Policy',
-      `default-src 'self' data: blob:; ${scriptPolicy} style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' blob: data: https:; connect-src 'self' ws: wss: https: http: stun: turn: turns:; frame-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; report-uri /api/security/csp-report; report-to default;`
+      `default-src 'self' data: blob:; ${scriptPolicy} ${stylePolicy} font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' blob: data: https:; ${connectPolicy} frame-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; report-uri /api/security/csp-report; report-to default;`
     );
     res.setHeader('Reporting-Endpoints', 'default="/api/security/csp-report"');
     if (req.headers['x-forwarded-proto'] === 'https' || isEncrypted) {
@@ -3433,12 +3516,14 @@ async function startDevServer() {
     }
 
     if (req.method === 'OPTIONS') {
-      res.writeHead(204);
-      res.end();
-      return;
+      return handleSecureOptionsPreflight(req, res) as unknown as void;
     }
 
-    if (await handleEnterpriseProtocolRoutes(req, res)) {
+    if (await handleEnterpriseProtocolRoutes(req, res, {
+      resolvePrincipal,
+      enforceAuth,
+      checkAdminRbac: createCheckAdminRbac(adminSecurity),
+    })) {
       return;
     }
 
@@ -3890,26 +3975,38 @@ async function startDevServer() {
       return;
     }
 
-    // API: Wallet Balance (Direct SQLite Balance Query for OS Telemetry)
+    // API: Wallet Balance (Direct Authenticated SQLite Balance Query for OS Telemetry)
     if (url.pathname === '/api/wallet/balance' && req.method === 'GET') {
-      const principal = resolvePrincipal(req);
+      const principal = enforceAuth(req, res);
+      if (!principal) return;
       const queryDid = url.searchParams.get('did');
-      const targetDid = queryDid || (principal ? principal.did : masterKey.did);
+      if (queryDid && queryDid !== principal.did && principal.role !== 'SUPER_ADMIN' && principal.role !== 'ADMIN') {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Forbidden: cannot inspect another user wallet balance' }));
+        return;
+      }
+      const targetDid = queryDid || principal.did;
       const targetUser = sovraDb.findUserByDid(targetDid);
-      const balanceSov = targetUser && typeof targetUser.balanceSov === 'number' ? targetUser.balanceSov : 500.0;
+      const balanceSov = targetUser && typeof targetUser.balanceSov === 'number' ? targetUser.balanceSov : 0.0;
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, balance: balanceSov, balanceSov, did: targetDid }));
       return;
     }
 
-    // API: Wallet Stats (Dynamic SOV Balance, Tips, Bandwidth, and Vouchers)
+    // API: Wallet Stats (Authenticated Dynamic SOV Balance, Tips, Bandwidth, and Vouchers)
     if (url.pathname === '/api/wallet/stats' && req.method === 'GET') {
-      const principal = resolvePrincipal(req);
+      const principal = enforceAuth(req, res);
+      if (!principal) return;
       const queryDid = url.searchParams.get('did');
-      const targetDid = queryDid || (principal ? principal.did : masterKey.did);
+      if (queryDid && queryDid !== principal.did && principal.role !== 'SUPER_ADMIN' && principal.role !== 'ADMIN') {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Forbidden: cannot inspect another user wallet stats' }));
+        return;
+      }
+      const targetDid = queryDid || principal.did;
 
       const targetUser = sovraDb.findUserByDid(targetDid);
-      const balanceSov = targetUser && typeof targetUser.balanceSov === 'number' ? targetUser.balanceSov : 500.0;
+      const balanceSov = targetUser && typeof targetUser.balanceSov === 'number' ? targetUser.balanceSov : 0.0;
       const balanceFiat = Number((balanceSov * 3.0).toFixed(2));
 
       const allVouchers = sovraDb.getState().tip_vouchers || [];
@@ -4054,21 +4151,21 @@ async function startDevServer() {
       const { body, ok } = await readBoundedBody(req, res, 64 * 1024);
       if (!ok) return;
       try {
-        const parsed = JSON.parse(body);
-        const principal = resolvePrincipal(req);
-        const targetDid = parsed.did || (principal ? principal.did : masterKey.did);
+        const parsed = JSON.parse(body || '{}');
+        const principal = enforceAuth(req, res, parsed);
+        if (!principal) return;
+        if (!enforceActorOwnership(res, principal, parsed.did, req)) return;
+        const targetDid = principal.did;
         const amount = Number(parsed.amount);
         const destination = String(parsed.destinationAddress || parsed.destination || '').trim();
 
         if (isNaN(amount) || amount <= 0) {
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: false, error: 'Invalid withdrawal amount: must be positive number' }));
+          sendSecureJson(res, 400, { ok: false, error: 'Invalid withdrawal amount: must be positive number' }, req);
           return;
         }
 
         if (!destination) {
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: false, error: 'Destination address or DID is required' }));
+          sendSecureJson(res, 400, { ok: false, error: 'Destination address or DID is required' }, req);
           return;
         }
 
@@ -4079,37 +4176,39 @@ async function startDevServer() {
         });
 
         if (result.ok) {
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({
+          sendSecureJson(res, 200, {
             ok: true,
             newBalance: result.newBalance,
             newBalanceFiat: Number((result.newBalance * 3.0).toFixed(2)),
             withdrawal: result.withdrawalRecord,
-          }));
+          }, req);
         } else {
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: false, error: result.error || 'Withdrawal failed' }));
+          sendSecureJson(res, 400, { ok: false, error: result.error || 'Withdrawal failed' }, req);
         }
       } catch (err: any) {
-        res.writeHead(500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: err?.message || 'Server error' }));
+        sendSecureJson(res, 500, { ok: false, error: sanitizeErrorMessage(err, 'Server error') }, req);
       }
       return;
     }
 
     // API: Wallet Deposit (Faucet & Layer-1 Inbound Bridge)
     if (url.pathname === '/api/wallet/deposit' && req.method === 'POST') {
+      if (process.env.NODE_ENV === 'production') {
+        sendSecureJson(res, 403, { ok: false, error: 'Synthetic faucet deposits are disabled in production; use verified fiat/AMM bridge flows.' }, req);
+        return;
+      }
       const { body, ok } = await readBoundedBody(req, res, 64 * 1024);
       if (!ok) return;
       try {
-        const parsed = JSON.parse(body);
-        const principal = resolvePrincipal(req);
-        const targetDid = parsed.did || (principal ? principal.did : masterKey.did);
+        const parsed = JSON.parse(body || '{}');
+        const principal = enforceAuth(req, res, parsed);
+        if (!principal) return;
+        if (!enforceActorOwnership(res, principal, parsed.did, req)) return;
+        const targetDid = principal.did;
         const amount = Number(parsed.amount ?? 50);
 
         if (isNaN(amount) || amount <= 0) {
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: false, error: 'Invalid deposit amount' }));
+          sendSecureJson(res, 400, { ok: false, error: 'Invalid deposit amount' }, req);
           return;
         }
 
@@ -4120,20 +4219,17 @@ async function startDevServer() {
         });
 
         if (result.ok) {
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({
+          sendSecureJson(res, 200, {
             ok: true,
             newBalance: result.newBalance,
             newBalanceFiat: Number((result.newBalance * 3.0).toFixed(2)),
             deposit: result.depositRecord,
-          }));
+          }, req);
         } else {
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: false, error: result.error || 'Deposit failed' }));
+          sendSecureJson(res, 400, { ok: false, error: result.error || 'Deposit failed' }, req);
         }
       } catch (err: any) {
-        res.writeHead(500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: err?.message || 'Server error' }));
+        sendSecureJson(res, 500, { ok: false, error: sanitizeErrorMessage(err, 'Server error') }, req);
       }
       return;
     }
@@ -4147,7 +4243,7 @@ async function startDevServer() {
         'Cache-Control': 'no-cache, no-transform',
         'Connection': 'keep-alive',
         'X-Accel-Buffering': 'no',
-        'Access-Control-Allow-Origin': '*',
+        ...buildCorsHeaders(req, 'GET, OPTIONS'),
       });
       controlPlaneSubscribers.add(res);
 
@@ -4230,6 +4326,11 @@ async function startDevServer() {
     }
 
     if (url.pathname === '/api/admin/features/create' && req.method === 'POST') {
+      const adminAuth = createCheckAdminRbac(adminSecurity)(req);
+      if (!adminAuth.authorized) {
+        sendSecureJson(res, adminAuth.statusCode || 401, { ok: false, error: adminAuth.error || 'Unauthorized: Admin access required' }, req);
+        return;
+      }
       const { body, ok } = await readBoundedBody(req, res, 16 * 1024);
       if (!ok) return;
       try {
@@ -4246,64 +4347,71 @@ async function startDevServer() {
         if (result.ok) {
           broadcastControlPlaneEvent('FEATURE_FLAG_MUTATED', { action: 'create', feature: result.feature });
         }
-        res.writeHead(result.ok ? 200 : 400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(result));
+        sendSecureJson(res, result.ok ? 200 : 400, result, req);
       } catch (err: any) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: err?.message || 'Invalid JSON' }));
+        sendSecureJson(res, 400, { ok: false, error: sanitizeErrorMessage(err, 'Invalid JSON') }, req);
       }
       return;
     }
 
     if (url.pathname === '/api/admin/features/update' && req.method === 'POST') {
+      const adminAuth = createCheckAdminRbac(adminSecurity)(req);
+      if (!adminAuth.authorized) {
+        sendSecureJson(res, adminAuth.statusCode || 401, { ok: false, error: adminAuth.error || 'Unauthorized: Admin access required' }, req);
+        return;
+      }
       const { body, ok } = await readBoundedBody(req, res, 16 * 1024);
       if (!ok) return;
       try {
         const parsed = JSON.parse(body || '{}');
         const id = String(parsed.id || '').trim();
         if (!id) {
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: false, error: 'Feature ID required' }));
+          sendSecureJson(res, 400, { ok: false, error: 'Feature ID required' }, req);
           return;
         }
         const result = sovraDb.updatePlatformFeature(id, parsed);
         if (result.ok) {
           broadcastControlPlaneEvent('FEATURE_FLAG_MUTATED', { action: 'update', featureId: id, updates: parsed });
         }
-        res.writeHead(result.ok ? 200 : 400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(result));
+        sendSecureJson(res, result.ok ? 200 : 400, result, req);
       } catch (err: any) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: err?.message || 'Invalid JSON' }));
+        sendSecureJson(res, 400, { ok: false, error: sanitizeErrorMessage(err, 'Invalid JSON') }, req);
       }
       return;
     }
 
     if (url.pathname === '/api/admin/features/delete' && req.method === 'POST') {
+      const adminAuth = createCheckAdminRbac(adminSecurity)(req);
+      if (!adminAuth.authorized) {
+        sendSecureJson(res, adminAuth.statusCode || 401, { ok: false, error: adminAuth.error || 'Unauthorized: Admin access required' }, req);
+        return;
+      }
       const { body, ok } = await readBoundedBody(req, res, 16 * 1024);
       if (!ok) return;
       try {
         const parsed = JSON.parse(body || '{}');
         const id = String(parsed.id || '').trim();
         if (!id) {
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: false, error: 'Feature ID required' }));
+          sendSecureJson(res, 400, { ok: false, error: 'Feature ID required' }, req);
           return;
         }
         const result = sovraDb.deletePlatformFeature(id);
         if (result.ok) {
           broadcastControlPlaneEvent('FEATURE_FLAG_MUTATED', { action: 'delete', featureId: id });
         }
-        res.writeHead(result.ok ? 200 : 400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(result));
+        sendSecureJson(res, result.ok ? 200 : 400, result, req);
       } catch (err: any) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: err?.message || 'Invalid JSON' }));
+        sendSecureJson(res, 400, { ok: false, error: sanitizeErrorMessage(err, 'Invalid JSON') }, req);
       }
       return;
     }
 
     if (url.pathname === '/api/admin/dapps/moderate' && req.method === 'POST') {
+      const adminAuth = createCheckAdminRbac(adminSecurity)(req, 'moderation:action');
+      if (!adminAuth.authorized) {
+        sendSecureJson(res, adminAuth.statusCode || 401, { ok: false, error: adminAuth.error || 'Unauthorized: Admin moderation permission required' }, req);
+        return;
+      }
       const { body, ok } = await readBoundedBody(req, res, 16 * 1024);
       if (!ok) return;
       try {
@@ -4311,16 +4419,13 @@ async function startDevServer() {
         const id = String(parsed.id || '').trim();
         const action = String(parsed.action || 'approve').toLowerCase();
         if (!id) {
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: false, error: 'DApp ID required' }));
+          sendSecureJson(res, 400, { ok: false, error: 'DApp ID required' }, req);
           return;
         }
         const result = sovraDb.moderateDApp(id, action);
-        res.writeHead(result.ok ? 200 : 400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(result));
+        sendSecureJson(res, result.ok ? 200 : 400, result, req);
       } catch (err: any) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: err?.message || 'Invalid JSON' }));
+        sendSecureJson(res, 400, { ok: false, error: sanitizeErrorMessage(err, 'Invalid JSON') }, req);
       }
       return;
     }
@@ -4339,14 +4444,20 @@ async function startDevServer() {
     }
 
 
-    // API: BitSwap P2P Seeder Mining Yield Claim
+    // API: BitSwap P2P Seeder Mining Yield Claim (Legacy route gated by authentication + production deprecation)
     if (url.pathname === '/api/wallet/claim-seeder-rewards' && req.method === 'POST') {
+      if (process.env.NODE_ENV === 'production') {
+        sendSecureJson(res, 403, { ok: false, error: 'Legacy seeder rewards faucet disabled in production; use bonded /api/wallet/claim-seeder-yield.' }, req);
+        return;
+      }
       const { body, ok } = await readBoundedBody(req, res, 64 * 1024);
       if (!ok) return;
       try {
         const parsed = JSON.parse(body || '{}');
-        const principal = resolvePrincipal(req, parsed);
-        const targetDid = parsed.did || (principal ? principal.did : masterKey.did);
+        const principal = enforceAuth(req, res, parsed);
+        if (!principal) return;
+        if (!enforceActorOwnership(res, principal, parsed.did, req)) return;
+        const targetDid = principal.did;
         const amount = Number(parsed.amount || 5.25);
 
         const result = sovraDb.depositFunds({
@@ -5108,11 +5219,27 @@ async function startDevServer() {
         let realCid = '';
         let mediaBuffer: Buffer | null = null;
 
-        if (parsed.mediaImage && typeof parsed.mediaImage === 'string') {
+        const isInlineMediaPayload = (val: unknown): val is string =>
+          typeof val === 'string' &&
+          val.trim().length > 0 &&
+          !val.startsWith('http://') &&
+          !val.startsWith('https://') &&
+          !val.startsWith('/api/');
+
+        if (isInlineMediaPayload(parsed.mediaImage)) {
+          const rawImg = parsed.mediaImage.trim();
+          const mimeMatch = rawImg.match(/^data:([^;,]+);base64,/i);
+          const declaredImgMime = (mimeMatch ? mimeMatch[1] : 'image/webp').toLowerCase();
+          const commaIdx = rawImg.indexOf(',');
+          const base64Data = commaIdx >= 0 ? rawImg.slice(commaIdx + 1) : rawImg;
+          mediaBuffer = Buffer.from(base64Data, 'base64');
+          const imgMagic = validateMediaMagicBytes(mediaBuffer, declaredImgMime);
+          if (!imgMagic.valid || !imgMagic.detectedMime?.startsWith('image/')) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: `Invalid image payload: ${imgMagic.error || 'Magic byte signature mismatch'}` }));
+            return;
+          }
           try {
-            const commaIdx = parsed.mediaImage.indexOf(',');
-            const base64Data = commaIdx >= 0 ? parsed.mediaImage.slice(commaIdx + 1) : parsed.mediaImage;
-            mediaBuffer = Buffer.from(base64Data, 'base64');
             const cidObj = CID.create('raw', mediaBuffer, false, 'sha2-256');
             realCid = cidObj.toString('base32');
 
@@ -5120,27 +5247,37 @@ async function startDevServer() {
             if (storageDaemon && storageDaemon.blockstore) {
               await storageDaemon.blockstore.put(cidObj, mediaBuffer);
             }
-            // Save to physical disk in posts directory and CAS media driver
-            const postFilePath = path.join(POSTS_DIR, `${realCid}.webp`);
-            fs.writeFileSync(postFilePath, mediaBuffer);
-            try { await localMediaDriver.save(realCid, mediaBuffer, 'image/webp'); } catch (_) {}
+            const imgExt = imgMagic.detectedMime === 'image/png' ? 'png' : (imgMagic.detectedMime === 'image/jpeg' ? 'jpg' : (imgMagic.detectedMime === 'image/gif' ? 'gif' : 'webp'));
+            const postFilePath = path.join(POSTS_DIR, `${realCid}.${imgExt}`);
+            await fs.promises.writeFile(postFilePath, mediaBuffer);
+            try { await localMediaDriver.save(realCid, mediaBuffer, imgMagic.detectedMime); } catch (_) {}
           } catch (cidErr) {
             console.warn('[StorageDaemon] Image ingestion warning:', cidErr);
           }
-        } else if (parsed.mediaVideo && typeof parsed.mediaVideo === 'string') {
+        } else if (isInlineMediaPayload(parsed.mediaVideo)) {
+          const rawVid = parsed.mediaVideo.trim();
+          const mimeMatch = rawVid.match(/^data:([^;,]+);base64,/i);
+          const declaredVidMime = (mimeMatch ? mimeMatch[1] : 'video/mp4').toLowerCase();
+          const commaIdx = rawVid.indexOf(',');
+          const base64Data = commaIdx >= 0 ? rawVid.slice(commaIdx + 1) : rawVid;
+          mediaBuffer = Buffer.from(base64Data, 'base64');
+          const vidMagic = validateMediaMagicBytes(mediaBuffer, declaredVidMime);
+          if (!vidMagic.valid || !vidMagic.detectedMime?.startsWith('video/')) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: `Invalid video payload: ${vidMagic.error || 'Magic byte signature mismatch'}` }));
+            return;
+          }
           try {
-            const commaIdx = parsed.mediaVideo.indexOf(',');
-            const base64Data = commaIdx >= 0 ? parsed.mediaVideo.slice(commaIdx + 1) : parsed.mediaVideo;
-            mediaBuffer = Buffer.from(base64Data, 'base64');
             const cidObj = CID.create('raw', mediaBuffer, false, 'sha2-256');
             realCid = cidObj.toString('base32');
 
             if (storageDaemon && storageDaemon.blockstore) {
               await storageDaemon.blockstore.put(cidObj, mediaBuffer);
             }
-            const postFilePath = path.join(POSTS_DIR, `${realCid}.mp4`);
-            fs.writeFileSync(postFilePath, mediaBuffer);
-            try { await localMediaDriver.save(realCid, mediaBuffer, 'video/mp4'); } catch (_) {}
+            const vidExt = vidMagic.detectedMime === 'video/webm' ? 'webm' : 'mp4';
+            const postFilePath = path.join(POSTS_DIR, `${realCid}.${vidExt}`);
+            await fs.promises.writeFile(postFilePath, mediaBuffer);
+            try { await localMediaDriver.save(realCid, mediaBuffer, vidMagic.detectedMime); } catch (_) {}
           } catch (cidErr) {
             console.warn('[StorageDaemon] Video ingestion warning:', cidErr);
           }
@@ -5240,13 +5377,21 @@ async function startDevServer() {
           finalCarouselImages = [];
           for (const item of parsed.carouselImages) {
             if (typeof item === 'string' && item.startsWith('data:')) {
+              const mimeMatch = item.match(/^data:([^;,]+);base64,/i);
+              const declaredMime = (mimeMatch ? mimeMatch[1] : 'image/jpeg').toLowerCase();
+              const commaIdx = item.indexOf(',');
+              const b64 = commaIdx >= 0 ? item.slice(commaIdx + 1) : item;
+              const buf = Buffer.from(b64, 'base64');
+              const cMagic = validateMediaMagicBytes(buf, declaredMime);
+              if (!cMagic.valid || !cMagic.detectedMime?.startsWith('image/')) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ ok: false, error: `Invalid carousel image payload: ${cMagic.error || 'Magic byte signature mismatch'}` }));
+                return;
+              }
               try {
-                const commaIdx = item.indexOf(',');
-                const b64 = commaIdx >= 0 ? item.slice(commaIdx + 1) : item;
-                const buf = Buffer.from(b64, 'base64');
                 const cidObj = CID.create('raw', buf, false, 'sha2-256');
                 const cId = cidObj.toString('base32');
-                await localMediaDriver.save(cId, buf, 'image/jpeg');
+                await localMediaDriver.save(cId, buf, cMagic.detectedMime);
                 if (storageDaemon && storageDaemon.blockstore) {
                   try { await storageDaemon.blockstore.put(cidObj, buf); } catch (_) {}
                 }
@@ -5394,16 +5539,14 @@ async function startDevServer() {
         const targetFilename = `${cid}.${ext}`;
         const targetPath = path.join(POSTS_DIR, targetFilename);
 
-        fs.writeFileSync(targetPath, mediaBuffer);
+        await fs.promises.writeFile(targetPath, mediaBuffer);
         if (storageDaemon && storageDaemon.blockstore) {
           try { await storageDaemon.blockstore.put(cidObj, mediaBuffer); } catch (_) {}
         }
 
         if (isVideo) {
           const hlsDir = path.join(POSTS_DIR, `hls_${cid}`);
-          if (!fs.existsSync(hlsDir)) {
-            try { fs.mkdirSync(hlsDir, { recursive: true }); } catch (_) {}
-          }
+          try { await fs.promises.mkdir(hlsDir, { recursive: true }); } catch (_) {}
           // Queue background adaptive bitrate HLS transcoding with concurrency limiter
           enqueueTranscode(async () => {
             try {
@@ -5415,10 +5558,10 @@ async function startDevServer() {
               });
               if (transcodeRes.ok && transcodeRes.value) {
                 const masterM3u8 = transcodeRes.value.masterM3u8 || transcoderWorker.generateMasterPlaylist(cid, ['1080p', '720p', '480p', '360p']);
-                fs.writeFileSync(path.join(hlsDir, 'master.m3u8'), masterM3u8);
+                await fs.promises.writeFile(path.join(hlsDir, 'master.m3u8'), masterM3u8);
                 for (const resKey of ['1080p', '720p', '480p', '360p']) {
                   const varM3u8 = `#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.0,\n/api/feed/video/${cid}\n#EXT-X-ENDLIST\n`;
-                  fs.writeFileSync(path.join(hlsDir, `${cid}_${resKey}.m3u8`), varM3u8);
+                  await fs.promises.writeFile(path.join(hlsDir, `${cid}_${resKey}.m3u8`), varM3u8);
                 }
               }
             } catch (_) {}
@@ -5599,37 +5742,73 @@ async function startDevServer() {
       return;
     }
 
-    // 🎬 Adaptive HLS Video Playlist & Segment Serving
-    if (url.pathname.startsWith('/api/feed/video/') && url.pathname.includes('/hls/') && req.method === 'GET') {
-      const parts = url.pathname.split('/hls/');
-      const cidPart = path.basename(parts[0]);
-      const fileName = parts[1] || 'master.m3u8';
-      const hlsFilePath = path.join(POSTS_DIR, `hls_${cidPart}`, fileName);
-      if (fs.existsSync(hlsFilePath)) {
-        const isPlaylist = fileName.endsWith('.m3u8');
-        res.writeHead(200, {
-          'Content-Type': isPlaylist ? 'application/vnd.apple.mpegurl' : 'video/MP2T',
-          'Access-Control-Allow-Origin': '*',
-          'Cache-Control': 'no-cache',
-        });
-        fs.createReadStream(hlsFilePath).pipe(res);
+    // 🎬 Adaptive HLS Video Playlist & Segment Serving + Direct Video Streams (Visibility + VIP Gated BEFORE disk read)
+    const isHlsRequest = url.pathname.startsWith('/api/feed/video/') && url.pathname.includes('/hls/') && req.method === 'GET';
+    const isDirectVideoRequest = !isHlsRequest && (url.pathname.startsWith('/api/feed/video/') || url.pathname.startsWith('/api/video/stream/') || url.pathname.startsWith('/api/watch/video/')) && req.method === 'GET';
+    if (isHlsRequest || isDirectVideoRequest) {
+      let decodedPath = url.pathname;
+      try {
+        decodedPath = decodeURIComponent(url.pathname);
+      } catch {
+        sendSecureJson(res, 400, { ok: false, error: 'Malformed media path encoding' }, req);
         return;
       }
-    }
+      if (decodedPath.includes('..') || decodedPath.includes('\\') || decodedPath.includes('\0')) {
+        sendSecureJson(res, 400, { ok: false, error: 'Invalid media path' }, req);
+        return;
+      }
 
-    if ((url.pathname.startsWith('/api/feed/video/') || url.pathname.startsWith('/api/video/stream/') || url.pathname.startsWith('/api/watch/video/')) && req.method === 'GET') {
+      let cid = '';
+      let hlsCidPart = '';
+      let hlsFileName = '';
+      if (isHlsRequest) {
+        const parts = decodedPath.split('/hls/');
+        if (parts.length !== 2 || !parts[0]) {
+          sendSecureJson(res, 400, { ok: false, error: 'Invalid HLS path' }, req);
+          return;
+        }
+        hlsCidPart = path.basename(parts[0]);
+        hlsFileName = parts[1] || 'master.m3u8';
+        if (!/^[a-zA-Z0-9._-]+$/.test(hlsCidPart) || !/^[a-zA-Z0-9._-]+$/.test(hlsFileName)) {
+          sendSecureJson(res, 400, { ok: false, error: 'Invalid HLS resource identifier' }, req);
+          return;
+        }
+        cid = hlsCidPart.includes('.') ? hlsCidPart.split('.')[0]! : hlsCidPart;
+      } else {
+        const rawCid = path.basename(decodedPath);
+        if (!/^[a-zA-Z0-9._-]+$/.test(rawCid)) {
+          sendSecureJson(res, 400, { ok: false, error: 'Invalid media CID' }, req);
+          return;
+        }
+        cid = rawCid.includes('.') ? rawCid.split('.')[0]! : rawCid;
+      }
+
+      // Dynamic Cryptographic VIP Pass Gate (replaces hardcoded static master ticket)
       if (url.pathname.includes('vip_exclusive_stream') || url.pathname.includes('vip_pass_')) {
-        const vipTicket = req.headers['x-sovra-vip-ticket'];
-        if (!vipTicket || String(vipTicket).trim() !== 'sov_vip_pass_master_access_ticket') {
+        const rawTicket = req.headers['x-sovra-vip-ticket'];
+        const ticketStr = typeof rawTicket === 'string' ? rawTicket.trim() : '';
+        const verifiedSpecific = ticketStr ? verifySignedStreamTicket(ticketStr, cid) : { valid: false };
+        const verifiedVipGeneric = ticketStr ? verifySignedStreamTicket(ticketStr, 'vip_exclusive_stream') : { valid: false };
+        let hasActiveEntitlement = Boolean(verifiedSpecific.valid || verifiedVipGeneric.valid);
+        if (!hasActiveEntitlement) {
+          const vipPrincipal = resolvePrincipal(req);
+          if (vipPrincipal?.did) {
+            const vipUser = sovraDb.findUserByDid(vipPrincipal.did) as any;
+            const roleUpper = String(vipPrincipal.role || vipUser?.role || '').toUpperCase();
+            hasActiveEntitlement =
+              roleUpper === 'SUPER_ADMIN' ||
+              Boolean(vipUser?.isVipMember) ||
+              Boolean((sovraDb as any).db?.creator_subscriptions?.some((s: any) => s.subscriberDid === vipPrincipal.did && s.status === 'ACTIVE'));
+          }
+        }
+        if (!hasActiveEntitlement) {
           res.writeHead(403, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ ok: false, requiresVipPass: true, status: 'VIP_PASS_RESTRICTED', error: 'Exclusive VIP Membership Pass required to stream this content' }));
           return;
         }
       }
-      const rawCid = path.basename(url.pathname);
-      const cid = rawCid.includes('.') ? rawCid.split('.')[0]! : rawCid;
 
-      // Access Control: Verify Post / Video Visibility Model (Public, Friends, Private, Only_Me)
+      // Access Control: Verify Post / Video Visibility Model BEFORE touching disk
       const requestedPostId = url.searchParams.get('postId');
       const allPosts = sovraDb.getAllPosts();
       const associatedPost = requestedPostId
@@ -5665,6 +5844,26 @@ async function startDevServer() {
               return;
             }
           }
+        }
+      }
+
+      if (isHlsRequest) {
+        const hlsDir = path.resolve(POSTS_DIR, `hls_${hlsCidPart}`);
+        const hlsFilePath = path.resolve(hlsDir, hlsFileName);
+        if (
+          hlsFilePath.startsWith(hlsDir + path.sep) &&
+          fs.existsSync(hlsFilePath) &&
+          fs.statSync(hlsFilePath).isFile()
+        ) {
+          const isPlaylist = hlsFileName.endsWith('.m3u8');
+          const corsHdrs = buildCorsHeaders(req);
+          res.writeHead(200, {
+            'Content-Type': isPlaylist ? 'application/vnd.apple.mpegurl' : 'video/MP2T',
+            ...corsHdrs,
+            'Cache-Control': 'no-cache',
+          });
+          fs.createReadStream(hlsFilePath).pipe(res);
+          return;
         }
       }
 
@@ -6831,8 +7030,10 @@ async function startDevServer() {
       if (!ok) return;
       try {
         const parsed = JSON.parse(body);
-        const principal = resolvePrincipal(req, parsed);
-        const creatorDid = principal?.did || parsed.creatorDid || 'did:sovra:host';
+        const principal = enforceAuth(req, res, parsed);
+        if (!principal) return;
+        if (!enforceActorOwnership(res, principal, parsed.creatorDid, req)) return;
+        const creatorDid = principal.did;
         const name = String(parsed.name || '').trim();
         if (!name) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -6862,8 +7063,10 @@ async function startDevServer() {
       if (!ok) return;
       try {
         const parsed = JSON.parse(body);
-        const principal = resolvePrincipal(req, parsed);
-        const memberDid = principal?.did || parsed.memberDid || 'did:sovra:host';
+        const principal = enforceAuth(req, res, parsed);
+        if (!principal) return;
+        if (!enforceActorOwnership(res, principal, parsed.memberDid, req)) return;
+        const memberDid = principal.did;
         const communityId = parsed.communityId || parsed.id;
         if (!communityId) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -6885,9 +7088,21 @@ async function startDevServer() {
     // ==========================================
     if (url.pathname === '/api/calls/history' && req.method === 'GET') {
       try {
-        const did = url.searchParams.get('did') || undefined;
+        const principal = enforceAuth(req, res);
+        if (!principal) return;
+        const requestedDid = url.searchParams.get('did') || undefined;
+        const did = principal.did;
+        const isAdmin = ['SUPER_ADMIN', 'ADMIN'].includes(String(principal.role || '').toUpperCase());
+        if (requestedDid && requestedDid !== principal.did && !isAdmin) {
+          // Allow querying peer calls involving authenticated user (filter enforces participant in caller/callee)
+          const historyAll = sovraDb.getCallLogs({ did: principal.did }, 200);
+          const filtered = historyAll.filter((c: any) => c.callee_did === requestedDid || c.caller_did === requestedDid);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, calls: filtered, count: filtered.length }));
+          return;
+        }
         const limit = Number(url.searchParams.get('limit') || 30);
-        const history = sovraDb.getCallLogs({ did }, limit);
+        const history = sovraDb.getCallLogs({ did: requestedDid || did }, limit);
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true, calls: history, count: history.length }));
       } catch (e) {
@@ -6902,8 +7117,10 @@ async function startDevServer() {
       if (!ok) return;
       try {
         const parsed = JSON.parse(body);
-        const principal = resolvePrincipal(req, parsed);
-        const callerDid = principal?.did || parsed.callerDid || parsed.caller_did || 'did:sovra:host';
+        const principal = enforceAuth(req, res, parsed);
+        if (!principal) return;
+        if (!enforceActorOwnership(res, principal, parsed.callerDid || parsed.caller_did, req)) return;
+        const callerDid = principal.did;
         const calleeDid = parsed.calleeDid || parsed.callee_did;
         if (!calleeDid) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -6934,8 +7151,11 @@ async function startDevServer() {
     // ==========================================
     if (url.pathname === '/api/addressbook' && req.method === 'GET') {
       try {
-        const principal = resolvePrincipal(req);
-        const ownerDid = url.searchParams.get('ownerDid') || principal?.did || masterKey.did;
+        const principal = enforceAuth(req, res);
+        if (!principal) return;
+        const requestedOwnerDid = url.searchParams.get('ownerDid') || undefined;
+        if (!enforceActorOwnership(res, principal, requestedOwnerDid, req)) return;
+        const ownerDid = principal.did;
         const category = url.searchParams.get('category') || undefined;
         const contacts = sovraDb.getAddressBook(ownerDid, category);
         res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -6952,8 +7172,10 @@ async function startDevServer() {
       if (!ok) return;
       try {
         const parsed = JSON.parse(body);
-        const principal = resolvePrincipal(req, parsed);
-        const ownerDid = principal?.did || parsed.ownerDid || masterKey.did;
+        const principal = enforceAuth(req, res, parsed);
+        if (!principal) return;
+        if (!enforceActorOwnership(res, principal, parsed.ownerDid, req)) return;
+        const ownerDid = principal.did;
         const contactDid = parsed.contactDid || parsed.did || ('did:sovra:' + (parsed.handle ? parsed.handle.replace(/^@/, '') : ('peer_' + Date.now())));
         const displayName = parsed.displayName || parsed.name || parsed.nickname || parsed.handle || 'Peer';
 
@@ -7467,6 +7689,7 @@ async function startDevServer() {
       readBoundedBody,
       resolvePrincipal,
       enforceAuth,
+      checkAdminRbac: createCheckAdminRbac(adminSecurity),
     })) {
       return;
     }
@@ -7537,7 +7760,7 @@ async function startDevServer() {
     // ==========================================
     // 🎮 SOVEREIGN MINI-DAPPS RUNTIME API (TITAN-KILLER)
     // ==========================================
-    if (await handleDAppRoutes(req, res)) {
+    if (await handleDAppRoutes(req, res, { resolvePrincipal, enforceAuth })) {
       return;
     }
 
@@ -7558,35 +7781,35 @@ async function startDevServer() {
     // ==========================================
     // 📝 CRYPTOGRAPHIC COMMUNITY NOTES API (TITAN-KILLER)
     // ==========================================
-    if (await handleNotesRoutes(req, res)) {
+    if (await handleNotesRoutes(req, res, { resolvePrincipal, enforceAuth })) {
       return;
     }
 
     // ==========================================
     // 🛡️ ZK PROOF-OF-HUMANITY & ATTESTATIONS API (APEX-PREDATOR)
     // ==========================================
-    if (await handleZkRoutes(req, res)) {
+    if (await handleZkRoutes(req, res, { resolvePrincipal, enforceAuth })) {
       return;
     }
 
     // ==========================================
     // 🤖 SELF-SOVEREIGN AUTONOMOUS AGENTS API (APEX-PREDATOR)
     // ==========================================
-    if (await handleAgentRoutes(req, res)) {
+    if (await handleAgentRoutes(req, res, { resolvePrincipal, enforceAuth })) {
       return;
     }
 
     // ==========================================
     // 📡 DEPIN MESH HOTSPOT MICRO-ISP API (APEX-PREDATOR)
     // ==========================================
-    if (await handleDepinRoutes(req, res)) {
+    if (await handleDepinRoutes(req, res, { resolvePrincipal, enforceAuth })) {
       return;
     }
 
     // ==========================================
     // 🌱 PROGRAMMABLE QUADRATIC ESCROWS API (APEX-PREDATOR)
     // ==========================================
-    if (await handleQuadraticRoutes(req, res)) {
+    if (await handleQuadraticRoutes(req, res, { resolvePrincipal, enforceAuth })) {
       return;
     }
 
@@ -8424,40 +8647,39 @@ async function startDevServer() {
       if (!ok) return;
       try {
         const parsed = body ? JSON.parse(body) : {};
-        const creatorDid = parsed.creatorDid || '';
+        const principal = enforceAuth(req, res, parsed);
+        if (!principal) return;
+        let creatorDid = String(parsed.creatorDid || '').trim();
+        if (!enforceActorOwnership(res, principal, creatorDid, req)) return;
+        creatorDid = principal.did;
         if (!(sovraDb as any)._unclaimedCreatorSov) {
           (sovraDb as any)._unclaimedCreatorSov = {};
         }
         const unclaimed = Number((sovraDb as any)._unclaimedCreatorSov[creatorDid] || 0);
         if (unclaimed <= 0) {
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: false, error: 'No unclaimed balance available for payout' }));
+          sendSecureJson(res, 400, { ok: false, error: 'No unclaimed balance available for payout' }, req);
           return;
         }
         (sovraDb as any)._unclaimedCreatorSov[creatorDid] = 0;
         const user = sovraDb.findUserByDid(creatorDid);
-        const newWalletBalance = (user ? user.balanceSov : 500) + unclaimed;
+        const newWalletBalance = (user ? user.balanceSov : 0) + unclaimed;
         if (user) {
           user.balanceSov = newWalletBalance;
         }
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(
-          JSON.stringify({
-            ok: true,
-            claimedAmount: unclaimed,
-            remainingUnclaimed: 0,
-            newWalletBalance,
-            receipt: {
-              id: 'payout-' + Date.now(),
-              creatorDid,
-              amount: unclaimed,
-              timestamp: Date.now(),
-            },
-          }),
-        );
+        sendSecureJson(res, 200, {
+          ok: true,
+          claimedAmount: unclaimed,
+          remainingUnclaimed: 0,
+          newWalletBalance,
+          receipt: {
+            id: 'payout-' + Date.now(),
+            creatorDid,
+            amount: unclaimed,
+            timestamp: Date.now(),
+          },
+        }, req);
       } catch (err: any) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: err?.message || 'Invalid JSON' }));
+        sendSecureJson(res, 400, { ok: false, error: sanitizeErrorMessage(err, 'Invalid JSON') }, req);
       }
       return;
     }
@@ -8467,11 +8689,22 @@ async function startDevServer() {
       if (!ok) return;
       try {
         const parsed = body ? JSON.parse(body) : {};
+        let verifiedPrincipal: any = null;
+        if (isStrictAuthRequired(req) || hasAuthCredentials(req)) {
+          verifiedPrincipal = enforceAuth(req, res, parsed);
+          if (!verifiedPrincipal) return;
+        }
         const actions = Array.isArray(parsed.actions) ? parsed.actions : [];
+        if (verifiedPrincipal) {
+          for (const act of actions) {
+            const actActor = act.type === 'tip' ? act.fromDid : act.authorDid;
+            if (!enforceActorOwnership(res, verifiedPrincipal, actActor, req)) return;
+          }
+        }
         const results = actions.map((act: any) => {
           if (act.type === 'tip' && act.amount) {
             sovraDb.processTip({
-              fromDid: act.fromDid,
+              fromDid: verifiedPrincipal ? verifiedPrincipal.did : act.fromDid,
               toDid: act.creatorDid || act.toDid,
               amount: Number(act.amount),
               targetType: act.targetType || 'post',
@@ -8480,25 +8713,21 @@ async function startDevServer() {
           } else if (act.type === 'post' && act.content) {
             sovraDb.createPost({
               content: act.content,
-              authorDid: act.authorDid,
-              authorHandle: act.authorHandle || '@anonymous',
+              authorDid: verifiedPrincipal ? verifiedPrincipal.did : act.authorDid,
+              authorHandle: verifiedPrincipal ? verifiedPrincipal.handle : (act.authorHandle || '@anonymous'),
               authorName: act.authorName || 'Mesh Peer',
             });
           }
           return { id: act.id, type: act.type, status: 'SYNCED', syncedAt: Date.now() };
         });
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(
-          JSON.stringify({
-            ok: true,
-            syncedCount: results.length,
-            total: actions.length,
-            results,
-          }),
-        );
+        sendSecureJson(res, 200, {
+          ok: true,
+          syncedCount: results.length,
+          total: actions.length,
+          results,
+        }, req);
       } catch (err: any) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: err?.message || 'Invalid JSON' }));
+        sendSecureJson(res, 400, { ok: false, error: sanitizeErrorMessage(err, 'Invalid JSON') }, req);
       }
       return;
     }
@@ -9971,21 +10200,24 @@ async function startDevServer() {
         'Cache-Control': 'public, max-age=86400',
       });
       const staticAasaPath = path.join(process.cwd(), 'public', '.well-known', 'apple-app-site-association');
-      if (fs.existsSync(staticAasaPath)) {
-        res.end(fs.readFileSync(staticAasaPath, 'utf8'));
-      } else {
-        res.end(JSON.stringify({
-          applinks: {
-            apps: [],
-            details: [
-              {
-                appID: 'TEAMID.network.sovra.mobile',
-                paths: ['/spaces/*', '/profile/*', '/channel/*', '/chat/*', '/watch/*', '/post/*', '/join/*', '/feed/*', '/p/*', '/u/*', '/call/*'],
-              },
-            ],
-          },
-        }, null, 2));
+      let aasaBody = fs.existsSync(staticAasaPath)
+        ? fs.readFileSync(staticAasaPath, 'utf8')
+        : JSON.stringify({
+            applinks: {
+              apps: [],
+              details: [
+                {
+                  appID: 'TEAMID.network.sovra.mobile',
+                  paths: ['/spaces/*', '/profile/*', '/channel/*', '/chat/*', '/watch/*', '/post/*', '/join/*', '/feed/*', '/p/*', '/u/*', '/call/*'],
+                },
+              ],
+            },
+          }, null, 2);
+      const appleTeamId = (process.env.SOVRA_APPLE_TEAM_ID || '').trim();
+      if (/^[A-Za-z0-9]{10}$/.test(appleTeamId)) {
+        aasaBody = aasaBody.replace(/TEAMID(?:1234)?\./g, `${appleTeamId}.`);
       }
+      res.end(aasaBody);
       return;
     }
 
@@ -10014,6 +10246,18 @@ async function startDevServer() {
       url,
       blindPushRelay,
       readBoundedBody,
+      resolvePrincipal,
+      enforceAuth,
+    })) {
+      return;
+    }
+
+    if (await handleSecurityAttestRoutes({
+      req,
+      res,
+      url,
+      readBoundedBody,
+      resolvePrincipal,
     })) {
       return;
     }
@@ -10160,39 +10404,30 @@ async function startDevServer() {
     // Compiled Client Bundle Assets & Modular CSS
     if (url.pathname === '/assets/bundle.js' || url.pathname === '/dist/bundle.js' || url.pathname === '/assets/sovra.bundle.js' || url.pathname === '/dist/sovra.bundle.js') {
       const bundlePath = path.resolve(import.meta.dirname, '../apps/sovra-app/dist/bundle.js');
-      if (fs.existsSync(bundlePath)) {
-        const stat = fs.statSync(bundlePath);
-        const etag = `"${stat.size}-${stat.mtimeMs.toString(36)}"`;
-        if (req.headers['if-none-match'] === etag) {
-          res.writeHead(304);
-          res.end();
-          return;
-        }
-        res.writeHead(200, {
-          'Content-Type': 'application/javascript; charset=utf-8',
-          'Cache-Control': 'public, max-age=31536000, immutable',
-          'ETag': etag,
-        });
-        res.end(fs.readFileSync(bundlePath));
+      if (await serveStaticAssetAsync(req, res, bundlePath, 'application/javascript; charset=utf-8', 'public, max-age=31536000, immutable')) {
         return;
       }
     }
-    if (url.pathname === '/assets/bundle.js.map' || url.pathname === '/dist/bundle.js.map' || url.pathname === '/assets/sovra.bundle.js.map' || url.pathname === '/dist/sovra.bundle.js.map') {
-      const mapPath = path.resolve(import.meta.dirname, '../apps/sovra-app/dist/bundle.js.map');
-      if (fs.existsSync(mapPath)) {
-        const stat = fs.statSync(mapPath);
-        const etag = `"${stat.size}-${stat.mtimeMs.toString(36)}"`;
-        if (req.headers['if-none-match'] === etag) {
-          res.writeHead(304);
-          res.end();
-          return;
-        }
-        res.writeHead(200, {
-          'Content-Type': 'application/json; charset=utf-8',
-          'Cache-Control': 'public, max-age=31536000, immutable',
-          'ETag': etag,
-        });
-        res.end(fs.readFileSync(mapPath));
+    if (url.pathname.endsWith('.map')) {
+      if (process.env.NODE_ENV === 'production') {
+        res.writeHead(404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Source maps disabled in production' }));
+        return;
+      }
+      const isJsMap =
+        url.pathname === '/assets/bundle.js.map' ||
+        url.pathname === '/dist/bundle.js.map' ||
+        url.pathname === '/assets/sovra.bundle.js.map' ||
+        url.pathname === '/dist/sovra.bundle.js.map';
+      const isCssMap =
+        url.pathname === '/assets/sovra.css.map' ||
+        url.pathname === '/dist/sovra.css.map';
+      const mapPath = isJsMap
+        ? path.resolve(import.meta.dirname, '../apps/sovra-app/dist/bundle.js.map')
+        : isCssMap
+          ? path.resolve(import.meta.dirname, '../apps/sovra-app/dist/sovra.css.map')
+          : null;
+      if (mapPath && await serveStaticAssetAsync(req, res, mapPath, 'application/json; charset=utf-8', isJsMap ? 'public, max-age=31536000, immutable' : 'public, max-age=86400')) {
         return;
       }
     }
@@ -10200,39 +10435,7 @@ async function startDevServer() {
       const srcCss = path.resolve(import.meta.dirname, '../apps/sovra-app/src/styles/sovra.css');
       const distCss = path.resolve(import.meta.dirname, '../apps/sovra-app/dist/sovra.css');
       const cssPath = fs.existsSync(srcCss) ? srcCss : distCss;
-      if (fs.existsSync(cssPath)) {
-        const stat = fs.statSync(cssPath);
-        const etag = `"${stat.size}-${stat.mtimeMs.toString(36)}"`;
-        if (req.headers['if-none-match'] === etag) {
-          res.writeHead(304);
-          res.end();
-          return;
-        }
-        res.writeHead(200, {
-          'Content-Type': 'text/css; charset=utf-8',
-          'Cache-Control': 'no-cache, no-store, must-revalidate',
-          'ETag': etag,
-        });
-        res.end(fs.readFileSync(cssPath));
-        return;
-      }
-    }
-    if (url.pathname === '/assets/sovra.css.map' || url.pathname === '/dist/sovra.css.map') {
-      const mapPath = path.resolve(import.meta.dirname, '../apps/sovra-app/dist/sovra.css.map');
-      if (fs.existsSync(mapPath)) {
-        const stat = fs.statSync(mapPath);
-        const etag = `"${stat.size}-${stat.mtimeMs.toString(36)}"`;
-        if (req.headers['if-none-match'] === etag) {
-          res.writeHead(304);
-          res.end();
-          return;
-        }
-        res.writeHead(200, {
-          'Content-Type': 'application/json; charset=utf-8',
-          'Cache-Control': 'public, max-age=86400',
-          'ETag': etag,
-        });
-        res.end(fs.readFileSync(mapPath));
+      if (await serveStaticAssetAsync(req, res, cssPath, 'text/css; charset=utf-8', 'no-cache, no-store, must-revalidate')) {
         return;
       }
     }
@@ -10608,7 +10811,7 @@ server.listen(HTTP_PORT, () => {
   });
 }
 
-const isMainScript = !process.env.VITEST && (
+const isMainScript = (process.env.SOVRA_FORCE_SERVER === 'true' || !process.env.VITEST) && (
   !process.argv[1] ||
   process.argv[1].endsWith('dev-server.ts') ||
   process.argv[1].endsWith('dev-server.js')

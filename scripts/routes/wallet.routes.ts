@@ -7,6 +7,8 @@
  */
 
 import http from 'node:http';
+import { logger } from './observability.ts';
+import { enforceActorOwnership } from './route-security.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -37,44 +39,59 @@ import {
 } from './economy.routes.ts';
 import { riskManagementEngine } from '../risk-management-engine.ts';
 import { resolveFiatPayoutProvider, StripePayoutAdapter, RazorpayXPayoutAdapter } from '../payments/fiat-gateway.ts';
+import { resolveKycProvider, SumsubKycAdapter, OnfidoKycAdapter, StripeIdentityKycAdapter } from '../payments/kyc-provider.ts';
 import { KYC_TIER_LIMITS } from '../storage/sovra-store.ts';
 
 const PRIMARY_RPC = process.env.SOVRA_L1_RPC || 'http://127.0.0.1:26657';
 
 let l1RpcAvailableCache: { available: boolean; timestamp: number } = { available: false, timestamp: 0 };
+let inFlightL1Probe: Promise<boolean> | null = null;
 const L1_PROBE_TTL_MS = 10_000;
+const L1_OFFLINE_CACHE_TTL_MS = 1_500;
 const processedFiatPaymentIds = new Set<string>();
+const processedFiatWithdrawKeys = new Map<string, string>();
+const FIAT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export async function isL1RpcAvailable(): Promise<boolean> {
   const now = Date.now();
-  if (now - l1RpcAvailableCache.timestamp < L1_PROBE_TTL_MS && l1RpcAvailableCache.available) {
-    return true;
-  }
-  try {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 600);
-    const res = await fetch(`${PRIMARY_RPC}/status`, { signal: controller.signal });
-    clearTimeout(timeoutId);
-    if (res.ok) {
-      l1RpcAvailableCache = { available: true, timestamp: now };
+  if (l1RpcAvailableCache.timestamp > 0) {
+    if (l1RpcAvailableCache.available && now - l1RpcAvailableCache.timestamp < L1_PROBE_TTL_MS) {
       return true;
     }
-  } catch {
-    // If probing fails, consult the L1 Chain Supervisor to start or adopt the node
+    if (!l1RpcAvailableCache.available && process.env.SOVRA_ENABLE_EXT_CONSENSUS !== 'true' && now - l1RpcAvailableCache.timestamp < L1_OFFLINE_CACHE_TTL_MS) {
+      return false;
+    }
   }
-
-  const ready = await l1ChainSupervisor.ensureReady(3000);
-  l1RpcAvailableCache = { available: ready, timestamp: Date.now() };
-  return ready;
+  if (inFlightL1Probe) {
+    return inFlightL1Probe;
+  }
+  inFlightL1Probe = (async () => {
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 350);
+      const res = await fetch(`${PRIMARY_RPC}/status`, { signal: controller.signal });
+      clearTimeout(timeoutId);
+      if (res.ok) {
+        l1RpcAvailableCache = { available: true, timestamp: Date.now() };
+        return true;
+      }
+    } catch {
+      // If probing fails, consult the L1 Chain Supervisor only if ext consensus is enabled
+    }
+    const ready = process.env.SOVRA_ENABLE_EXT_CONSENSUS === 'true'
+      ? await l1ChainSupervisor.ensureReady(3000)
+      : await l1ChainSupervisor.probeRpc(200);
+    l1RpcAvailableCache = { available: ready, timestamp: Date.now() };
+    return ready;
+  })();
+  try {
+    return await inFlightL1Probe;
+  } finally {
+    inFlightL1Probe = null;
+  }
 }
 
 function resolveSenderEd25519PubKey(did: string, userRecord?: any, explicitPubKey?: string): Uint8Array | null {
-  if (explicitPubKey) {
-    try {
-      const clean = explicitPubKey.replace(/^0x/, '');
-      if (clean.length === 64) return hexToBytes(clean);
-    } catch {}
-  }
   if (typeof did === 'string' && did.startsWith('did:key:z')) {
     try {
       if (isValidEd25519DidKey(did)) {
@@ -126,6 +143,10 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
 
   // 1. GET /api/wallet/assets - Multi-Asset Portfolio (Native SOV + CW20 Creator Tokens)
   if (url.pathname === '/api/wallet/assets' && req.method === 'GET') {
+    const authPrincipal = ctx.enforceAuth(req, res);
+    if (!authPrincipal) return true;
+    const requestedDidParam = url.searchParams.get('did') || undefined;
+    if (!enforceActorOwnership(res, authPrincipal, requestedDidParam, req)) return true;
     const address = resolveUserAddress(ctx);
     let nativeBalance = '0';
     const l1Online = await isL1RpcAvailable();
@@ -306,12 +327,12 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
         dbAny.db.amm_pools = [];
       }
 
-      // Locate active AMM pool for this token
+      // Locate active AMM pool for this token (never spawn unbacked phantom pools in production or strict auth)
       let pool = dbAny.db.amm_pools.find((p: any) => p.tokenAddress === tokenAddress);
       if (!pool) {
         const knownCw20 = (dbAny.db.cw20_tokens || []).find((t: any) => t.contractAddress === tokenAddress);
-        const isTestEnv = process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST);
-        const isAllowedTestToken = isTestEnv && (tokenAddress === 'sovra1wasm_test_creator_token_alice' || tokenAddress.startsWith('sovra1wasm_test_') || tokenAddress.startsWith('sovra1wasm'));
+        const isTestHarness = Boolean(process.env.VITEST) && process.env.NODE_ENV === 'test' && process.env.SOVRA_STRICT_AUTH !== 'true';
+        const isAllowedTestToken = isTestHarness && tokenAddress === 'sovra1wasm_test_creator_token_alice';
         if (knownCw20 || isAllowedTestToken) {
           pool = {
             tokenAddress,
@@ -358,7 +379,7 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
             l1TxResult = await rpcRes.json();
           }
         } catch (rpcErr) {
-          console.warn('[WALLET] L1 swap broadcast warning:', rpcErr);
+          logger.warn('[WALLET] L1 swap broadcast warning', { error: (rpcErr as any)?.message || String(rpcErr) });
         }
       }
 
@@ -377,6 +398,29 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
         res.end(JSON.stringify({ ok: false, error: 'Liquidity pool reserves are depleted' }));
         return true;
       }
+
+      const rawDb = (sovraDb as any).getSqliteEngine?.()?.getRawDb?.();
+      let cw20Holder = (dbAny.db.cw20_tokens || []).find((t: any) => t.contractAddress === tokenAddress);
+      if (!cw20Holder) {
+        if (!Array.isArray(dbAny.db.cw20_tokens)) dbAny.db.cw20_tokens = [];
+        cw20Holder = {
+          contractAddress: tokenAddress,
+          symbol: pool.tokenSymbol || 'FAN',
+          name: pool.tokenName || 'Creator Token',
+          creator: pool.creatorAddress,
+          creatorDid: pool.creatorDid,
+          totalSupply: pool.lpTokenSupply || pool.reserveToken || '1000000000',
+          decimals: 6,
+          balances: {},
+        };
+        dbAny.db.cw20_tokens.push(cw20Holder);
+      }
+      if (!cw20Holder.balances || typeof cw20Holder.balances !== 'object') {
+        cw20Holder.balances = {};
+      }
+
+      const txHash = l1TxResult?.hash || null;
+      const swapId = 'swap_' + Date.now() + '_' + crypto.randomBytes(4).toString('hex');
 
       if (direction === 'buy') {
         const fee = (inputAmt * 1n) / 100n;
@@ -400,6 +444,39 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
           res.end(JSON.stringify({ ok: false, error: 'Insufficient token liquidity in pool' }));
           return true;
         }
+
+        // Enforce real local SOV debit unless executed on L1 chain via signedTx
+        const inputSov = Math.round((Number(inputAmt) / 1_000_000) * 10_000) / 10_000;
+        if (!l1TxResult && rawDb) {
+          rawDb.exec('BEGIN IMMEDIATE');
+          try {
+            const upd = rawDb.prepare(
+              'UPDATE users SET balance_sov = ROUND(balance_sov - ?, 4), updated_at = ? WHERE did = ? AND balance_sov >= ?'
+            ).run(inputSov, Date.now(), principal.did, inputSov);
+            if (upd.changes !== 1) {
+              rawDb.exec('ROLLBACK');
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ ok: false, error: `Insufficient SOV balance for swap (required: ${inputSov} SOV)` }));
+              return true;
+            }
+            const uRow = rawDb.prepare('SELECT balance_sov FROM users WHERE did = ?').get(principal.did) as any;
+            const memUser = sovraDb.findUserByDid(principal.did);
+            if (memUser && uRow) {
+              memUser.balanceSov = Number(uRow.balance_sov);
+              memUser.balance_sov = Number(uRow.balance_sov);
+            }
+            rawDb.exec('COMMIT');
+          } catch (txErr) {
+            try { rawDb.exec('ROLLBACK'); } catch {}
+            throw txErr;
+          }
+        }
+
+        const prevTokBal = BigInt(String(cw20Holder.balances[principal.did] || cw20Holder.balances[userAddress] || '0'));
+        const nextTokBal = (prevTokBal + tokensOut).toString();
+        cw20Holder.balances[principal.did] = nextTokBal;
+        cw20Holder.balances[userAddress] = nextTokBal;
+
         calculatedOutput = tokensOut.toString();
         pool.reserveSov = (rSov + netSov).toString();
         pool.sovReserve = pool.reserveSov;
@@ -424,9 +501,45 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
           res.end(JSON.stringify({ ok: false, error: 'Insufficient SOV liquidity in pool' }));
           return true;
         }
+
+        // Verify user actually holds sufficient CW20 tokens before selling for SOV
+        if (!l1TxResult) {
+          const isTokenCreator = cw20Holder.creator === userAddress || cw20Holder.creatorDid === principal.did;
+          const heldRaw = cw20Holder.balances[principal.did] ?? cw20Holder.balances[userAddress] ?? (isTokenCreator ? cw20Holder.totalSupply : '0');
+          const heldTokens = BigInt(String(heldRaw || '0'));
+          if (heldTokens < inputAmt) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: `Insufficient ${cw20Holder.symbol || 'CW20'} token balance for sell swap` }));
+            return true;
+          }
+          const remainingTokens = (heldTokens - inputAmt).toString();
+          cw20Holder.balances[principal.did] = remainingTokens;
+          cw20Holder.balances[userAddress] = remainingTokens;
+        }
+
         const fee = (grossSov * 1n) / 100n;
         royaltyFee = fee.toString();
         const netSov = grossSov - fee;
+        const creditSov = Math.round((Number(netSov) / 1_000_000) * 10_000) / 10_000;
+        if (!l1TxResult && rawDb && creditSov > 0) {
+          rawDb.exec('BEGIN IMMEDIATE');
+          try {
+            rawDb.prepare(
+              'UPDATE users SET balance_sov = ROUND(balance_sov + ?, 4), updated_at = ? WHERE did = ?'
+            ).run(creditSov, Date.now(), principal.did);
+            const uRow = rawDb.prepare('SELECT balance_sov FROM users WHERE did = ?').get(principal.did) as any;
+            const memUser = sovraDb.findUserByDid(principal.did);
+            if (memUser && uRow) {
+              memUser.balanceSov = Number(uRow.balance_sov);
+              memUser.balance_sov = Number(uRow.balance_sov);
+            }
+            rawDb.exec('COMMIT');
+          } catch (txErr) {
+            try { rawDb.exec('ROLLBACK'); } catch {}
+            throw txErr;
+          }
+        }
+
         calculatedOutput = netSov.toString();
         pool.reserveSov = (rSov - grossSov).toString();
         pool.sovReserve = pool.reserveSov;
@@ -449,15 +562,16 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
         });
       }
 
-      if (typeof dbAny.save === 'function') {
+      if (typeof dbAny.saveHotPath === 'function') {
+        dbAny.saveHotPath(false);
+      } else if (typeof dbAny.save === 'function') {
         dbAny.save();
       }
-
-      const txHash = l1TxResult?.hash || ('0x' + crypto.createHash('sha256').update(`swap:${Date.now()}:${userAddress}`).digest('hex'));
 
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({
         ok: true,
+        swapId,
         direction,
         tokenAddress,
         inputAmount: amount,
@@ -469,6 +583,7 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
           reserveToken: pool.reserveToken
         },
         txHash,
+        settlementMode: l1TxResult?.hash ? 'L1_CONFIRMED' : 'LOCAL_SQLITE_AMM',
         log: `Successfully swapped ${amount} ${direction === 'buy' ? 'SOV' : 'Tokens'} for ${calculatedOutput} ${direction === 'buy' ? 'Tokens' : 'SOV'} via Constant Product AMM`
       }));
     } catch (err: any) {
@@ -828,13 +943,16 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
           amountSent: amount + ' ' + sourceAsset,
           amountReceived: (Number(amount) * 0.98).toFixed(2) + ' ' + destinationAsset,
           relayerFee: '0.50 SOV',
-          settlementProof: transferRecord.stages?.[0]?.proof || ('simulated_ibc_' + transferRecord.id),
-          completedAt: transferRecord.settledAt,
+          settlementProof: transferRecord.stages?.[0]?.proof || null,
+          settlementState: transferRecord.status,
+          completedAt: transferRecord.settledAt || null,
         },
       }));
     } catch (err: any) {
-      res.writeHead(500, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: false, error: 'Bridge transfer failed: ' + (err?.message || err) }));
+      const msg = String(err?.message || err);
+      const status = /insufficient|positive|unknown sender/i.test(msg) ? 400 : 500;
+      res.writeHead(status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: 'Bridge transfer failed: ' + msg }));
     }
     return true;
   }
@@ -853,63 +971,83 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
         return true;
       }
 
-      const targetDid = parsed.did || parsed.userDid || principal.did;
+      const requestedTarget = parsed.did || parsed.userDid;
+      if (requestedTarget && requestedTarget !== principal.did) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Forbidden: cannot claim faucet grant for another DID' }));
+        return true;
+      }
+      const targetDid = principal.did;
       const requestedAmount = Number(parsed.amount || 50);
       const amount = Math.min(50, Math.max(1, isNaN(requestedAmount) ? 50 : requestedAmount));
 
-      // Cryptographic 24-hour rate limiting
+      // Atomic 24-hour rate limiting & faucet credit inside a single BEGIN IMMEDIATE transaction
       const sqlite = (sovraDb as any).getSqliteEngine?.()?.db;
+      const txId = 'tx_faucet_' + Date.now() + '_' + crypto.randomBytes(4).toString('hex');
+      const now = Date.now();
+      let newBalance = amount;
+
       if (sqlite) {
+        sqlite.exec('BEGIN IMMEDIATE');
         try {
           const lastClaim = sqlite.prepare(`
-            SELECT created_at FROM token_transfers 
-            WHERE tx_type = 'FAUCET_CLAIM' AND to_did = ? 
+            SELECT created_at FROM token_transfers
+            WHERE tx_type = 'FAUCET_CLAIM' AND to_did = ?
             ORDER BY created_at DESC LIMIT 1
           `).get(targetDid) as any;
 
           if (lastClaim) {
             const lastTime = Number(lastClaim.created_at);
-            if (Date.now() - lastTime < 24 * 60 * 60 * 1000) {
-              const waitHours = Math.ceil((24 * 60 * 60 * 1000 - (Date.now() - lastTime)) / 3600000);
+            if (now - lastTime < 24 * 60 * 60 * 1000) {
+              const waitHours = Math.ceil((24 * 60 * 60 * 1000 - (now - lastTime)) / 3600000);
+              sqlite.exec('ROLLBACK');
               res.writeHead(429, { 'Content-Type': 'application/json' });
               res.end(JSON.stringify({ ok: false, error: 'Faucet rate limit reached. Please wait ' + waitHours + ' hours before claiming again.' }));
               return true;
             }
           }
-        } catch (_) {}
+
+          // Global 24h Risk Policy faucet cap guard & P&L cost tracking
+          const faucetGuard = riskManagementEngine.checkAndRecordFaucetClaim(targetDid, amount);
+          if (!faucetGuard.allowed) {
+            sqlite.exec('ROLLBACK');
+            res.writeHead(429, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: faucetGuard.reason || 'Global faucet budget exceeded', code: faucetGuard.code }));
+            return true;
+          }
+
+          // Ensure user exists in SQLite (with collision-safe unique handle derived from DID)
+          const user = sqlite.prepare('SELECT balance_sov FROM users WHERE did = ?').get(targetDid) as any;
+          if (!user) {
+            const baseHandle = String(principal.displayName || 'user').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 16) || 'user';
+            const uniqueHandle = `@${baseHandle}_${targetDid.slice(-6)}_${crypto.randomBytes(2).toString('hex')}`;
+            sqlite.prepare(`
+              INSERT INTO users (did, handle, display_name, avatar, avatar_bg, balance_sov, device_type, created_at, updated_at)
+              VALUES (?, ?, ?, '🎨', '#10b981', 0.0, 'BROWSER', ?, ?)
+            `).run(targetDid, uniqueHandle, principal.displayName || 'User', now, now);
+          }
+
+          sqlite.prepare('UPDATE users SET balance_sov = balance_sov + ?, updated_at = ? WHERE did = ?').run(amount, now, targetDid);
+          sqlite.prepare(`
+            INSERT INTO token_transfers (id, from_did, to_did, amount_sov, fee_sov, tx_type, created_at)
+            VALUES (?, 'did:sov:treasury_genesis', ?, ?, 0.0, 'FAUCET_CLAIM', ?)
+          `).run(txId, targetDid, amount, now);
+
+          const updatedUser = sqlite.prepare('SELECT balance_sov FROM users WHERE did = ?').get(targetDid) as any;
+          newBalance = updatedUser ? Number(updatedUser.balance_sov) : amount;
+          sqlite.exec('COMMIT');
+        } catch (sqlErr) {
+          try { sqlite.exec('ROLLBACK'); } catch {}
+          throw sqlErr;
+        }
+      } else {
+        const faucetGuard = riskManagementEngine.checkAndRecordFaucetClaim(targetDid, amount);
+        if (!faucetGuard.allowed) {
+          res.writeHead(429, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: faucetGuard.reason || 'Global faucet budget exceeded', code: faucetGuard.code }));
+          return true;
+        }
       }
-
-      // Global 24h Risk Policy faucet cap guard & P&L cost tracking
-      const faucetGuard = riskManagementEngine.checkAndRecordFaucetClaim(targetDid, amount);
-      if (!faucetGuard.allowed) {
-        res.writeHead(429, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: faucetGuard.reason || 'Global faucet budget exceeded', code: faucetGuard.code }));
-        return true;
-      }
-
-      // Ensure user exists in SQLite (with collision-safe unique handle derived from DID)
-      let user = sqlite?.prepare('SELECT balance_sov FROM users WHERE did = ?').get(targetDid) as any;
-      if (!user) {
-        const now = Date.now();
-        const baseHandle = String(principal.displayName || 'user').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 16) || 'user';
-        const uniqueHandle = `@${baseHandle}_${targetDid.slice(-6)}_${crypto.randomBytes(2).toString('hex')}`;
-        sqlite?.prepare(`
-          INSERT INTO users (did, handle, display_name, avatar, avatar_bg, balance_sov, device_type, created_at, updated_at)
-          VALUES (?, ?, ?, '🎨', '#10b981', 0.0, 'BROWSER', ?, ?)
-        `).run(targetDid, uniqueHandle, principal.displayName || 'User', now, now);
-        user = { balance_sov: 0.0 };
-      }
-
-      const txId = 'tx_faucet_' + Date.now() + '_' + crypto.randomBytes(4).toString('hex');
-      const now = Date.now();
-      sqlite?.prepare('UPDATE users SET balance_sov = balance_sov + ?, updated_at = ? WHERE did = ?').run(amount, now, targetDid);
-      sqlite?.prepare(`
-        INSERT INTO token_transfers (id, from_did, to_did, amount_sov, fee_sov, tx_type, created_at)
-        VALUES (?, 'did:sov:treasury_genesis', ?, ?, 0.0, 'FAUCET_CLAIM', ?)
-      `).run(txId, targetDid, amount, now);
-
-      const updatedUser = sqlite?.prepare('SELECT balance_sov FROM users WHERE did = ?').get(targetDid) as any;
-      const newBalance = updatedUser ? Number(updatedUser.balance_sov) : amount;
 
       // Sync memory
       if ((sovraDb as any).db && Array.isArray((sovraDb as any).db.users)) {
@@ -1230,22 +1368,30 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
 
       // 4. State Decision & Rollback Logic:
       const requireL1 = Boolean(req.headers['x-require-l1-settlement'] === 'true');
+      const isSignedVoucherDirect = Boolean(parsed.voucher) && !requireL1;
 
-      if (l1Committed) {
-        // L1 consensus finalized: Commit SQLite recipient credit & finalize settlement intent (State: COMMITTED)
+      if (l1Committed || isSignedVoucherDirect) {
+        const effectiveL1TxHash = l1Committed ? l1TxHash : `voucher_${idempotencyKey || intentId}`;
+        // L1 consensus finalized (or cryptographically verified DTN voucher): Commit SQLite recipient credit & finalize settlement intent (State: COMMITTED)
         const commitResult = (sovraDb as any).commitSettlementIntent({
           intentId,
-          l1TxHash,
+          l1TxHash: effectiveL1TxHash,
           l1BlockHeight,
         });
 
         // Sync in-memory users cache if present
         if ((sovraDb as any).db?.users) {
           const fromU = (sovraDb as any).db.users.find((u: any) => u.did === senderDid);
-          if (fromU && commitResult.fromBalance !== undefined) fromU.balanceSov = commitResult.fromBalance;
+          if (fromU && commitResult.fromBalance !== undefined) {
+            fromU.balanceSov = commitResult.fromBalance;
+            fromU.balance_sov = commitResult.fromBalance;
+          }
           const toU = (sovraDb as any).db.users.find((u: any) => u.did === recipientDid);
-          if (toU && commitResult.toBalance !== undefined) toU.balanceSov = commitResult.toBalance;
-          (sovraDb as any).save?.(true);
+          if (toU && commitResult.toBalance !== undefined) {
+            toU.balanceSov = commitResult.toBalance;
+            toU.balance_sov = commitResult.toBalance;
+          }
+          (sovraDb as any).save?.(!Boolean((sovraDb as any).getSqliteEngine?.()));
         }
 
         // If this was a voucher redemption, record replay protection and update voucher status
@@ -1254,19 +1400,19 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({
           ok: true,
-          txHash: l1TxHash?.startsWith('0x') ? l1TxHash : ('0x' + crypto.createHash('sha256').update(String(l1TxHash || intentId)).digest('hex')),
+          txHash: effectiveL1TxHash?.startsWith('0x') ? effectiveL1TxHash : ('0x' + crypto.createHash('sha256').update(String(effectiveL1TxHash || intentId)).digest('hex')),
           txId: intentId,
           senderDid,
           recipientDid,
           amount: amountSov,
-          l1Settled: true,
+          l1Settled: l1Committed,
           fromBalance: commitResult.fromBalance,
           toBalance: commitResult.toBalance,
           tokenSymbol,
           status: 'confirmed',
           state: 'COMMITTED',
-          l1Committed: true,
-          settlementTier: 'L1_CONSENSUS_FINALIZED',
+          l1Committed,
+          settlementTier: l1Committed ? 'L1_CONSENSUS_FINALIZED' : 'OFFLINE_VOUCHER_COMMITTED',
           isReplay: false,
           timestamp: Date.now(),
         }));
@@ -1285,7 +1431,7 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
           if ((sovraDb as any).db?.users && refundedUser) {
             const fromU = (sovraDb as any).db.users.find((u: any) => u.did === senderDid);
             if (fromU) fromU.balanceSov = refundedUser.balance_sov;
-            (sovraDb as any).save?.(true);
+            (sovraDb as any).save?.(!Boolean((sovraDb as any).getSqliteEngine?.()));
           }
 
           res.writeHead(503, { 'Content-Type': 'application/json' });
@@ -1341,27 +1487,21 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
             return true;
           }
 
-          // In dev/testnet default mode without strict header, commit local ledger
-          // but preserve durable intent state for background recovery
-          const commitResult = (sovraDb as any).commitSettlementIntent({
-            intentId,
-            l1TxHash: intentId,
-            l1BlockHeight: 0,
-          });
-
-          // Sync in-memory users cache if present
-          if ((sovraDb as any).db?.users) {
-            const fromU = (sovraDb as any).db.users.find((u: any) => u.did === senderDid);
-            if (fromU && commitResult.fromBalance !== undefined) fromU.balanceSov = commitResult.fromBalance;
-            const toU = (sovraDb as any).db.users.find((u: any) => u.did === recipientDid);
-            if (toU && commitResult.toBalance !== undefined) toU.balanceSov = commitResult.toBalance;
-            (sovraDb as any).save?.(true);
-          }
-
+          // In non-strict mode when L1 is offline/unreachable: keep sender funds reserved in
+          // RECONCILIATION_REQUIRED state without prematurely committing recipient credit so
+          // L1SettlementRelayer can finalize cleanly once L1 consensus resumes.
           (sovraDb as any).markSettlementReconciliationRequired({
             intentId,
             errorReason: l1Error,
           });
+
+          const senderRow = (sovraDb as any).getSqliteEngine?.()?.getUser(senderDid);
+          const recipientRow = (sovraDb as any).getSqliteEngine?.()?.getUser(recipientDid);
+          if ((sovraDb as any).db?.users && senderRow) {
+            const fromU = (sovraDb as any).db.users.find((u: any) => u.did === senderDid);
+            if (fromU) fromU.balanceSov = senderRow.balance_sov;
+            (sovraDb as any).save?.(!Boolean((sovraDb as any).getSqliteEngine?.()));
+          }
 
           // Track unburned off-chain fee & L1 settlement reconciliation backlog without altering net recipient math
           riskManagementEngine.recordRiskEvent({
@@ -1376,21 +1516,19 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
             metadata: { intentId, amountSov, l1Error },
           });
 
-          markVoucherSettled();
-
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({
             ok: true,
-            txHash: '0x' + crypto.createHash('sha256').update(intentId).digest('hex'),
+            txHash: null,
             txId: intentId,
             senderDid,
             recipientDid,
             amount: amountSov,
             l1Settled: false,
-            fromBalance: commitResult.fromBalance,
-            toBalance: commitResult.toBalance,
+            fromBalance: senderRow?.balance_sov,
+            toBalance: recipientRow?.balance_sov,
             tokenSymbol,
-            status: 'confirmed',
+            status: 'pending_reconciliation',
             state: 'RECONCILIATION_REQUIRED',
             l1Committed: false,
             settlementTier: 'LOCAL_LEDGER_PENDING_L1',
@@ -1421,15 +1559,13 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
         return true;
       }
 
-      // Resolve sender public key cleanly (including base58btc did:key:z via resolveSenderEd25519PubKey)
+      // Resolve sender public key cleanly (did:key:z or registered user publicKey)
       const sender = (sovraDb as any).db?.users?.find((u: any) => u.did === metaReq.from);
-      let pubKeyBytes = resolveSenderEd25519PubKey(metaReq.from, sender, (metaReq as any).pubKeyHex);
+      const pubKeyBytes = resolveSenderEd25519PubKey(metaReq.from, sender, (metaReq as any).pubKeyHex);
       if (!pubKeyBytes) {
-        if (metaReq.from.startsWith('did:key:')) {
-          pubKeyBytes = Buffer.from(metaReq.from.slice(8, 72).padEnd(64, '0'), 'hex');
-        } else {
-          pubKeyBytes = crypto.createHash('sha256').update(metaReq.from).digest();
-        }
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Unauthorized: Valid registered or cryptographic sender public key required for meta-tx' }));
+        return true;
       }
 
       const verifyRes = verifyMetaTransaction(metaReq, pubKeyBytes);
@@ -1653,7 +1789,11 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
             signatureValid = true;
           }
         } catch (_) {}
-      } else if (process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST)) {
+      } else if (
+        process.env.NODE_ENV !== 'production' &&
+        (process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST)) &&
+        !signatureStr
+      ) {
         // In local test suite execution without explicit secret headers, permit test mocks
         signatureValid = true;
       }
@@ -1666,9 +1806,10 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
 
       const payload = JSON.parse(body || '{}');
       const { paymentId, userDid, amountFiat, currency } = payload;
-      if (!userDid || !amountFiat || amountFiat <= 0) {
+      const cleanPaymentId = typeof paymentId === 'string' ? paymentId.trim() : '';
+      if (!userDid || !amountFiat || amountFiat <= 0 || !cleanPaymentId) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: 'Invalid webhook payload (userDid, amountFiat required)' }));
+        res.end(JSON.stringify({ ok: false, error: 'Invalid webhook payload (paymentId, userDid, and positive amountFiat are required)' }));
         return true;
       }
 
@@ -1678,24 +1819,11 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
         dbAny.db.processed_fiat_payments = [];
       }
       const sqliteRaw = dbAny.getSqliteEngine?.()?.getRawDb?.() || dbAny.getSqliteEngine?.()?.db;
-      const finalPaymentId = paymentId || `pay_${Date.now()}`;
-      if (paymentId) {
-        let alreadyProcessed =
-          processedFiatPaymentIds.has(paymentId) ||
-          dbAny.db.processed_fiat_payments.includes(paymentId);
-        if (!alreadyProcessed && sqliteRaw) {
-          try {
-            const existingKey = sqliteRaw
-              .prepare("SELECT idempotency_key FROM financial_idempotency_keys WHERE idempotency_key = ?")
-              .get(`fiat_pay:${paymentId}`);
-            if (existingKey) alreadyProcessed = true;
-          } catch {}
-        }
-        if (alreadyProcessed) {
-          res.writeHead(409, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: false, error: 'Duplicate paymentId: payment already processed', paymentId }));
-          return true;
-        }
+      const finalPaymentId = cleanPaymentId;
+      if (processedFiatPaymentIds.has(cleanPaymentId) || dbAny.db.processed_fiat_payments.includes(cleanPaymentId)) {
+        res.writeHead(409, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Duplicate paymentId: payment already processed', paymentId: cleanPaymentId }));
+        return true;
       }
 
       const sovToCredit = Number((amountFiat / 10).toFixed(4));
@@ -1719,6 +1847,38 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
         ? (dbAny.db?.amm_pools || []).find((pl: any) => pl.tokenAddress === String(payload.tokenAddress).trim())
         : null;
       const reqSovUsov = BigInt(Math.round(sovToCredit * 1_000_000));
+      let nextBal = Math.round(((Number(user.balanceSov ?? user.balance_sov ?? 0)) + sovToCredit) * 10_000) / 10_000;
+
+      if (sqliteRaw) {
+        sqliteRaw.exec('BEGIN IMMEDIATE');
+        try {
+          const payloadHash = crypto.createHash('sha256').update(String(body || '')).digest('hex');
+          const idemIns = sqliteRaw.prepare(`
+            INSERT OR IGNORE INTO financial_idempotency_keys
+            (idempotency_key, user_did, operation_type, payload_hash, payload_json, tx_id, status, status_code, created_at, updated_at)
+            VALUES (?, ?, 'FIAT_WEBHOOK', ?, ?, ?, 'COMMITTED', 200, ?, ?)
+          `).run(`fiat_pay:${cleanPaymentId}`, userDid, payloadHash, String(body || '{}').slice(0, 1024), finalPaymentId, now, now);
+          if (!idemIns || idemIns.changes !== 1) {
+            sqliteRaw.exec('ROLLBACK');
+            res.writeHead(409, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: 'Duplicate paymentId: payment already processed', paymentId: cleanPaymentId }));
+            return true;
+          }
+          const userRow = sqliteRaw.prepare('SELECT balance_sov FROM users WHERE did = ?').get(userDid) as any;
+          if (userRow) {
+            nextBal = Math.round((Number(userRow.balance_sov || 0) + sovToCredit) * 10_000) / 10_000;
+            sqliteRaw.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?').run(nextBal, now, userDid);
+          }
+          sqliteRaw.exec('COMMIT');
+        } catch (sqlErr) {
+          try { sqliteRaw.exec('ROLLBACK'); } catch {}
+          throw sqlErr;
+        }
+      }
+
+      processedFiatPaymentIds.add(cleanPaymentId);
+      dbAny.db.processed_fiat_payments.push(cleanPaymentId);
+
       if (targetPool && BigInt(targetPool.reserveSov || '0') > reqSovUsov + 1_000_000n) {
         // Route on-ramp through real AMM liquidity pool buy when pool is designated and deep enough
         targetPool.reserveSov = (BigInt(targetPool.reserveSov) - reqSovUsov).toString();
@@ -1737,30 +1897,9 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
         }
       }
 
-      if (paymentId) {
-        processedFiatPaymentIds.add(paymentId);
-        dbAny.db.processed_fiat_payments.push(paymentId);
-        if (sqliteRaw) {
-          try {
-            const payloadHash = crypto.createHash('sha256').update(String(body || '')).digest('hex');
-            sqliteRaw.prepare(`
-              INSERT OR IGNORE INTO financial_idempotency_keys
-              (idempotency_key, user_did, operation_type, payload_hash, payload_json, tx_id, status, status_code, created_at, updated_at)
-              VALUES (?, ?, 'FIAT_WEBHOOK', ?, ?, ?, 'COMMITTED', 200, ?, ?)
-            `).run(`fiat_pay:${paymentId}`, userDid, payloadHash, String(body || '{}').slice(0, 1024), finalPaymentId, now, now);
-          } catch {}
-        }
-      }
-
-      const nextBal = Math.round(((Number(user.balanceSov ?? user.balance_sov ?? 0)) + sovToCredit) * 10_000) / 10_000;
       user.balanceSov = nextBal;
       user.balance_sov = nextBal;
       user.fiatFunded = true;
-      if (sqliteRaw) {
-        try {
-          sqliteRaw.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?').run(nextBal, now, userDid);
-        } catch {}
-      }
       dbAny.save();
 
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1801,12 +1940,34 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
         return true;
       }
 
+      const headerIdem = Array.isArray(req.headers['idempotency-key'])
+        ? String(req.headers['idempotency-key'][0] || '').trim()
+        : String(req.headers['idempotency-key'] || '').trim();
+      const bodyIdem = typeof payload.idempotencyKey === 'string' ? payload.idempotencyKey.trim() : '';
+      const rawIdemKey = headerIdem || bodyIdem;
+      if (!rawIdemKey || !FIAT_UUID_RE.test(rawIdemKey)) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          ok: false,
+          code: 'ERR_IDEMPOTENCY_KEY_REQUIRED',
+          error: 'Valid client-supplied UUID idempotencyKey (Idempotency-Key header or body.idempotencyKey) is required for fiat payouts',
+        }));
+        return true;
+      }
+
       const dbAny = sovraDb as any;
       const store = dbAny.getSovraStore?.();
       const now = Date.now();
       const currency = String(payload.currency || 'INR').toUpperCase();
+      const payoutReceiptId = `payout_${rawIdemKey}`;
+      const withdrawPayloadHash = crypto.createHash('sha256').update(JSON.stringify({
+        did: principal.did,
+        amountSov,
+        payoutTarget,
+        targetAddress,
+        currency,
+      })).digest('hex');
       const fiatPayoutAmount = Number((amountSov * 10).toFixed(2));
-      const payoutReceiptId = `payout_${now}_${crypto.randomBytes(4).toString('hex')}`;
       const isStrictGatewayMode =
         process.env.FIAT_PAYOUT_PROVIDER_ENABLED === 'true' ||
         process.env.SOVRA_STRICT_KYC_GATES === 'true' ||
@@ -1859,29 +2020,130 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
         return true;
       }
 
-      const user = dbAny.db?.users?.find((u: any) => u.did === principal.did);
-      const currentBal = Number(user?.balanceSov ?? user?.balance_sov ?? 0);
+      const user = dbAny.db?.users?.find((u: any) => u.did === principal.did) || dbAny.findUserByDid?.(principal.did);
       const vestingLocked = getVestingLockedForDid(principal.did);
-      const spendableBal = Math.max(0, currentBal - vestingLocked);
-      if (!user || spendableBal < amountSov) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({
-          ok: false,
-          error: vestingLocked > 0 && currentBal >= amountSov
-            ? `Insufficient spendable SOV: ${vestingLocked} SOV is time-locked under genesis vesting`
-            : 'Insufficient SOV balance for cash out',
-        }));
-        return true;
+      const sqliteRaw = dbAny.getSqliteEngine?.()?.getRawDb?.() || dbAny.getSqliteEngine?.()?.db;
+      let debitedNextBal: number | null = null;
+
+      if (sqliteRaw) {
+        sqliteRaw.exec('BEGIN IMMEDIATE');
+        try {
+          const idemKeyDb = `fiat_wd:${rawIdemKey}`;
+          const existingIdem = sqliteRaw.prepare('SELECT payload_hash, tx_id FROM financial_idempotency_keys WHERE idempotency_key = ?').get(idemKeyDb) as any;
+          if (existingIdem) {
+            sqliteRaw.exec('ROLLBACK');
+            res.writeHead(409, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({
+              ok: false,
+              code: 'ERR_DUPLICATE_IDEMPOTENCY_KEY',
+              error: existingIdem.payload_hash === withdrawPayloadHash
+                ? 'Duplicate fiat withdrawal request (idempotencyKey already processed)'
+                : 'Idempotency key reuse detected with different payout parameters',
+              payoutReceiptId: existingIdem.tx_id,
+            }));
+            return true;
+          }
+          let row = sqliteRaw.prepare('SELECT balance_sov FROM users WHERE did = ?').get(principal.did) as any;
+          if (!row && user) {
+            const rawHandle = String(user.handle || `@user_${principal.did.slice(-8)}`);
+            const handleCollision = sqliteRaw.prepare('SELECT did FROM users WHERE handle = ?').get(rawHandle) as any;
+            const safeHandle = handleCollision
+              ? `${rawHandle}_${principal.did.replace(/[^a-zA-Z0-9]/g, '').slice(-8)}_${now.toString(36)}`
+              : rawHandle;
+            const memBal = Math.max(0, Number(user.balanceSov ?? user.balance_sov ?? 0));
+            sqliteRaw.prepare(`
+              INSERT INTO users (
+                did, handle, display_name, name, avatar, avatar_bg, bio, device_type,
+                public_key, session_token, balance_sov, created_at, updated_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `).run(
+              principal.did,
+              safeHandle,
+              user.displayName || user.name || safeHandle,
+              user.name || user.displayName || safeHandle,
+              user.avatar || 'S',
+              user.avatarBg || '#6366f1',
+              user.bio || '',
+              user.deviceType || 'Desktop',
+              user.publicKey || null,
+              user.sessionToken || null,
+              memBal,
+              Number(user.createdAt || now),
+              now,
+            );
+            row = { balance_sov: memBal };
+          }
+          if (!row) {
+            sqliteRaw.exec('ROLLBACK');
+            res.writeHead(404, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: 'User account not found' }));
+            return true;
+          }
+          const dbBal = Number(row.balance_sov || 0);
+          const spendableBal = Math.max(0, dbBal - vestingLocked);
+          if (spendableBal < amountSov) {
+            sqliteRaw.exec('ROLLBACK');
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({
+              ok: false,
+              error: vestingLocked > 0 && dbBal >= amountSov
+                ? `Insufficient spendable SOV: ${vestingLocked} SOV is time-locked under genesis vesting`
+                : 'Insufficient SOV balance for cash out',
+            }));
+            return true;
+          }
+          const nextBal = Math.round((dbBal - amountSov) * 10_000) / 10_000;
+          const upd = sqliteRaw.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ? AND balance_sov >= ?')
+            .run(nextBal, now, principal.did, amountSov + vestingLocked);
+          if (upd.changes !== 1) {
+            sqliteRaw.exec('ROLLBACK');
+            res.writeHead(409, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: 'Insufficient spendable SOV due to concurrent withdrawal' }));
+            return true;
+          }
+          sqliteRaw.prepare(`
+            INSERT INTO financial_idempotency_keys
+            (idempotency_key, user_did, operation_type, payload_hash, payload_json, tx_id, status, status_code, created_at, updated_at)
+            VALUES (?, ?, 'FIAT_WITHDRAW', ?, ?, ?, 'COMMITTED', 200, ?, ?)
+          `).run(`fiat_wd:${rawIdemKey}`, principal.did, withdrawPayloadHash, String(body || '{}').slice(0, 1024), payoutReceiptId, now, now);
+          sqliteRaw.exec('COMMIT');
+          debitedNextBal = nextBal;
+        } catch (sqlErr) {
+          try { sqliteRaw.exec('ROLLBACK'); } catch {}
+          throw sqlErr;
+        }
+      } else {
+        const memPrevHash = processedFiatWithdrawKeys.get(rawIdemKey);
+        if (memPrevHash) {
+          res.writeHead(409, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({
+            ok: false,
+            code: 'ERR_DUPLICATE_IDEMPOTENCY_KEY',
+            error: memPrevHash === withdrawPayloadHash
+              ? 'Duplicate fiat withdrawal request (idempotencyKey already processed)'
+              : 'Idempotency key reuse detected with different payout parameters',
+          }));
+          return true;
+        }
+        const currentBal = Number(user?.balanceSov ?? user?.balance_sov ?? 0);
+        const spendableBal = Math.max(0, currentBal - vestingLocked);
+        if (!user || spendableBal < amountSov) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({
+            ok: false,
+            error: vestingLocked > 0 && currentBal >= amountSov
+              ? `Insufficient spendable SOV: ${vestingLocked} SOV is time-locked under genesis vesting`
+              : 'Insufficient SOV balance for cash out',
+          }));
+          return true;
+        }
+        processedFiatWithdrawKeys.set(rawIdemKey, withdrawPayloadHash);
+        debitedNextBal = Math.round((currentBal - amountSov) * 10_000) / 10_000;
       }
 
-      const nextBal = Math.round((currentBal - amountSov) * 10_000) / 10_000;
-      user.balanceSov = nextBal;
-      user.balance_sov = nextBal;
-      const sqliteRaw = dbAny.getSqliteEngine?.()?.getRawDb?.() || dbAny.getSqliteEngine?.()?.db;
-      if (sqliteRaw) {
-        try {
-          sqliteRaw.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?').run(nextBal, now, principal.did);
-        } catch {}
+      if (user && debitedNextBal !== null) {
+        user.balanceSov = debitedNextBal;
+        user.balance_sov = debitedNextBal;
       }
       dbAny.save();
 
@@ -1911,13 +2173,21 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
         });
 
         if (!payoutResp.ok) {
-          const refundedBal = Math.round((Number(user.balanceSov ?? 0) + amountSov) * 10_000) / 10_000;
-          user.balanceSov = refundedBal;
-          user.balance_sov = refundedBal;
+          let refundedBal = Math.round((Number(user?.balanceSov ?? 0) + amountSov) * 10_000) / 10_000;
           if (sqliteRaw) {
+            sqliteRaw.exec('BEGIN IMMEDIATE');
             try {
-              sqliteRaw.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?').run(refundedBal, Date.now(), principal.did);
-            } catch {}
+              sqliteRaw.prepare('UPDATE users SET balance_sov = balance_sov + ?, updated_at = ? WHERE did = ?').run(amountSov, Date.now(), principal.did);
+              const r = sqliteRaw.prepare('SELECT balance_sov FROM users WHERE did = ?').get(principal.did) as any;
+              if (r && typeof r.balance_sov === 'number') refundedBal = Math.round(r.balance_sov * 10_000) / 10_000;
+              sqliteRaw.exec('COMMIT');
+            } catch {
+              try { sqliteRaw.exec('ROLLBACK'); } catch {}
+            }
+          }
+          if (user) {
+            user.balanceSov = refundedBal;
+            user.balance_sov = refundedBal;
           }
           dbAny.save();
           if (store?.recordFiatPayout) {
@@ -2148,8 +2418,15 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
       bodyObj = body ? JSON.parse(body) : {};
     } catch {}
 
-    const principal = ctx.resolvePrincipal(req);
-    const targetDid = bodyObj?.did || principal?.did || 'did:sovra:laptop_host';
+    const principal = ctx.enforceAuth(req, res, bodyObj);
+    if (!principal) return true;
+    const requestedDid = typeof bodyObj?.did === 'string' ? bodyObj.did.trim() : '';
+    if (requestedDid && requestedDid !== principal.did) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: 'Forbidden: Cannot claim seeder yield for another identity' }));
+      return true;
+    }
+    const targetDid = principal.did;
     const dbAny = sovraDb as any;
 
     if (!dbAny.db.seeder_receipts) {
@@ -2399,45 +2676,63 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
 
       const now = Date.now();
       if (ev.outcome === 'SETTLED') {
-        await store.recordFiatPayout({
-          ...existing,
-          externalPayoutId: ev.externalPayoutId || existing.externalPayoutId,
-          status: 'SETTLED',
+        const settled = await store.transitionFiatPayoutStatus({
+          payoutId: existing.id,
+          nextStatus: 'SETTLED',
+          externalPayoutId: ev.externalPayoutId,
           settledAt: now,
-          updatedAt: now,
         });
+        if (!settled.transitioned) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, idempotentReplay: true, payoutId: existing.id, status: settled.payout?.status || existing.status }));
+          return true;
+        }
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true, payoutId: existing.id, status: 'SETTLED', settledAt: now }));
         return true;
       }
 
-      // Bank payout failed -> atomically restore locked SOV to user & mark FAILED_REFUNDED
+      // Atomically claim terminal FAILED_REFUNDED transition FIRST so concurrent webhooks cannot double-refund
+      const failTransition = await store.transitionFiatPayoutStatus({
+        payoutId: existing.id,
+        nextStatus: 'FAILED_REFUNDED',
+        externalPayoutId: ev.externalPayoutId,
+        failureReason: ev.failureReason || 'Bank payout rejected by rail webhook',
+      });
+      if (!failTransition.transitioned) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, idempotentReplay: true, payoutId: existing.id, status: failTransition.payout?.status || existing.status }));
+        return true;
+      }
+
+      // Bank payout failed -> atomically restore locked SOV to user in SQLite BEFORE memory state
       const dbAny = sovraDb as any;
+      const sqliteRaw = dbAny.getSqliteEngine?.()?.getRawDb?.() || dbAny.getSqliteEngine?.()?.db;
+      let refundedBalFromDb: number | null = null;
+      if (sqliteRaw) {
+        sqliteRaw.exec('BEGIN IMMEDIATE');
+        try {
+          sqliteRaw.prepare('UPDATE users SET balance_sov = balance_sov + ?, updated_at = ? WHERE did = ?').run(existing.amountSov, now, existing.userDid);
+          const row = sqliteRaw.prepare('SELECT balance_sov FROM users WHERE did = ?').get(existing.userDid) as any;
+          if (row && typeof row.balance_sov === 'number') {
+            refundedBalFromDb = Math.round(row.balance_sov * 10_000) / 10_000;
+          }
+          sqliteRaw.exec('COMMIT');
+        } catch (sqlErr) {
+          try { sqliteRaw.exec('ROLLBACK'); } catch {}
+          throw sqlErr;
+        }
+      }
       const user = dbAny.db?.users?.find((u: any) => u.did === existing.userDid);
       if (user) {
-        const refundedBal = Math.round((Number(user.balanceSov ?? user.balance_sov ?? 0) + existing.amountSov) * 10_000) / 10_000;
+        const refundedBal = refundedBalFromDb ?? Math.round((Number(user.balanceSov ?? user.balance_sov ?? 0) + existing.amountSov) * 10_000) / 10_000;
         user.balanceSov = refundedBal;
         user.balance_sov = refundedBal;
       }
-      const sqliteRaw = dbAny.getSqliteEngine?.()?.getRawDb?.() || dbAny.getSqliteEngine?.()?.db;
-      if (sqliteRaw) {
-        try {
-          sqliteRaw.prepare('UPDATE users SET balance_sov = balance_sov + ?, updated_at = ? WHERE did = ?').run(existing.amountSov, now, existing.userDid);
-        } catch {}
-      }
       const pgPool = store?.getPgPool?.();
       if (pgPool) {
-        try {
-          await pgPool.query('UPDATE users SET balance_sov = balance_sov + $1, updated_at = $2 WHERE did = $3', [existing.amountSov, now, existing.userDid]);
-        } catch {}
+        await pgPool.query('UPDATE users SET balance_sov = balance_sov + $1, updated_at = $2 WHERE did = $3', [existing.amountSov, now, existing.userDid]);
       }
-      await store.recordFiatPayout({
-        ...existing,
-        externalPayoutId: ev.externalPayoutId || existing.externalPayoutId,
-        status: 'FAILED_REFUNDED',
-        failureReason: ev.failureReason || 'Bank payout rejected by rail webhook',
-        updatedAt: now,
-      });
       dbAny.save?.();
 
       riskManagementEngine.recordRiskEvent({
@@ -2463,8 +2758,152 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
   }
 
   // ==========================================
-  // 19. POST /api/kyc/submit & GET /api/kyc/status & POST /api/admin/kyc/verify
+  // 19. POST /api/kyc/submit, POST /api/kyc/session, POST /api/kyc/webhook, GET /api/kyc/status & POST /api/admin/kyc/verify
   // ==========================================
+  if (url.pathname === '/api/kyc/session' && req.method === 'POST') {
+    const principal = ctx.enforceAuth(req, res);
+    if (!principal) return true;
+    const { body, ok } = await readBoundedBody(req, res, 32 * 1024);
+    if (!ok) return true;
+    try {
+      const payload = JSON.parse(body || '{}');
+      const requestedProvider = payload.provider ? String(payload.provider).trim() : undefined;
+      const requestedTier = Number(payload.tier || 1) >= 2 ? 2 : 1;
+      const country = String(payload.country || 'IN').toUpperCase().slice(0, 8);
+      const adapter = resolveKycProvider(requestedProvider, ctx.fetchFn);
+      if (!adapter) {
+        res.writeHead(503, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          ok: false,
+          code: 'ERR_KYC_PROVIDER_NOT_CONFIGURED',
+          error: 'No external eKYC/AML provider credentials configured (Sumsub / Onfido / Stripe Identity)',
+        }));
+        return true;
+      }
+      const sess = await adapter.createVerificationSession({
+        userDid: principal.did,
+        tier: requestedTier as 1 | 2,
+        country,
+        redirectUrl: payload.redirectUrl ? String(payload.redirectUrl) : undefined,
+      });
+      if (!sess.ok) {
+        res.writeHead(502, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, code: 'ERR_KYC_PROVIDER_FAILED', error: sess.error || 'KYC session init failed' }));
+        return true;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, session: sess }));
+      return true;
+    } catch (err: any) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: err?.message || 'Invalid KYC session request' }));
+      return true;
+    }
+  }
+
+  if (url.pathname === '/api/kyc/webhook' && req.method === 'POST') {
+    const { body, ok } = await readBoundedBody(req, res, 128 * 1024);
+    if (!ok) return true;
+    try {
+      const providerHint = String(url.searchParams.get('provider') || '').toLowerCase().trim();
+      const adapter = providerHint === 'onfido'
+        ? new OnfidoKycAdapter({ fetchFn: ctx.fetchFn })
+        : providerHint === 'stripe_identity'
+          ? new StripeIdentityKycAdapter({ fetchFn: ctx.fetchFn })
+          : new SumsubKycAdapter({ fetchFn: ctx.fetchFn });
+      const check = adapter.verifyWebhookSignature(body || '', req.headers);
+      if (!check.valid || !check.event) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: check.reason || 'Unauthorized KYC webhook signature' }));
+        return true;
+      }
+      const ev = check.event;
+      if (!ev.userDid) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Webhook missing target userDid / externalUserId' }));
+        return true;
+      }
+      const dbAny = sovraDb as any;
+      const sqliteRaw = dbAny.getSqliteEngine?.()?.getRawDb?.() || dbAny.getSqliteEngine?.()?.db;
+      const storeForIdemp = dbAny.getSovraStore?.();
+      const kycIdempKey = `kyc_wh:${ev.provider}:${ev.eventId}`;
+      const payloadHash = crypto.createHash('sha256').update(String(body || '')).digest('hex');
+      const now = Date.now();
+      if (sqliteRaw) {
+        const ins = sqliteRaw.prepare(`
+          INSERT OR IGNORE INTO financial_idempotency_keys
+          (idempotency_key, user_did, operation_type, payload_hash, payload_json, tx_id, status, status_code, created_at, updated_at)
+          VALUES (?, ?, 'KYC_WEBHOOK', ?, ?, ?, 'COMMITTED', 200, ?, ?)
+        `).run(kycIdempKey, ev.userDid, payloadHash, String(body || '{}').slice(0, 1024), ev.eventId, now, now);
+        if (!ins || ins.changes !== 1) {
+          res.writeHead(409, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: 'Duplicate KYC webhook eventId', eventId: ev.eventId }));
+          return true;
+        }
+      } else if (storeForIdemp?.getPgPool) {
+        const pool = storeForIdemp.getPgPool();
+        const pgIns = await pool.query(
+          `INSERT INTO financial_idempotency_keys
+           (idempotency_key, user_did, operation_type, payload_hash, payload_json, tx_id, status, status_code, created_at, updated_at)
+           VALUES ($1, $2, 'KYC_WEBHOOK', $3, $4, $5, 'COMMITTED', 200, $6, $6)
+           ON CONFLICT (idempotency_key) DO NOTHING`,
+          [kycIdempKey, ev.userDid, payloadHash, String(body || '{}').slice(0, 1024), ev.eventId, now],
+        );
+        if (!pgIns || Number(pgIns.rowCount || 0) !== 1) {
+          res.writeHead(409, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: 'Duplicate KYC webhook eventId', eventId: ev.eventId }));
+          return true;
+        }
+      } else if (process.env.NODE_ENV === 'production' || process.env.SOVRA_STRICT_AUTH === 'true') {
+        res.writeHead(503, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Idempotency store unavailable for KYC webhook' }));
+        return true;
+      }
+      const store = storeForIdemp;
+      const current = store?.getKycVerification ? await store.getKycVerification(ev.userDid) : {};
+      const nextStatus = ev.outcome === 'SANCTIONS_HIT' || ev.outcome === 'REJECTED' ? 'REJECTED' : (ev.outcome === 'VERIFIED' ? 'VERIFIED' : 'PENDING');
+      const updated = {
+        ...current,
+        did: ev.userDid,
+        tier: (nextStatus === 'VERIFIED' ? ev.tier : 0) as 0 | 1 | 2,
+        status: nextStatus as 'PENDING' | 'VERIFIED' | 'REJECTED',
+        provider: ev.provider,
+        country: ev.country || current.country || 'IN',
+        sanctionsCleared: ev.sanctionsCleared,
+        pepCleared: ev.pepCleared,
+        externalApplicantId: ev.externalApplicantId,
+        reviewedBy: `ekyc:${ev.provider}`,
+        rejectionReason: ev.rejectionReason,
+        submittedAt: current.submittedAt || now,
+        verifiedAt: nextStatus === 'VERIFIED' ? now : undefined,
+        updatedAt: now,
+      };
+      if (store?.upsertKycVerification) {
+        await store.upsertKycVerification(updated);
+      }
+      if (ev.outcome === 'SANCTIONS_HIT') {
+        riskManagementEngine.recordRiskEvent({
+          category: 'KYC_SANCTIONS_HIT',
+          severity: 'CRITICAL',
+          direction: 'PREVENTED_LOSS',
+          amountSov: 0,
+          actorDid: ev.userDid,
+          endpoint: '/api/kyc/webhook',
+          description: `Sanctions/PEP screening hit blocked account via ${ev.provider}`,
+          prevented: true,
+          metadata: { eventId: ev.eventId, provider: ev.provider },
+        });
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, kyc: updated, outcome: ev.outcome }));
+      return true;
+    } catch (err: any) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: err?.message || 'KYC webhook processing failed' }));
+      return true;
+    }
+  }
+
   if (url.pathname === '/api/kyc/submit' && req.method === 'POST') {
     const principal = ctx.enforceAuth(req, res);
     if (!principal) return true;
@@ -2584,6 +3023,17 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
         updatedAt: now,
       };
       await store.upsertKycVerification(updated);
+      riskManagementEngine.recordRiskEvent({
+        category: 'ADMIN_KYC_OVERRIDE',
+        severity: approve ? 'LOW' : 'MEDIUM',
+        direction: approve ? 'REVENUE' : 'PREVENTED_LOSS',
+        amountSov: 0,
+        actorDid: targetDid,
+        endpoint: '/api/admin/kyc/verify',
+        description: `Manual KYC review (${updated.status}, Tier ${verifiedTier}) by ${adminDid}`,
+        prevented: !approve,
+        metadata: { adminDid, verifiedTier, approve, sanctionsChecked: Boolean(payload.sanctionsChecked ?? true), reason: payload.reason || null },
+      });
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, kyc: updated, limits: KYC_TIER_LIMITS[verifiedTier] }));
       return true;

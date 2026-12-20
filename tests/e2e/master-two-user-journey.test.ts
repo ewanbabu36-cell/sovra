@@ -825,15 +825,18 @@ describe('Sovra Master Two-User & Multi-Format End-to-End Journey', { timeout: 3
     expect(fs.existsSync(STORAGE_FILE)).toBe(true);
 
     let persistedState: any;
-    for (let attempt = 0; attempt < 5; attempt++) {
+    for (let attempt = 0; attempt < 20; attempt++) {
       try {
         const rawContent = fs.readFileSync(STORAGE_FILE, 'utf-8');
-        persistedState = JSON.parse(rawContent);
-        break;
+        const parsed = JSON.parse(rawContent);
+        const hasMsg = Array.isArray(parsed.chatMessages) &&
+          parsed.chatMessages.some((m: any) => m.senderDid === userADid && m.recipientDid === userBDid);
+        persistedState = parsed;
+        if (hasMsg) break;
       } catch (err) {
-        if (attempt === 4) throw err;
-        await new Promise(r => setTimeout(r, 150));
+        if (attempt === 19) throw err;
       }
+      await new Promise(r => setTimeout(r, 150));
     }
 
     // Assert users exist in persisted disk state

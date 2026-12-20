@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import crypto from 'node:crypto';
 import {
   createReelsSwarmSession,
   createE2EEMessengerSession,
@@ -122,7 +123,7 @@ describe('Frontend Client Architecture (React/Next.js Technical Roadmap)', () =>
     const bobDid = 'did:sovra:bob_device_2';
 
     it('manages Double Ratchet dispatch and 3-phase delivery ticks via GossipAckVerifier', () => {
-      const messenger = createE2EEMessengerSession(aliceDid, bobDid);
+      const messenger = createE2EEMessengerSession(aliceDid, bobDid, new Uint8Array(crypto.randomBytes(32)));
 
       // Phase 1: Sent (Single Grey Tick ✓)
       const msg = messenger.sendText('Hey Bob, sovereign Signal-grade E2EE test');
@@ -141,7 +142,7 @@ describe('Frontend Client Architecture (React/Next.js Technical Roadmap)', () =>
     });
 
     it('dispatches voice note with waveform amplitudes and computes 60-digit safety numbers', () => {
-      const messenger = createE2EEMessengerSession(aliceDid, bobDid);
+      const messenger = createE2EEMessengerSession(aliceDid, bobDid, new Uint8Array(crypto.randomBytes(32)));
       const waveform = [15, 45, 90, 65, 30, 85, 50, 20];
       const voice = messenger.sendVoice(4.2, waveform);
 
@@ -155,7 +156,7 @@ describe('Frontend Client Architecture (React/Next.js Technical Roadmap)', () =>
     });
 
     it('purges disappearing messages after duration', () => {
-      const messenger = createE2EEMessengerSession(aliceDid, bobDid);
+      const messenger = createE2EEMessengerSession(aliceDid, bobDid, new Uint8Array(crypto.randomBytes(32)));
       messenger.setDisappearingTimer(5); // 5s timer
 
       const msg = messenger.sendText('Ephemeral secrets');

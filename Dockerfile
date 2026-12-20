@@ -8,8 +8,8 @@ FROM node:22-alpine AS builder
 
 WORKDIR /app
 
-# Enable modern package manager
-RUN corepack enable && corepack prepare pnpm@latest --activate
+# Enable modern package manager (pinned version)
+RUN corepack enable && corepack prepare pnpm@12.8.1 --activate
 
 # Copy dependency manifests and workspace configs
 COPY package.json pnpm-lock.yaml* pnpm-workspace.yaml* tsconfig*.json ./
@@ -20,9 +20,8 @@ COPY apps/ ./apps/
 COPY scripts/ ./scripts/
 COPY public/ ./public/
 
-# Install dependencies and build client bundle
-RUN pnpm install --frozen-lockfile || npm install
-RUN node --experimental-strip-types scripts/build-client-bundle.ts || true
+# Install dependencies and build client bundle (no source maps in prod)
+RUN pnpm install --frozen-lockfile && BUNDLE_SOURCE_MAP=false node --experimental-strip-types scripts/build-client-bundle.ts && find /app -name "*.map" -delete || true
 
 # STAGE 2: Minimal Hardened Production Runtime
 FROM node:22-alpine AS runner
@@ -32,8 +31,8 @@ WORKDIR /app
 # Install curl for reliable container healthchecks
 RUN apk add --no-cache curl
 
-# Enable pnpm
-RUN corepack enable && corepack prepare pnpm@latest --activate
+# Enable pinned pnpm
+RUN corepack enable && corepack prepare pnpm@12.8.1 --activate
 
 # Set production environment variables
 ENV NODE_ENV=production

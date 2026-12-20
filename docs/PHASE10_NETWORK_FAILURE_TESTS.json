@@ -1,0 +1,36 @@
+{
+  "executedAtIso": "2026-12-17T09:02:27.186Z",
+  "environment": "4x local sovrad.exe processes in isolated disposable temp directory",
+  "passed": 4,
+  "failed": 0,
+  "scenarios": [
+    {
+      "id": "L1-01",
+      "name": "Start 4-node BFT cluster, verify TLS P2P peers & >2/3 quorum block convergence",
+      "status": "PASS",
+      "durationMs": 2722,
+      "details": "heights=[2,2,2,2], minPeers=3, supply=30023972602738 uSOV"
+    },
+    {
+      "id": "L1-02",
+      "name": "Submit signed transfer from encrypted keystore & verify balance + total supply propagation across nodes",
+      "status": "PASS",
+      "durationMs": 279,
+      "details": "user_bal_all_4_nodes=5000000 uSOV, preVal0=7500000000000, converged_supply=30023972602688"
+    },
+    {
+      "id": "L1-03",
+      "name": "Reject invalid signature, forged sender, bad nonce, duplicate/replay TX & insufficient balance",
+      "status": "PASS",
+      "durationMs": 89,
+      "details": "bad_sig=400, bad_nonce=400, insufficient_funds=400, cross_node_replay=400, low_fee=400"
+    },
+    {
+      "id": "L1-04",
+      "name": "BFT liveness under 1/4 fault (75% online), safety halt under 2/4 loss (50% <= 2/3), and crash-restart catchup",
+      "status": "PASS",
+      "durationMs": 13760,
+      "details": "3of4_advanced=2->4, 2of4_halted_at=4, recovered_heights=[6,6,6,6], persisted_user_bal=4749900"
+    }
+  ]
+}

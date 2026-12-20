@@ -2,6 +2,7 @@
   "name": "sovra-monorepo",
   "version": "0.1.0",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "description": "Sovra — Decentralized Social Platform & Operations Console",
   "packageManager": "pnpm@12.8.1",
@@ -14,6 +15,8 @@
     "node:volunteer": "node --experimental-strip-types scripts/volunteer-node.ts",
     "node:seed": "node --experimental-strip-types scripts/bootstrap-node.ts",
     "build": "node --experimental-strip-types scripts/build-client-bundle.ts",
+    "notices:generate": "node --experimental-strip-types scripts/generate-third-party-notices.ts",
+    "openapi:generate": "node --experimental-strip-types scripts/generate-openapi.ts",
     "build:client": "node --experimental-strip-types scripts/build-client-bundle.ts",
     "build:mobile": "node --experimental-strip-types apps/sovra-mobile/build-mobile-bundle.ts",
     "test:prod-build": "node --check scripts/dev-server.ts && node --check scripts/database-engine.ts && node --experimental-strip-types scripts/build-client-bundle.ts",
@@ -21,6 +24,7 @@
     "tunnel:ngrok": "node scripts/run-ngrok.js",
     "tunnel:cf": "node scripts/run-cloudflare-tunnel.js",
     "test": "vitest run",
+    "test:infra": "vitest run -c vitest.infra.config.ts",
     "test:fast": "vitest run --fileParallelism false tests/unit/client-script-integrity.test.ts tests/e2e/holographic-navigation.test.ts tests/e2e/pwa-manifest.test.ts tests/e2e/ftux-activation.test.ts tests/e2e/webrtc-stories-pwa.test.ts",
     "validate:integrity": "vitest run --fileParallelism false --teardownTimeout 15000 tests/unit/client-script-integrity.test.ts tests/e2e/pwa-manifest.test.ts tests/e2e/ftux-activation.test.ts tests/e2e/webrtc-stories-pwa.test.ts",
     "test:watch": "vitest",
@@ -32,7 +36,9 @@
     "format:check": "prettier --check \"**/*.{ts,tsx,js,json,md,yaml}\""
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@types/node": "^24.0.0",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.3.0",
     "@typescript-eslint/eslint-plugin": "^8.25.0",
     "@typescript-eslint/parser": "^8.25.0",
@@ -41,14 +47,13 @@
     "react": "^19.3.0",
     "turbo": "^2.4.4",
     "typescript": "^5.8.2",
-    "vitest": "^3.0.7"
+    "vitest": "^4.1.12"
   },
   "overrides": {
     "tinypool": ">=2.1.2",
     "vite": ">=7.3.7"
   },
   "dependencies": {
-    "@types/pg": "^8.23.1",
     "ioredis": "^6.1.0",
     "pg": "^8.23.1"
   }

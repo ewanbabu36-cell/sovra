@@ -9,6 +9,25 @@ import (
 	"time"
 )
 
+const maxPeerMessageBytes = 4 * 1024 * 1024 // 4 MB frame limit to prevent OOM DoS
+
+func readBoundedLine(reader *bufio.Reader, maxBytes int) ([]byte, error) {
+	var buf []byte
+	for {
+		chunk, err := reader.ReadSlice('\n')
+		buf = append(buf, chunk...)
+		if len(buf) > maxBytes {
+			return nil, fmt.Errorf("peer message exceeds max size of %d bytes", maxBytes)
+		}
+		if err == nil {
+			return buf, nil
+		}
+		if err != bufio.ErrBufferFull {
+			return nil, err
+		}
+	}
+}
+
 // Peer represents an active connection to another CometBFT node
 type Peer struct {
 	mu         sync.Mutex
@@ -132,7 +151,7 @@ func (p *Peer) writeLoop() {
 func (p *Peer) readLoop() {
 	defer p.Close()
 
-	reader := bufio.NewReader(p.conn)
+	reader := bufio.NewReaderSize(p.conn, 64*1024)
 	for {
 		select {
 		case <-p.stopCh:
@@ -140,8 +159,13 @@ func (p *Peer) readLoop() {
 		default:
 		}
 
-		_ = p.conn.SetReadDeadline(time.Now().Add(60 * time.Second))
-		line, err := reader.ReadBytes('\n')
+		// Require faster completion prior to authenticated handshake
+		timeout := 60 * time.Second
+		if p.ID() == "" {
+			timeout = 15 * time.Second
+		}
+		_ = p.conn.SetReadDeadline(time.Now().Add(timeout))
+		line, err := readBoundedLine(reader, maxPeerMessageBytes)
 		if err != nil {
 			return
 		}

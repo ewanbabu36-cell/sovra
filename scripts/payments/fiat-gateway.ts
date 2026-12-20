@@ -144,8 +144,14 @@ export class StripePayoutAdapter implements FiatPayoutProvider {
     if (Math.abs(nowSec - tsNum) > 300) {
       return { valid: false, reason: 'Stripe webhook timestamp outside replay window' };
     }
-    const expected = crypto.createHmac('sha256', this.webhookSecret).update(`${timestamp}.${rawBody}`).digest('hex');
-    const matched = v1Sigs.some((sig) => timingSafeHexEqual(expected, sig));
+    const secrets = [
+      this.webhookSecret,
+      ...String(process.env.STRIPE_WEBHOOK_SECRET_ROTATION || '').split(',').map(s => s.trim()).filter(Boolean),
+    ];
+    const matched = secrets.some((sec) => {
+      const expected = crypto.createHmac('sha256', sec).update(`${timestamp}.${rawBody}`).digest('hex');
+      return v1Sigs.some((sig) => timingSafeHexEqual(expected, sig));
+    });
     if (!matched) {
       return { valid: false, reason: 'Stripe HMAC signature mismatch' };
     }
@@ -264,8 +270,15 @@ export class RazorpayXPayoutAdapter implements FiatPayoutProvider {
     if (!sig) {
       return { valid: false, reason: 'Missing X-Razorpay-Signature header' };
     }
-    const expected = crypto.createHmac('sha256', this.webhookSecret).update(rawBody).digest('hex');
-    if (!timingSafeHexEqual(expected, sig)) {
+    const secrets = [
+      this.webhookSecret,
+      ...String(process.env.RAZORPAYX_WEBHOOK_SECRET_ROTATION || '').split(',').map(s => s.trim()).filter(Boolean),
+    ];
+    const matched = secrets.some((sec) => {
+      const expected = crypto.createHmac('sha256', sec).update(rawBody).digest('hex');
+      return timingSafeHexEqual(expected, sig);
+    });
+    if (!matched) {
       return { valid: false, reason: 'RazorpayX HMAC signature mismatch' };
     }
     try {

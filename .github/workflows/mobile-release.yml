@@ -24,18 +24,20 @@ jobs:
   validate:
     name: Validate Mobile App & Typecheck
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Install pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@a7487c4e8975a5d7b216adcc4259effc68146a2f # v4.0.0
         with:
           version: 12.8.1
           run_install: false
 
       - name: Setup Node.js 24 LTS
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@1d0ff469b7ec7b3cb9d0673f48c1b3f74f2cfc4a # v4.2.0
         with:
           node-version: 24
           cache: 'pnpm'
@@ -54,27 +56,29 @@ jobs:
     name: Build Android Release (AAB & APK)
     needs: validate
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Setup Java JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: 'temurin'
           java-version: '17'
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
 
       - name: Install pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@a7487c4e8975a5d7b216adcc4259effc68146a2f # v4.0.0
         with:
           version: 12.8.1
           run_install: false
 
       - name: Setup Node.js 24 LTS
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@1d0ff469b7ec7b3cb9d0673f48c1b3f74f2cfc4a # v4.2.0
         with:
           node-version: 24
           cache: 'pnpm'
@@ -88,6 +92,7 @@ jobs:
           pnpm run build:mobile
           test -f apps/sovra-mobile/android/app/src/main/assets/bundle.js
           test -f apps/sovra-mobile/android/app/src/main/assets/index.html
+          ! find apps/sovra-mobile/android/app/src/main/assets -name '*.map' | grep -q .
 
       - name: Verify Android Signing Secrets (Production Tag)
         if: startsWith(github.ref, 'refs/tags/v')
@@ -103,7 +108,7 @@ jobs:
             echo "${{ secrets.SOVRA_RELEASE_KEYSTORE_BASE64 }}" | base64 --decode > apps/sovra-mobile/android/app/sovra-release-key.jks
           fi
 
-      - name: Build Android App Bundle (AAB) & APK
+      - name: Build Android App Bundle (AAB), APK & Unit Tests
         working-directory: apps/sovra-mobile/android
         env:
           SOVRA_RELEASE_KEYSTORE_FILE: sovra-release-key.jks
@@ -112,14 +117,28 @@ jobs:
           SOVRA_RELEASE_KEY_PASSWORD: ${{ secrets.SOVRA_RELEASE_KEY_PASSWORD }}
         run: |
           chmod +x ./gradlew
+          ./gradlew testDebugUnitTest --no-daemon --stacktrace
           if [ -f "app/sovra-release-key.jks" ]; then
             ./gradlew bundleRelease assembleRelease --no-daemon --stacktrace
           else
             ./gradlew assembleDebug --no-daemon --stacktrace
           fi
 
+      - name: Run Android KVM Emulator Instrumentation Smoke Tests (x86_64)
+        working-directory: apps/sovra-mobile/android
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo "y" | sdkmanager --install "system-images;android-35;google_apis;x86_64" "emulator"
+            echo "no" | avdmanager create avd -n sovra_ci_35 -k "system-images;android-35;google_apis;x86_64" --force
+            nohup "$ANDROID_HOME/emulator/emulator" -avd sovra_ci_35 -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect &
+            adb wait-for-device shell 'while [[ -z $(getprop sys.boot_completed) ]]; do sleep 2; done'
+            ./gradlew connectedDebugAndroidTest --no-daemon --stacktrace
+          else
+            echo "KVM unavailable on runner; skipping connectedDebugAndroidTest"
+          fi
+
       - name: Upload Android Release Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: sovra-mobile-android-${{ github.ref_name }}
           path: |
@@ -131,18 +150,20 @@ jobs:
     name: EAS iOS Production Build Check
     needs: validate
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Install pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@a7487c4e8975a5d7b216adcc4259effc68146a2f # v4.0.0
         with:
           version: 12.8.1
           run_install: false
 
       - name: Setup Node.js 24 LTS
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@1d0ff469b7ec7b3cb9d0673f48c1b3f74f2cfc4a # v4.2.0
         with:
           node-version: 24
           cache: 'pnpm'
@@ -155,26 +176,42 @@ jobs:
         run: |
           node -e "const eas = require('./eas.json'); if (!eas.build.production.ios) throw new Error('Missing iOS production profile'); console.log('EAS config verified successfully');"
 
+  verify-ios-native:
+    name: Verify iOS Swift & Podspec Parity (macOS)
+    needs: validate
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Typecheck Native Swift Security Modules (iOS SDK)
+        working-directory: apps/sovra-mobile/ios/SovraMobile
+        run: |
+          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+          xcrun swiftc -typecheck -sdk "$SDK_PATH" -target arm64-apple-ios15.1 *.swift
+
   publish-github-release:
     name: Publish Production GitHub Release
-    needs: [build-android, build-ios-eas]
+    needs: [build-android, build-ios-eas, verify-ios-native]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Download Artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: sovra-mobile-android-${{ github.ref_name }}
           path: release-assets/
         continue-on-error: true
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626b0e65b8d85266b0e65 # v2
         with:
           name: "Sovra Release ${{ github.ref_name }}"
           generate_release_notes: true

@@ -8,6 +8,7 @@
  */
 
 import http from 'node:http';
+import { logger } from './observability.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -15,6 +16,14 @@ import { signEd25519, bytesToHex } from '../../packages/crypto/dist/index.js';
 import { sovraDb, type SpaceRole, type SpaceType } from '../database-engine.ts';
 import { TranscoderWorker, type VideoResolution } from '../../services/transcoder/dist/index.js';
 import type { AuthenticatedPrincipal } from '../../packages/identity/dist/index.js';
+
+import {
+  sendSecureJson,
+  isStrictAuthRequired,
+  hasAuthCredentials,
+  enforceActorOwnership,
+  sanitizeErrorMessage,
+} from './route-security.ts';
 
 const PRIMARY_RPC = process.env.SOVRA_L1_RPC || 'http://127.0.0.1:26657';
 const transcoderWorker = new TranscoderWorker();
@@ -26,6 +35,29 @@ export interface StudioRouteContext {
   readBoundedBody: (req: http.IncomingMessage, res: http.ServerResponse, maxBytes: number) => Promise<{ body: string; ok: boolean }>;
   resolvePrincipal: (req: http.IncomingMessage) => AuthenticatedPrincipal | null;
   enforceAuth: (req: http.IncomingMessage, res: http.ServerResponse, parsedBody?: Record<string, any>) => AuthenticatedPrincipal | null;
+}
+
+function resolveStudioActor(
+  ctx: StudioRouteContext,
+  claimedDid?: string,
+  parsedBody?: Record<string, any>,
+): { did: string; rejected: boolean } {
+  const { req, res, resolvePrincipal, enforceAuth } = ctx;
+  const requireAuth = isStrictAuthRequired(req) || hasAuthCredentials(req);
+  if (requireAuth) {
+    const principal = enforceAuth(req, res, parsedBody);
+    if (!principal) return { did: '', rejected: true };
+    if (!enforceActorOwnership(res, principal, claimedDid, req)) {
+      return { did: '', rejected: true };
+    }
+    return { did: principal.did, rejected: false };
+  }
+  const principal = enforceAuth(req, res, parsedBody);
+  if (!principal) return { did: '', rejected: true };
+  if (!enforceActorOwnership(res, principal, claimedDid, req)) {
+    return { did: '', rejected: true };
+  }
+  return { did: principal.did, rejected: false };
 }
 
 function resolveCreatorDid(ctx: StudioRouteContext): string {
@@ -239,7 +271,7 @@ export async function handleStudioTranscoderRoutes(ctx: StudioRouteContext): Pro
             }
           }
         } catch (rpcErr) {
-          console.warn('[STUDIO] L1 instantiate broadcast error:', rpcErr);
+          logger.warn('[STUDIO] L1 instantiate broadcast error', { error: (rpcErr as any)?.message || String(rpcErr) });
         }
       }
 
@@ -317,7 +349,9 @@ export async function handleStudioTranscoderRoutes(ctx: StudioRouteContext): Pro
 
     try {
       const parsed = JSON.parse(body);
-      const creatorDid = parsed.creatorDid || resolveCreatorDid(ctx);
+      const actor = resolveStudioActor(ctx, parsed.creatorDid, parsed);
+      if (actor.rejected) return true;
+      const creatorDid = actor.did;
       const channelId = parsed.channelId || '';
       const tokenAddress = (parsed.tokenAddress || '').trim();
       const tiers = Array.isArray(parsed.tiers) ? parsed.tiers : [];
@@ -398,6 +432,8 @@ export async function handleStudioTranscoderRoutes(ctx: StudioRouteContext): Pro
 
     try {
       const parsed = JSON.parse(body);
+      const actor = resolveStudioActor(ctx, parsed.creatorDid, parsed);
+      if (actor.rejected) return true;
       const name = (parsed.name || '').trim();
       const symbol = (parsed.symbol || '').trim().toUpperCase();
       const maxSupply = Number(parsed.maxSupply || parsed.max_supply || 100);
@@ -405,7 +441,7 @@ export async function handleStudioTranscoderRoutes(ctx: StudioRouteContext): Pro
       const currency = parsed.currency || 'SOV';
       const mediaCid = parsed.mediaCid || parsed.cid || ('bafybeivippass' + Date.now());
       const metadata = parsed.metadata || {};
-      const creatorDid = parsed.creatorDid || resolveCreatorDid(ctx);
+      const creatorDid = actor.did;
       const channelId = parsed.channelId || '';
 
       if (!name || !symbol) {
@@ -450,7 +486,7 @@ export async function handleStudioTranscoderRoutes(ctx: StudioRouteContext): Pro
             }
           }
         } catch (err) {
-          console.warn('[STUDIO] L1 CW721 instantiate broadcast:', err);
+          logger.warn('[STUDIO] L1 CW721 instantiate broadcast warning', { error: (err as any)?.message || String(err) });
         }
       }
 
@@ -516,10 +552,12 @@ export async function handleStudioTranscoderRoutes(ctx: StudioRouteContext): Pro
 
     try {
       const parsed = JSON.parse(body);
+      const actor = resolveStudioActor(ctx, parsed.buyerDid || parsed.did, parsed);
+      if (actor.rejected) return true;
       const dropId = (parsed.dropId || parsed.drop_id || '').trim();
       const contractAddress = (parsed.contractAddress || '').trim();
       const buyerAddress = parsed.buyerAddress || parsed.address || 'sovra1fan99482f7c082e66d8ba9264fa58ef2110c900';
-      const buyerDid = parsed.buyerDid || parsed.did || buyerAddress;
+      const buyerDid = (isStrictAuthRequired(req) || hasAuthCredentials(req)) ? actor.did : (parsed.buyerDid || parsed.did || buyerAddress);
 
       const dbAny = sovraDb as any;
       const drops: any[] = dbAny.db?.nft_drops || [];
@@ -565,7 +603,7 @@ export async function handleStudioTranscoderRoutes(ctx: StudioRouteContext): Pro
             body: JSON.stringify(clientSignedTx),
           });
         } catch (l1Err) {
-          console.warn('[NFT] L1 mint execute warning:', l1Err);
+          logger.warn('[NFT] L1 mint execute warning', { error: (l1Err as any)?.message || String(l1Err) });
         }
       }
 
@@ -657,7 +695,7 @@ export async function handleStudioTranscoderRoutes(ctx: StudioRouteContext): Pro
       const title = parsed.title || 'Creator Studio Upload';
       const description = parsed.description || '';
       const tags = parsed.tags || '#creator #sovra';
-      const sourceCid = parsed.sourceCid || `bafybeicreator_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+      const sourceCid = parsed.sourceCid || `bafybeicreator_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
       const targetResolutions: VideoResolution[] = Array.isArray(parsed.targetResolutions) && parsed.targetResolutions.length > 0
         ? parsed.targetResolutions
         : ['1080p', '720p', '480p', '360p'];
@@ -810,34 +848,32 @@ export async function handleStudioTranscoderRoutes(ctx: StudioRouteContext): Pro
       const scheduledPublishAt = Number(parsed.scheduledPublishAt);
 
       if (!jobId) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: 'Missing jobId' }));
+        sendSecureJson(res, 400, { ok: false, error: 'Missing jobId' }, req);
         return true;
       }
 
       if (isNaN(scheduledPublishAt) || scheduledPublishAt <= Date.now()) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: 'scheduledPublishAt must be a timestamp in the future' }));
+        sendSecureJson(res, 400, { ok: false, error: 'scheduledPublishAt must be a timestamp in the future' }, req);
         return true;
       }
 
       const job = sovraDb.getStudioJob(jobId);
       if (!job) {
-        res.writeHead(404, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: 'Job not found' }));
+        sendSecureJson(res, 404, { ok: false, error: 'Job not found' }, req);
         return true;
       }
+
+      const actor = resolveStudioActor(ctx, (job as any).creatorDid || parsed.creatorDid, parsed);
+      if (actor.rejected) return true;
 
       const updated = sovraDb.updateStudioJob(jobId, {
         scheduledPublishAt,
         published: false,
       });
 
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, job: updated }));
+      sendSecureJson(res, 200, { ok: true, job: updated }, req);
     } catch (err: any) {
-      res.writeHead(400, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: false, error: 'Invalid request: ' + (err?.message || err) }));
+      sendSecureJson(res, 400, { ok: false, error: 'Invalid request: ' + sanitizeErrorMessage(err) }, req);
     }
     return true;
   }
@@ -860,24 +896,24 @@ export async function handleStudioTranscoderRoutes(ctx: StudioRouteContext): Pro
       const parsed = JSON.parse(body);
       const jobId = parsed.jobId;
       if (!jobId) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: 'Missing jobId' }));
+        sendSecureJson(res, 400, { ok: false, error: 'Missing jobId' }, req);
         return true;
       }
 
+      const existingJob = sovraDb.getStudioJob(jobId);
+      const actor = resolveStudioActor(ctx, (existingJob as any)?.creatorDid || parsed.creatorDid, parsed);
+      if (actor.rejected) return true;
+
       const pubRes = sovraDb.publishStudioJob(jobId);
       if (!pubRes.ok) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: pubRes.error }));
+        sendSecureJson(res, 400, { ok: false, error: pubRes.error }, req);
         return true;
       }
 
       const job = sovraDb.getStudioJob(jobId);
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, job, video: pubRes.video }));
+      sendSecureJson(res, 200, { ok: true, job, video: pubRes.video }, req);
     } catch (err: any) {
-      res.writeHead(400, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: false, error: 'Invalid request: ' + (err?.message || err) }));
+      sendSecureJson(res, 400, { ok: false, error: 'Invalid request: ' + sanitizeErrorMessage(err) }, req);
     }
     return true;
   }
@@ -1040,7 +1076,9 @@ export async function handleStudioTranscoderRoutes(ctx: StudioRouteContext): Pro
     if (!ok) return true;
     try {
       const parsed = JSON.parse(body);
-      const creatorDid = resolveCreatorDid(ctx);
+      const actor = resolveStudioActor(ctx, parsed.creatorDid, parsed);
+      if (actor.rejected) return true;
+      const creatorDid = actor.did;
       const videoIds: string[] = Array.isArray(parsed.videoIds) ? parsed.videoIds : [];
       const action = parsed.action; // 'visibility' | 'delete' | 'add-to-playlist'
       let modifiedCount = 0;
@@ -1140,7 +1178,9 @@ export async function handleStudioTranscoderRoutes(ctx: StudioRouteContext): Pro
     if (!ok) return true;
     try {
       const parsed = JSON.parse(body);
-      const creatorDid = resolveCreatorDid(ctx);
+      const actor = resolveStudioActor(ctx, parsed.creatorDid, parsed);
+      if (actor.rejected) return true;
+      const creatorDid = actor.did;
       const playlistId = parsed.id || parsed.playlistId;
       if (!playlistId) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -1174,7 +1214,9 @@ export async function handleStudioTranscoderRoutes(ctx: StudioRouteContext): Pro
     if (!ok) return true;
     try {
       const parsed = JSON.parse(body);
-      const creatorDid = resolveCreatorDid(ctx);
+      const actor = resolveStudioActor(ctx, parsed.creatorDid, parsed);
+      if (actor.rejected) return true;
+      const creatorDid = actor.did;
       const playlistId = parsed.id || parsed.playlistId;
       if (!playlistId) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -1238,7 +1280,9 @@ export async function handleStudioTranscoderRoutes(ctx: StudioRouteContext): Pro
     if (!ok) return true;
     try {
       const parsed = JSON.parse(body);
-      const creatorDid = resolveCreatorDid(ctx);
+      const actor = resolveStudioActor(ctx, parsed.creatorDid, parsed);
+      if (actor.rejected) return true;
+      const creatorDid = actor.did;
       const videoId = parsed.id || parsed.videoId;
       if (!videoId) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -1266,6 +1310,8 @@ export async function handleStudioTranscoderRoutes(ctx: StudioRouteContext): Pro
     if (!ok) return true;
     try {
       const parsed = JSON.parse(body);
+      const actor = resolveStudioActor(ctx, parsed.creatorDid, parsed);
+      if (actor.rejected) return true;
       const videoId = parsed.videoId || parsed.id;
       const startOffsetSec = Number(parsed.startOffsetSec) || 0;
       const endOffsetSec = Number(parsed.endOffsetSec) || 0;
@@ -1295,6 +1341,8 @@ export async function handleStudioTranscoderRoutes(ctx: StudioRouteContext): Pro
     if (!ok) return true;
     try {
       const parsed = JSON.parse(body);
+      const actor = resolveStudioActor(ctx, parsed.creatorDid, parsed);
+      if (actor.rejected) return true;
       const videoId = parsed.videoId || parsed.id;
       if (!videoId) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -1373,10 +1421,12 @@ export async function handleStudioTranscoderRoutes(ctx: StudioRouteContext): Pro
     if (!ok) return true;
     try {
       const parsed = JSON.parse(body);
+      const actor = resolveStudioActor(ctx, parsed.creatorDid, parsed);
+      if (actor.rejected) return true;
       const videoId = parsed.videoId || 'yt-video-1';
       const commentId = parsed.commentId || parsed.parentCommentId;
       const text = String(parsed.text || '').trim();
-      const creatorDid = resolveCreatorDid(ctx);
+      const creatorDid = actor.did;
       const user = sovraDb.findUserByDid(creatorDid);
 
       if (!commentId || !text) {
@@ -1409,6 +1459,8 @@ export async function handleStudioTranscoderRoutes(ctx: StudioRouteContext): Pro
     if (!ok) return true;
     try {
       const parsed = JSON.parse(body);
+      const actor = resolveStudioActor(ctx, parsed.creatorDid, parsed);
+      if (actor.rejected) return true;
       const { videoId, commentId, action } = parsed;
       if (!commentId || !action) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -1460,8 +1512,10 @@ export async function handleStudioTranscoderRoutes(ctx: StudioRouteContext): Pro
     if (!ok) return true;
     try {
       const parsed = JSON.parse(body);
+      const actor = resolveStudioActor(ctx, parsed.creatorDid, parsed);
+      if (actor.rejected) return true;
       const videoId = parsed.videoId || 'yt-video-1';
-      const creatorDid = resolveCreatorDid(ctx);
+      const creatorDid = actor.did;
       const tracks = parsed.tracks || (parsed.cues ? [{ language: parsed.language || 'English', langCode: parsed.language || 'en', isDefault: true, cues: parsed.cues }] : []);
       sovraDb.updateCreatorStudioContent(creatorDid, videoId, { subtitleTracks: tracks });
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1488,7 +1542,9 @@ export async function handleStudioTranscoderRoutes(ctx: StudioRouteContext): Pro
     if (!ok) return true;
     try {
       const parsed = JSON.parse(body);
-      const creatorDid = resolveCreatorDid(ctx);
+      const actor = resolveStudioActor(ctx, parsed.creatorDid, parsed);
+      if (actor.rejected) return true;
+      const creatorDid = actor.did;
       const resData = sovraDb.saveCreatorChannelCustomization(creatorDid, parsed);
       const gSocial = (globalThis as any).dynamicSocialStore;
       if (gSocial && Array.isArray(gSocial.channels) && (parsed.channelId || parsed.channelHandle)) {
@@ -1534,7 +1590,9 @@ export async function handleStudioTranscoderRoutes(ctx: StudioRouteContext): Pro
     if (!ok) return true;
     try {
       const parsed = JSON.parse(body);
-      const creatorDid = resolveCreatorDid(ctx);
+      const actor = resolveStudioActor(ctx, parsed.creatorDid, parsed);
+      if (actor.rejected) return true;
+      const creatorDid = actor.did;
       const shelves = parsed.shelves || [];
       const result = sovraDb.saveCreatorShelves(creatorDid, shelves);
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1561,7 +1619,9 @@ export async function handleStudioTranscoderRoutes(ctx: StudioRouteContext): Pro
     if (!ok) return true;
     try {
       const parsed = JSON.parse(body);
-      const creatorDid = resolveCreatorDid(ctx);
+      const actor = resolveStudioActor(ctx, parsed.creatorDid, parsed);
+      if (actor.rejected) return true;
+      const creatorDid = actor.did;
       const result = sovraDb.saveCreatorModerationSettings(creatorDid, {
         guidelines: parsed.guidelines,
         blockedWords: parsed.blockedWords,
@@ -1590,7 +1650,9 @@ export async function handleStudioTranscoderRoutes(ctx: StudioRouteContext): Pro
     if (!ok) return true;
     try {
       const parsed = JSON.parse(body);
-      const creatorDid = resolveCreatorDid(ctx);
+      const actor = resolveStudioActor(ctx, parsed.creatorDid, parsed);
+      if (actor.rejected) return true;
+      const creatorDid = actor.did;
       const result = sovraDb.saveCreatorStudioSettings(creatorDid, {
         defaultCategory: parsed.defaultCategory,
         defaultTags: parsed.defaultTags,
@@ -1786,7 +1848,9 @@ export async function handleStudioTranscoderRoutes(ctx: StudioRouteContext): Pro
     if (!ok) return true;
     try {
       const parsed = JSON.parse(body || '{}');
-      const creatorDid = parsed.creatorDid || resolveCreatorDid(ctx);
+      const actor = resolveStudioActor(ctx, parsed.creatorDid, parsed);
+      if (actor.rejected) return true;
+      const creatorDid = actor.did;
       const channelId = parsed.channelId || '';
       const tiers = Array.isArray(parsed.tiers) ? parsed.tiers : [];
       if (tiers.length === 0) {
@@ -1918,6 +1982,8 @@ export async function handleStudioTranscoderRoutes(ctx: StudioRouteContext): Pro
     if (!ok) return true;
     try {
       const parsed = JSON.parse(body || '{}');
+      const actor = resolveStudioActor(ctx, parsed.creatorDid, parsed);
+      if (actor.rejected) return true;
       const channelId = parsed.channelId || parsed.id || '';
       if (!channelId) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -1955,6 +2021,8 @@ export async function handleStudioTranscoderRoutes(ctx: StudioRouteContext): Pro
     if (!ok) return true;
     try {
       const parsed = JSON.parse(body || '{}');
+      const actor = resolveStudioActor(ctx, parsed.creatorDid, parsed);
+      if (actor.rejected) return true;
       const channelId = parsed.channelId || '';
       const content = String(parsed.content || '').trim();
       if (!channelId || !content) {
@@ -1962,11 +2030,10 @@ export async function handleStudioTranscoderRoutes(ctx: StudioRouteContext): Pro
         res.end(JSON.stringify({ ok: false, error: 'channelId and content are required' }));
         return true;
       }
-      const principal = ctx.resolvePrincipal(ctx.req);
       const post = {
-        id: 'cpost-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6),
+        id: 'cpost-' + Date.now() + '-' + crypto.randomBytes(3).toString('hex'),
         channelId: channelId,
-        authorDid: (principal && principal.did) || parsed.authorDid || 'did:sovra:creator',
+        authorDid: actor.did || parsed.authorDid || 'did:sovra:creator',
         content: content,
         poll: parsed.poll || null,
         likesCount: 0,
@@ -2409,11 +2476,7 @@ export async function handleStudioTranscoderRoutes(ctx: StudioRouteContext): Pro
         }
       }
 
-      res.writeHead(200, {
-        'Content-Type': 'application/json',
-        'Access-Control-Allow-Origin': '*',
-      });
-      res.end(JSON.stringify({
+      sendSecureJson(res, 200, {
         ok: true,
         summary: {
           totalCampaignsCount: escrows.length + promotions.length,
@@ -2425,7 +2488,7 @@ export async function handleStudioTranscoderRoutes(ctx: StudioRouteContext): Pro
         },
         escrows,
         promotions,
-      }));
+      }, req);
       return true;
     } catch (err: any) {
       res.writeHead(500, { 'Content-Type': 'application/json' });
@@ -2690,12 +2753,19 @@ export async function handleStudioTranscoderRoutes(ctx: StudioRouteContext): Pro
     if (!ok) return true;
     try {
       const parsed = body ? JSON.parse(body) : {};
+      const actor = resolveStudioActor(ctx, parsed.creatorDid, parsed);
+      if (actor.rejected) return true;
       const videoIds: string[] = Array.isArray(parsed.videoIds) ? parsed.videoIds : [];
+      const requireOwner = isStrictAuthRequired(req) || hasAuthCredentials(req);
       let count = 0;
       for (const vid of videoIds) {
         try {
           const v = sovraDb.getVideoById(vid);
           if (v) {
+            const vOwner = (v as any).creatorDid || (v as any).ownerDid || '';
+            if (requireOwner && vOwner && vOwner !== actor.did) {
+              continue;
+            }
             (v as any).status = 'UNPUBLISHED';
             (v as any).unpublishedAt = Date.now();
             count++;

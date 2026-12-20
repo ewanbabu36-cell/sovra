@@ -1,36 +1,36 @@
 {
   "chain_id": "sovra-testnet-0",
-  "generated_at": "2026-11-26T08:36:19.233Z",
+  "generated_at": "2026-12-20T04:55:22.889Z",
   "genesis_validator_set": {
     "validators": [
       {
         "name": "genesis-node-0",
-        "address": "sovra142d720864b08281a65765fd5c6bfc15fac61caf9",
-        "pub_key": "59c6f1c6d8301218b3e78b865a5ddccf1e5a5bdbf0747a2a8ca3ffb566caea8b",
+        "address": "sovra1af7ac6165e63ed24e8e379058634f5d8e33b986b",
+        "pub_key": "99a015364df1314992e96fb0532d11d4330ce5ae8b879a315eb6fb6b494f5028",
         "voting_power": 25,
         "status": "REVOKED_AT_TRANSITION",
         "revocation_height": 40000
       },
       {
         "name": "genesis-node-1",
-        "address": "sovra1da266ce1ed4f9bee79b1f67cd125d4e2dd36fe82",
-        "pub_key": "d8e189e3c705691ddeb996853e7839de9edec4fec137f836a1d8f8c49d13cacc",
+        "address": "sovra14ba25d1f1a964fda1133f247baace4e4c44f41b4",
+        "pub_key": "f2de52304b570c10328bb44b07114a21974d9aeedb75118004151c8d3eae3811",
         "voting_power": 25,
         "status": "REVOKED_AT_TRANSITION",
         "revocation_height": 40000
       },
       {
         "name": "genesis-node-2",
-        "address": "sovra19875263ba9ccbae608f17ada8026b88c4ba2a22b",
-        "pub_key": "fcdd4592ff1900e755fad4df2d8a909b8d7884399487ef6779761e7e7ea936ce",
+        "address": "sovra1c1ab132f8a27579241c7f917feac37c480dbb061",
+        "pub_key": "54a2fd83e20c61bf96f3485323cf70a48a743eac26723997e5804c3d237ecad9",
         "voting_power": 25,
         "status": "REVOKED_AT_TRANSITION",
         "revocation_height": 40000
       },
       {
         "name": "genesis-node-3",
-        "address": "sovra114522657de5d41b757ec59e2c211d1f0124b3408",
-        "pub_key": "eb8735b37eee4009ed83520f7f940963cdb3963ca83b365e5d491d5f51b11587",
+        "address": "sovra1662e782283624c5d038ab643698d7881277197cd",
+        "pub_key": "623b529a76f869be46054db34f31ceb95bea6a42145e69e4297ee230d5834dbc",
         "voting_power": 25,
         "status": "REVOKED_AT_TRANSITION",
         "revocation_height": 40000
@@ -43,32 +43,32 @@
     "validators": [
       {
         "name": "replacement-node-0",
-        "address": "sovra1d9ddddd83e251568448582e28b5f3cc59c2c562d",
-        "pub_key": "f9e93e2005e51523ce3a2a93c173c683cf0bc9250d6e446b3853343894511f57",
+        "address": "sovra11c6e973172f3fb0a95a6da6eb9740963691c0b28",
+        "pub_key": "d6f3698a585880e5e026e5545ceb8698ce34632c10fbc8d88d4ddc04435ee4ea",
         "voting_power": 25,
         "status": "ACTIVE_AT_AND_ABOVE_TRANSITION",
         "activation_height": 40000
       },
       {
         "name": "replacement-node-1",
-        "address": "sovra138b7e64d6b087f76cc32ccb7a41964d5501f2dfa",
-        "pub_key": "0e25c5fb4e1665075881012161f31f38b592fd715a318322db8ece3a068ff284",
+        "address": "sovra15be51417a54a1fe55ad5f58d6018a148ecc76b8f",
+        "pub_key": "5e9579b3c97346a3a7037b3d6cf7c13466653a03b2e1e9ee9336f476299042b6",
         "voting_power": 25,
         "status": "ACTIVE_AT_AND_ABOVE_TRANSITION",
         "activation_height": 40000
       },
       {
         "name": "replacement-node-2",
-        "address": "sovra1637a845a739c7602649aba3e0b2d1f4e508cfdcb",
-        "pub_key": "d320d0e49315487e21cfd45c90c291f4645809cf53678949113dcc3e7f9aeb2d",
+        "address": "sovra1c94d23858038275c6dceae7f79b882034872b98e",
+        "pub_key": "9c327575074b3138f5863c91978654191b593893d0772d41b412424214690fef",
         "voting_power": 25,
         "status": "ACTIVE_AT_AND_ABOVE_TRANSITION",
         "activation_height": 40000
       },
       {
         "name": "replacement-node-3",
-        "address": "sovra1d8df546a32b230df13f4310d727b42ffd3df1c6c",
-        "pub_key": "cc04f78186e46ecde8223470be90270866f89b3d41df64a042145b5a925e9173",
+        "address": "sovra1c50c0e2ff1416a31eadec576ce27b014f3eeda79",
+        "pub_key": "d99aa59f85b68040991ded34c8a6ba9468e7f132fc05dec9eacf55c514265ef2",
         "voting_power": 25,
         "status": "ACTIVE_AT_AND_ABOVE_TRANSITION",
         "activation_height": 40000

@@ -36,8 +36,12 @@ export interface UseE2EEMessengerReturn {
 export function createE2EEMessengerSession(
   localDid: string,
   peerDid: string,
+  sharedRootSecret?: Uint8Array,
 ): UseE2EEMessengerReturn {
   const engine = new DoubleRatchetChatEngine(localDid);
+  if (sharedRootSecret) {
+    engine.getOrCreateRatchetSession(peerDid, sharedRootSecret);
+  }
 
   return {
     get localDid() {

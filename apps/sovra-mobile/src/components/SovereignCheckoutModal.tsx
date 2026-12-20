@@ -48,7 +48,7 @@ export interface SovereignCheckoutModalProps {
 export function SovereignCheckoutModal({
   isOpen,
   item,
-  userBalanceSov = 450.5,
+  userBalanceSov = 0,
   onClose,
   onSuccess,
 }: SovereignCheckoutModalProps): React.JSX.Element | null {

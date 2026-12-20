@@ -3,6 +3,8 @@ import http from 'node:http';
 import { handleLiveStreamingRoutes, type LiveRouteContext } from '../../scripts/routes/live.routes.ts';
 import { sovraDb } from '../../scripts/database-engine.ts';
 
+const bidderDid = `did:key:z6MkAuctionBidder_${Date.now()}`;
+
 function createMockLiveContext(method: string, pathname: string, bodyObj?: any, queryParams: Record<string, string> = {}): {
   ctx: LiveRouteContext;
   getResponse: () => { statusCode: number; body: string; json: () => any };
@@ -35,9 +37,9 @@ function createMockLiveContext(method: string, pathname: string, bodyObj?: any, 
   };
 
   const resolvePrincipal = () => ({
-    did: 'did:key:z6MkoVmKwZQZ9GyXrNEyztNNuYK3e36NqvfHri1vSTRQEFDD',
+    did: bidderDid,
     role: 'USER' as any,
-    handle: '@test_streamer',
+    handle: '@test_streamer_auc',
     capabilities: [],
   });
 
@@ -65,11 +67,15 @@ describe('Cycle 3: Multi-Host Live Broadcast Swarm & 3D Spatial Audio Stages', (
 
   beforeAll(() => {
     sovraDb.registerUser({
-      did: 'did:key:z6MkoVmKwZQZ9GyXrNEyztNNuYK3e36NqvfHri1vSTRQEFDD',
-      handle: '@test_streamer',
+      did: bidderDid,
+      handle: `@test_auc_${Date.now()}`,
       displayName: 'Alpha Collector',
       balanceSov: 500.0,
     });
+    const sqlite = sovraDb.getSqliteEngine?.()?.getRawDb?.();
+    sqlite?.prepare('UPDATE users SET balance_sov = 500.0 WHERE did = ?').run(bidderDid);
+    const dbUser = (sovraDb as any).db?.users?.find((u: any) => u.did === bidderDid);
+    if (dbUser) dbUser.balanceSov = 500.0;
   });
 
   it('POST /api/live/cohost/invite adds up to 3 co-hosts (max 4 total)', async () => {

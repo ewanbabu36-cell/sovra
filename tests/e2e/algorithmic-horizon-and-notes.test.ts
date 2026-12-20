@@ -45,8 +45,20 @@ function createMockReqRes(method: string, url: string, bodyObj?: any) {
 
 describe('Cycle 5: Algorithmic Horizon & Cryptographic Community Notes', () => {
   const testPostId = `post_viral_${Date.now()}`;
+  const authCtx = (did: string) => ({
+    resolvePrincipal: () => ({ did, role: 'USER' } as any),
+    enforceAuth: () => ({ did, role: 'USER' } as any),
+  });
 
-  it('POST /api/notes/submit creates a new community note citing verifiable sources', async () => {
+  it('POST /api/notes/submit rejects unauthenticated requests with 401 and creates a new community note with auth', async () => {
+    const unauth = createMockReqRes('POST', '/api/notes/submit', {
+      postId: testPostId,
+      authorDid: 'did:sovra:fact_checker_1',
+      summary: 'Unauthenticated note submission must fail closed',
+    });
+    await handleNotesRoutes(unauth.req, unauth.res);
+    expect(unauth.getResponse().statusCode).toBe(401);
+
     const { req, res, getResponse } = createMockReqRes('POST', '/api/notes/submit', {
       postId: testPostId,
       authorDid: 'did:sovra:fact_checker_1',
@@ -55,7 +67,7 @@ describe('Cycle 5: Algorithmic Horizon & Cryptographic Community Notes', () => {
       sources: ['https://archive.org/details/full-speech-2024', 'ipfs://bafybeihash123'],
     });
 
-    const handled = await handleNotesRoutes(req, res);
+    const handled = await handleNotesRoutes(req, res, authCtx('did:sovra:fact_checker_1'));
     expect(handled).toBe(true);
 
     const resp = getResponse();
@@ -76,8 +88,17 @@ describe('Cycle 5: Algorithmic Horizon & Cryptographic Community Notes', () => {
       classification: 'lacks_context',
       sources: ['https://explorer.sovra.network/tx/0xabc'],
     });
-    await handleNotesRoutes(submit.req, submit.res);
+    await handleNotesRoutes(submit.req, submit.res, authCtx('did:sovra:fact_checker_2'));
     const noteId = submit.getResponse().json().note.id;
+
+    // Impersonating another rater DID must return 403
+    const spoofRate = createMockReqRes('POST', '/api/notes/rate', {
+      noteId,
+      raterDid: 'did:sovra:rater_victim',
+      helpful: true,
+    });
+    await handleNotesRoutes(spoofRate.req, spoofRate.res, authCtx('did:sovra:rater_cluster_a'));
+    expect(spoofRate.getResponse().statusCode).toBe(403);
 
     // 2. Cluster A rater rates helpful
     const rateA = createMockReqRes('POST', '/api/notes/rate', {
@@ -87,7 +108,7 @@ describe('Cycle 5: Algorithmic Horizon & Cryptographic Community Notes', () => {
       helpful: true,
       reason: 'Clear verifiable blockchain explorer citation',
     });
-    await handleNotesRoutes(rateA.req, rateA.res);
+    await handleNotesRoutes(rateA.req, rateA.res, authCtx('did:sovra:rater_cluster_a'));
     expect(rateA.getResponse().json().status).toBe('needs_more_ratings'); // Needs opposing cluster
 
     // 3. Cluster B (opposing) rater also rates helpful (cross-cluster bridging!)
@@ -98,7 +119,7 @@ describe('Cycle 5: Algorithmic Horizon & Cryptographic Community Notes', () => {
       helpful: true,
       reason: 'Checked the testnet explorer independently, accurate note.',
     });
-    await handleNotesRoutes(rateB.req, rateB.res);
+    await handleNotesRoutes(rateB.req, rateB.res, authCtx('did:sovra:rater_cluster_b'));
     const rateBJson = rateB.getResponse().json();
     expect(rateBJson.ok).toBe(true);
     expect(rateBJson.divergentClusterAgreement).toBe(1.0); // 100% divergent cluster agreement

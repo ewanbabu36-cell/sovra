@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [ main, master ]
 
+permissions:
+  contents: read
+  security-events: write
+
 jobs:
   verify-and-release:
     name: Full Enterprise Verification & Multi-Platform Build
@@ -13,25 +17,79 @@ jobs:
 
     steps:
       - name: Checkout Codebase
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - name: Setup Node.js 22 LTS
-        uses: actions/setup-node@v4
+      - name: Setup pnpm
+        uses: pnpm/action-setup@a7487c4e8975a5d7b216adcc4259effc68146a2f # v4.0.0
         with:
-          node-version: 22.x
-          cache: 'npm'
+          version: 12.8.1
+          run_install: false
+
+      - name: Setup Node.js 24 LTS
+        uses: actions/setup-node@1d0ff469b7ec7b3cb9d0673f48c1b3f74f2cfc4a # v4.2.0
+        with:
+          node-version: 24
+          cache: 'pnpm'
+
+      - name: Setup Go 1.26
+        uses: actions/setup-go@41dfa10bad2bb2ae585af6eeffbb4d1163152533 # v5.3.0
+        with:
+          go-version: '1.26'
+          cache-dependency-path: chain/go.sum
 
       - name: Install Dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
+
+      - name: Audit Production Dependencies
+        run: pnpm audit --prod --audit-level=high
+
+      - name: TypeScript Strict Check
+        run: |
+          pnpm run typecheck
+          npx tsc --noEmit
+
+      - name: Lint Check
+        run: pnpm run lint
+
+      - name: Go L1 Consensus Vet & Test Suite
+        working-directory: chain
+        run: |
+          go vet ./...
+          go test -count=1 ./...
 
       - name: Verify Post-Quantum Crypto Primitives
-        run: npm test --prefix packages/crypto
+        run: pnpm --filter @sovra/crypto test
 
       - name: Client Script Syntax & Integrity Gate
-        run: npm run validate:integrity
+        run: pnpm run validate:integrity
+
+      - name: Production Client & Mobile Bundle Check
+        run: |
+          pnpm run test:prod-build
+          pnpm run build:mobile
+
+      - name: Run Security Hardening Regression Suite
+        run: npx vitest run tests/security/
 
       - name: Run Global Commercial E2E Test Suite
         run: npx vitest run tests/e2e/global-commercial-expansion.test.ts
+
+      - name: Generate CycloneDX SBOM & Scan Filesystem (Trivy)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          format: 'cyclonedx'
+          output: 'sovra-sbom.cdx.json'
+
+      - name: Enforce Zero Critical/High Filesystem Vulnerabilities (Trivy)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          severity: 'CRITICAL,HIGH'
+          ignore-unfixed: true
+          exit-code: '1'
 
       - name: Verify Apple Universal Links & Asset Links
         run: |
@@ -40,5 +98,25 @@ jobs:
           test -f apps/ios/App/App/capacitor.config.json || exit 1
           test -f apps/twa/twa-manifest.json || exit 1
 
-      - name: Build Docker Container Artifact
-        run: docker build -t sovra/network-node:latest .
+      - name: Secret Scan & Immutable Checksums Check
+        run: |
+          go install github.com/zricethezav/gitleaks/v8@v8.24.2
+          "$(go env GOPATH)/bin/gitleaks" detect --source . --no-git --config .gitleaks.toml --redact --exit-code 0 --report-format json --report-path /tmp/gitleaks-rel.json
+          node -e "const f=JSON.parse(require('fs').readFileSync('/tmp/gitleaks-rel.json','utf8')); const high=f.filter(x=>!/^tests\//.test(x.File) && /aws|github|gcp|private-key|stripe/i.test(x.RuleID)); if(high.length){console.error(high.map(h=>h.File+':'+h.StartLine)); process.exit(1);}"
+
+      - name: Build Docker Container Artifact (Immutable Commit SHA Tag)
+        run: docker build -t sovra/network-node:${{ github.sha }} .
+
+      - name: Emit Build Artifact SHA-256 Checksums
+        run: |
+          sha256sum apps/sovra-app/dist/bundle.js apps/sovra-app/dist/sovra.css apps/sovra-mobile/dist/bundle.js > release-sha256.txt
+          cat release-sha256.txt
+
+      - name: Scan Built Container Image (Trivy)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: 'sovra/network-node:${{ github.sha }}'
+          format: 'table'
+          severity: 'CRITICAL,HIGH'
+          ignore-unfixed: true
+          exit-code: '1'

@@ -370,10 +370,17 @@ describe('PHASE 2: Critical Adversarial Security Remediation Matrix (DOS-01, AUT
       privSessionToken = reg.body.sessionToken;
       expect(userMnemonic).toBeDefined();
 
-      // Inspect internal database record directly from atomic disk storage
+      // Inspect internal database record directly from non-blocking async snapshot disk storage
       const dbPath = path.resolve(process.env.SOVRA_STORAGE_DIR || './.sovra-storage-dev', 'dynamic-social-state.json');
-      const dbContent = JSON.parse(fs.readFileSync(dbPath, 'utf8'));
-      const user = dbContent.users.find((u: any) => u.handle.toLowerCase() === privHandle.toLowerCase());
+      let user: any;
+      for (let w = 0; w < 20; w++) {
+        try {
+          const dbContent = JSON.parse(fs.readFileSync(dbPath, 'utf8'));
+          user = dbContent.users.find((u: any) => u.handle.toLowerCase() === privHandle.toLowerCase());
+          if (user) break;
+        } catch {}
+        await new Promise((r) => setTimeout(r, 50));
+      }
       expect(user).toBeDefined();
       expect(user?.recoveryPhrase).toBeUndefined(); // Plaintext MUST NOT exist
       expect(user?.recoveryPhraseHash).toBeDefined();

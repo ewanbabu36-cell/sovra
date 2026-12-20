@@ -10,4 +10,8 @@ allowBuilds:
 overrides:
   tinypool: '>=2.1.2'
   vite: '>=7.3.7'
-  minimatch: '>=11.0.1'
+  vitest: '>=4.1.12'
+  '@vitest/mocker': '>=4.1.12'
+  minimatch: '>=11.0.8'
+  cross-spawn: '>=7.1.1'
+  tar: '>=8.0.2'

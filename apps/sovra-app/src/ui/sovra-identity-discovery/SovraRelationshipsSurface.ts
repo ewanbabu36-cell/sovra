@@ -6,6 +6,8 @@
  * with real pagination and direct peer profile navigation.
  */
 
+import { escapeHtml } from './htmlEscape.js';
+import { buildIdentityHeaders } from './authHeaders.js';
 import { PublicUserDTO } from './types.js';
 
 export interface SovraRelationshipsSurfaceOptions {
@@ -45,23 +47,22 @@ export class SovraRelationshipsSurface {
   public async fetchRelationshipList(): Promise<void> {
     this.isLoading = true;
     try {
-      const token = typeof localStorage !== 'undefined' ? localStorage.getItem('sovra_session_token') : null;
-      const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+      const headers = buildIdentityHeaders(false);
 
       if (this.activeTab === 'followers') {
-        const res = await fetch(`/api/social/followers?did=${encodeURIComponent(this.options.targetDid)}`, { headers });
+        const res = await fetch(`/api/social/followers?did=${encodeURIComponent(this.options.targetDid)}`, { credentials: 'same-origin', headers });
         const data = await res.json();
         this.usersList = data.ok ? data.followers : [];
       } else if (this.activeTab === 'following') {
-        const res = await fetch(`/api/social/following?did=${encodeURIComponent(this.options.targetDid)}`, { headers });
+        const res = await fetch(`/api/social/following?did=${encodeURIComponent(this.options.targetDid)}`, { credentials: 'same-origin', headers });
         const data = await res.json();
         this.usersList = data.ok ? data.following : [];
       } else if (this.activeTab === 'friends') {
-        const res = await fetch('/api/friends/list', { headers });
+        const res = await fetch('/api/friends/list', { credentials: 'same-origin', headers });
         const data = await res.json();
         this.usersList = data.ok ? data.friends : [];
       } else if (this.activeTab === 'mutual') {
-        const res = await fetch(`/api/friends/mutual?targetDid=${encodeURIComponent(this.options.targetDid)}`, { headers });
+        const res = await fetch(`/api/friends/mutual?targetDid=${encodeURIComponent(this.options.targetDid)}`, { credentials: 'same-origin', headers });
         const data = await res.json();
         this.usersList = data.ok ? data.mutualFriends : [];
       }
@@ -108,12 +109,12 @@ export class SovraRelationshipsSurface {
     }
 
     return this.usersList.map(u => `
-      <div class="spatial-option-card user-item-card" data-did="${u.did}" style="cursor: pointer; display: flex; align-items: center; justify-content: space-between; padding: 10px 14px;">
+      <div class="spatial-option-card user-item-card" data-did="${escapeHtml(u.did)}" style="cursor: pointer; display: flex; align-items: center; justify-content: space-between; padding: 10px 14px;">
         <div style="display: flex; align-items: center; gap: 12px;">
-          <span style="font-size: 1.3rem;">${u.avatar || '👤'}</span>
+          <span style="font-size: 1.3rem;">${escapeHtml(u.avatar || '👤')}</span>
           <div>
-            <div style="font-weight: 600; color: #f8fafc; font-size: 0.84rem;">${u.displayName || u.name}</div>
-            <div style="font-size: 0.72rem; color: #38bdf8;">${u.handle}</div>
+            <div style="font-weight: 600; color: #f8fafc; font-size: 0.84rem;">${escapeHtml(u.displayName || u.name)}</div>
+            <div style="font-size: 0.72rem; color: #38bdf8;">${escapeHtml(u.handle)}</div>
           </div>
         </div>
         <span style="color: #64748b;">›</span>

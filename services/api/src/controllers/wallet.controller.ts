@@ -11,6 +11,7 @@
 
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { ApiDurableStore, apiDurableStore } from '../storage/api-durable-store.js';
 
 export interface WalletTransaction {
   id: string;
@@ -24,12 +25,37 @@ export interface WalletTransaction {
 }
 
 export class WalletController {
-  private balances = new Map<string, number>();
-  private transactions: WalletTransaction[] = [];
+  private readonly store: ApiDurableStore;
 
-  constructor() {
-    // Seed system reserve
-    this.balances.set('system', 1000000.0);
+  constructor(store?: ApiDurableStore) {
+    // Back wallet state with durable SQLite/Postgres store (never silent :memory: in production)
+    this.store = store || apiDurableStore;
+    if (this.store.getBalance('system') === 0) {
+      this.store.creditBalance('system', 1000000.0);
+    }
+  }
+
+  private ensureDurableProductionStore(res: ServerResponse): boolean {
+    if (
+      process.env.NODE_ENV === 'production' &&
+      !this.store.hasDurableBacking() &&
+      process.env.SOVRA_ALLOW_SINGLE_NODE_SQLITE !== 'true'
+    ) {
+      this.sendJson(res, 503, {
+        ok: false,
+        code: 'ERR_DURABLE_STORE_REQUIRED',
+        error: 'Durable database store (DATABASE_URL/REDIS_URL) is required in production mode',
+      });
+      return false;
+    }
+    return true;
+  }
+
+  public creditBalance(did: string, amount: number): number {
+    if (!did || !Number.isFinite(amount) || amount <= 0) {
+      throw new Error('Valid DID and positive credit amount required');
+    }
+    return this.store.creditBalance(did, amount);
   }
 
   private sendJson(res: ServerResponse, statusCode: number, data: any): void {
@@ -64,13 +90,14 @@ export class WalletController {
   /**
    * Retrieves active wallet balance.
    */
-  public handleGetBalance(req: IncomingMessage, res: ServerResponse): void {
+  public async handleGetBalance(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (!this.ensureDurableProductionStore(res)) return;
     const principal = (req as any).principal;
     if (!principal?.did) {
       return this.sendJson(res, 401, { ok: false, error: 'Unauthorized: Authentication required' });
     }
     const userDid = principal.did;
-    const balance = this.balances.has(userDid) ? this.balances.get(userDid)! : 500.0;
+    const balance = await this.store.getBalanceAsync(userDid);
     this.sendJson(res, 200, {
       ok: true,
       balance,
@@ -85,6 +112,7 @@ export class WalletController {
    * Processes a P2P transfer between two DIDs.
    */
   public async handleTransfer(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (!this.ensureDurableProductionStore(res)) return;
     try {
       const principal = (req as any).principal;
       if (!principal?.did) {
@@ -110,20 +138,6 @@ export class WalletController {
         });
       }
 
-      const senderBalance = this.balances.has(senderDid) ? this.balances.get(senderDid)! : 500.0;
-
-      if (senderBalance < numAmount) {
-        return this.sendJson(res, 400, {
-          ok: false,
-          error: 'Insufficient SOV balance in sovereign vault.',
-        });
-      }
-
-      // Execute atomic balance update
-      this.balances.set(senderDid, senderBalance - numAmount);
-      const recipientBalance = this.balances.has(recipientDid) ? this.balances.get(recipientDid)! : 500.0;
-      this.balances.set(recipientDid, recipientBalance + numAmount);
-
       const tx: WalletTransaction = {
         id: `tx_${crypto.randomBytes(16).toString('hex')}`,
         senderDid,
@@ -134,12 +148,19 @@ export class WalletController {
         timestamp: Date.now(),
         status: 'confirmed',
       };
-      this.transactions.push(tx);
+
+      const atomicRes = await this.store.transferAtomicAsync(tx);
+      if (!atomicRes.ok) {
+        return this.sendJson(res, 400, {
+          ok: false,
+          error: atomicRes.error || 'Insufficient SOV balance in sovereign vault.',
+        });
+      }
 
       this.sendJson(res, 200, {
         ok: true,
         transaction: tx,
-        newBalance: this.balances.get(senderDid),
+        newBalance: atomicRes.fromBalance,
       });
     } catch (err: any) {
       this.sendJson(res, 500, { ok: false, error: err.message || 'Transfer failed.' });
@@ -149,15 +170,14 @@ export class WalletController {
   /**
    * Retrieves transaction history.
    */
-  public handleGetTransactions(req: IncomingMessage, res: ServerResponse): void {
+  public async handleGetTransactions(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (!this.ensureDurableProductionStore(res)) return;
     const principal = (req as any).principal;
     if (!principal?.did) {
       return this.sendJson(res, 401, { ok: false, error: 'Unauthorized: Authentication required' });
     }
     const userDid = principal.did;
-    const userTxs = this.transactions.filter(
-      tx => tx.senderDid === userDid || tx.recipientDid === userDid
-    );
+    const userTxs = await this.store.getTransactionsAsync(userDid);
     this.sendJson(res, 200, {
       ok: true,
       transactions: userTxs.slice(-50).reverse(),
@@ -165,4 +185,4 @@ export class WalletController {
   }
 }
 
-export const walletController = new WalletController();
+export const walletController = new WalletController(apiDurableStore);

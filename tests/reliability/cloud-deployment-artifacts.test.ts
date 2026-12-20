@@ -122,10 +122,10 @@ describe('Sovra Cloud Deployment Artifacts Validation Suite', () => {
     expect(content).toMatch(/sovra-node:/);
     expect(content).toMatch(/caddy-proxy:/);
 
-    // Ports
+    // Ports (HTTP & WebRTC bound strictly to loopback behind Caddy TLS)
     expect(content).toMatch(/"4001:4001"/); // P2P
-    expect(content).toMatch(/"3001:3001"/); // HTTP
-    expect(content).toMatch(/"3443:3443"/); // HTTPS WebRTC
+    expect(content).toMatch(/"127\.0\.0\.1:3001:3001"/); // Loopback HTTP
+    expect(content).toMatch(/"127\.0\.0\.1:3443:3443"/); // Internal WebRTC signaling
     expect(content).toMatch(/"80:80"/);
     expect(content).toMatch(/"443:443"/);
 

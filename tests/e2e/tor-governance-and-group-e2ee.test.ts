@@ -82,19 +82,46 @@ describe('🚀 SOVRA CENSORSHIP-RESISTANT ONION, DAO GOVERNANCE & GROUP E2EE PRO
   // PHASE 1: TOR ONION ROUTING & EXTREME CENSORSHIP-RESISTANCE
   // ==========================================================================
   describe('Phase 1: Tor Onion Routing & Extreme Censorship-Resistance', () => {
-    it('should serve /.well-known/tor-onion-service with valid Tor v3 onion address and socks5 fallback', async () => {
-      const res = await makeRequest('/.well-known/tor-onion-service');
-      expect(res.status).toBe(200);
-      expect(res.headers['content-type']).toContain('application/json');
-      expect(res.data.ok).toBe(true);
-      expect(res.data.status).toBe('active');
-      expect(res.data.version).toBe(3);
-      expect(res.data.onionAddress).toMatch(/\.onion$/);
-      expect(res.data.socks5Fallback).toBe('socks5h://127.0.0.1:9050');
-      expect(res.data.checksum).toMatch(/^sha256:[a-f0-9]{64}$/);
-      expect(res.data.capabilities).toEqual(
-        expect.arrayContaining(['p2p-signaling', 'gossip-mesh', 'e2ee-sync', 'zk-relay'])
-      );
+    it('should fail closed (not_configured) by default and serve active Tor v3 descriptor when configured', async () => {
+      const unconfRes = await makeRequest('/.well-known/tor-onion-service');
+      expect(unconfRes.status).toBe(200);
+      expect(unconfRes.headers['content-type']).toContain('application/json');
+      expect(unconfRes.data.ok).toBe(true);
+      expect(['not_configured', 'active']).toContain(unconfRes.data.status);
+      expect(unconfRes.data.socks5Fallback).toBe('socks5h://127.0.0.1:9050');
+
+      const { EventEmitter } = await import('node:events');
+      const { handleEnterpriseProtocolRoutes } = await import('../../scripts/routes/enterprise-protocol.routes.ts');
+      const prevOnion = process.env.SOVRA_ONION_HOSTNAME;
+      try {
+        process.env.SOVRA_ONION_HOSTNAME = 'sovrav3hiddenserviceabcdefghijklmnopqrstuvwxyz234567abcd.onion';
+        const req = new EventEmitter() as any;
+        req.method = 'GET';
+        req.url = '/.well-known/tor-onion-service';
+        req.headers = { host: '127.0.0.1:3001' };
+        let st = 0;
+        let raw = '';
+        const res: any = {
+          writeHead: (c: number) => { st = c; return res; },
+          setHeader: () => res,
+          end: (b?: any) => { if (b) raw += String(b); return res; },
+        };
+        await handleEnterpriseProtocolRoutes(req, res);
+        expect(st).toBe(200);
+        const body = JSON.parse(raw);
+        expect(body.ok).toBe(true);
+        expect(body.status).toBe('active');
+        expect(body.version).toBe(3);
+        expect(body.onionAddress).toMatch(/\.onion$/);
+        expect(body.socks5Fallback).toBe('socks5h://127.0.0.1:9050');
+        expect(body.checksum).toMatch(/^sha256:[a-f0-9]{64}$/);
+        expect(body.capabilities).toEqual(
+          expect.arrayContaining(['p2p-signaling', 'gossip-mesh', 'e2ee-sync', 'zk-relay'])
+        );
+      } finally {
+        if (prevOnion === undefined) delete process.env.SOVRA_ONION_HOSTNAME;
+        else process.env.SOVRA_ONION_HOSTNAME = prevOnion;
+      }
     });
 
     it('should embed Tor Onion Routing client engine and settings UI in index page', async () => {

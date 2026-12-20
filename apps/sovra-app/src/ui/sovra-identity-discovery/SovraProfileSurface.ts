@@ -7,6 +7,8 @@
  * and tabbed spaces (Posts, Channels, Pages, Groups).
  */
 
+import { escapeHtml, sanitizeImageUrl, escapeJsAttrArg } from './htmlEscape.js';
+import { buildIdentityHeaders } from './authHeaders.js';
 import { FullProfileResponse } from './types.js';
 
 export interface SovraProfileSurfaceOptions {
@@ -48,11 +50,7 @@ export class SovraProfileSurface {
       const url = this.options.targetDid 
         ? `/api/user/profile?did=${encodeURIComponent(this.options.targetDid)}`
         : '/api/user/profile';
-      const token = typeof localStorage !== 'undefined' ? localStorage.getItem('sovra_session_token') : null;
-      const headers: Record<string, string> = {};
-      if (token) headers['Authorization'] = `Bearer ${token}`;
-
-      const res = await fetch(url, { headers });
+      const res = await fetch(url, { credentials: 'same-origin', headers: buildIdentityHeaders(false) });
       this.profileData = await res.json();
     } catch (err) {
       this.profileData = {
@@ -78,7 +76,7 @@ export class SovraProfileSurface {
         <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 48px 24px; text-align: center; gap: 12px;">
           <div style="font-size: 2rem;">👤</div>
           <div style="color: #f8fafc; font-weight: 700; font-size: 1.05rem;">Profile Not Found</div>
-          <div style="color: #94a3b8; font-size: 0.82rem;">${this.profileData?.error || 'Unable to load profile data.'}</div>
+          <div style="color: #94a3b8; font-size: 0.82rem;">${escapeHtml(this.profileData?.error || 'Unable to load profile data.')}</div>
         </div>
       `;
       return;
@@ -98,45 +96,45 @@ export class SovraProfileSurface {
           <div style="display: flex; align-items: flex-start; gap: 16px;">
             <!-- Avatar -->
             <div style="position: relative; flex-shrink: 0;">
-              ${avatar.startsWith('data:') || avatar.startsWith('http') || avatar.startsWith('/api')
-                ? `<img src="${avatar}" alt="${displayName}" style="width: 64px; height: 64px; border-radius: 50%; object-fit: cover; border: 2px solid #38bdf8; box-shadow: 0 0 16px rgba(56, 189, 248, 0.35);" />`
-                : `<div style="width: 64px; height: 64px; border-radius: 50%; background: ${user.avatarBg || '#6366f1'}; display: flex; align-items: center; justify-content: center; font-size: 1.8rem; border: 2px solid #38bdf8; box-shadow: 0 0 16px rgba(56, 189, 248, 0.35);">${avatar}</div>`}
+              ${sanitizeImageUrl(avatar)
+                ? `<img src="${escapeHtml(sanitizeImageUrl(avatar))}" alt="${escapeHtml(displayName)}" style="width: 64px; height: 64px; border-radius: 50%; object-fit: cover; border: 2px solid #38bdf8; box-shadow: 0 0 16px rgba(56, 189, 248, 0.35);" />`
+                : `<div style="width: 64px; height: 64px; border-radius: 50%; background: ${escapeHtml(user.avatarBg || '#6366f1')}; display: flex; align-items: center; justify-content: center; font-size: 1.8rem; border: 2px solid #38bdf8; box-shadow: 0 0 16px rgba(56, 189, 248, 0.35);">${escapeHtml(avatar)}</div>`}
               <span style="position: absolute; bottom: 0; right: 0; width: 14px; height: 14px; border-radius: 50%; background: #10b981; border: 2px solid #0f172a;" title="Online node"></span>
             </div>
 
             <!-- Names & Bio -->
             <div style="flex: 1; min-width: 0;">
               <div style="display: flex; align-items: center; gap: 8px;">
-                <h2 style="margin: 0; font-size: 1.15rem; font-weight: 700; color: #f8fafc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${displayName}</h2>
+                <h2 style="margin: 0; font-size: 1.15rem; font-weight: 700; color: #f8fafc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(displayName)}</h2>
                 <span style="font-size: 0.7rem; padding: 2px 6px; border-radius: 6px; background: rgba(56, 189, 248, 0.15); color: #38bdf8; font-weight: 600;">VERIFIED</span>
               </div>
-              <div style="font-family: monospace; font-size: 0.8rem; color: #38bdf8; margin-top: 2px;">${handle}</div>
-              <div style="font-size: 0.78rem; color: #cbd5e1; margin-top: 8px; line-height: 1.4;">${bio}</div>
+              <div style="font-family: monospace; font-size: 0.8rem; color: #38bdf8; margin-top: 2px;">${escapeHtml(handle)}</div>
+              <div style="font-size: 0.78rem; color: #cbd5e1; margin-top: 8px; line-height: 1.4;">${escapeHtml(bio)}</div>
             </div>
           </div>
 
           <!-- 2. METRICS ROW -->
           <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 18px; padding-top: 14px; border-top: 1px solid rgba(255,255,255,0.08); text-align: center;">
-            <div style="cursor: pointer;" onclick="document.dispatchEvent(new CustomEvent('sovra-profile-open-rel', { detail: { did: '${user.did}', tab: 'posts' } }))">
+            <div style="cursor: pointer;" onclick="document.dispatchEvent(new CustomEvent('sovra-profile-open-rel', { detail: { did: '${escapeJsAttrArg(user.did)}', tab: 'posts' } }))">
               <div style="font-weight: 700; font-size: 1.05rem; color: #f8fafc;">${stats?.postsCount ?? 0}</div>
               <div style="font-size: 0.7rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em;">Posts</div>
             </div>
-            <div style="cursor: pointer;" onclick="document.dispatchEvent(new CustomEvent('sovra-profile-open-rel', { detail: { did: '${user.did}', tab: 'followers' } }))">
+            <div style="cursor: pointer;" onclick="document.dispatchEvent(new CustomEvent('sovra-profile-open-rel', { detail: { did: '${escapeJsAttrArg(user.did)}', tab: 'followers' } }))">
               <div style="font-weight: 700; font-size: 1.05rem; color: #f8fafc;">${stats?.followersCount ?? 0}</div>
               <div style="font-size: 0.7rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em;">Followers</div>
             </div>
-            <div style="cursor: pointer;" onclick="document.dispatchEvent(new CustomEvent('sovra-profile-open-rel', { detail: { did: '${user.did}', tab: 'following' } }))">
+            <div style="cursor: pointer;" onclick="document.dispatchEvent(new CustomEvent('sovra-profile-open-rel', { detail: { did: '${escapeJsAttrArg(user.did)}', tab: 'following' } }))">
               <div style="font-weight: 700; font-size: 1.05rem; color: #f8fafc;">${stats?.followingCount ?? 0}</div>
               <div style="font-size: 0.7rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em;">Following</div>
             </div>
-            <div style="cursor: pointer;" onclick="document.dispatchEvent(new CustomEvent('sovra-profile-open-rel', { detail: { did: '${user.did}', tab: 'friends' } }))">
+            <div style="cursor: pointer;" onclick="document.dispatchEvent(new CustomEvent('sovra-profile-open-rel', { detail: { did: '${escapeJsAttrArg(user.did)}', tab: 'friends' } }))">
               <div style="font-weight: 700; font-size: 1.05rem; color: #f8fafc;">${stats?.friendsCount ?? 0}</div>
               <div style="font-size: 0.7rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em;">Friends</div>
             </div>
           </div>
 
           ${stats?.mutualFriendsCount && stats.mutualFriendsCount > 0 ? `
-            <div style="margin-top: 10px; font-size: 0.74rem; color: #38bdf8; display: flex; align-items: center; gap: 6px; cursor: pointer;" onclick="document.dispatchEvent(new CustomEvent('sovra-profile-open-rel', { detail: { did: '${user.did}', tab: 'mutual' } }))">
+            <div style="margin-top: 10px; font-size: 0.74rem; color: #38bdf8; display: flex; align-items: center; gap: 6px; cursor: pointer;" onclick="document.dispatchEvent(new CustomEvent('sovra-profile-open-rel', { detail: { did: '${escapeJsAttrArg(user.did)}', tab: 'mutual' } }))">
               <span>👥</span>
               <span>${stats.mutualFriendsCount} mutual friend${stats.mutualFriendsCount === 1 ? '' : 's'}</span>
             </div>
@@ -216,12 +214,12 @@ export class SovraProfileSurface {
         return `<div style="padding: 24px; text-align: center; color: #64748b; font-size: 0.8rem;">No dispatches published yet.</div>`;
       }
       return posts.map(p => `
-        <div class="spatial-option-card" style="cursor: pointer; display: flex; flex-direction: column; gap: 6px; padding: 12px;" onclick="window.openSpatialMediaViewerSurface ? window.openSpatialMediaViewerSurface({ cid: '${p.mediaCid}', type: '${p.postType}' }) : null">
-          <div style="font-size: 0.84rem; color: #f8fafc;">${p.caption || 'Published dispatch'}</div>
+        <div class="spatial-option-card" style="cursor: pointer; display: flex; flex-direction: column; gap: 6px; padding: 12px;" onclick="window.openSpatialMediaViewerSurface ? window.openSpatialMediaViewerSurface({ cid: '${escapeJsAttrArg(p.mediaCid)}', type: '${escapeJsAttrArg(p.postType)}' }) : null">
+          <div style="font-size: 0.84rem; color: #f8fafc;">${escapeHtml(p.caption || 'Published dispatch')}</div>
           <div style="font-size: 0.72rem; color: #94a3b8; display: flex; gap: 12px;">
             <span>❤️ ${p.likesCount || 0}</span>
             <span>💬 ${p.commentsCount || 0}</span>
-            <span>🔖 ${p.visibility || 'public'}</span>
+            <span>🔖 ${escapeHtml(p.visibility || 'public')}</span>
           </div>
         </div>
       `).join('');
@@ -234,8 +232,8 @@ export class SovraProfileSurface {
       return channels.map(c => `
         <div class="spatial-option-card" style="cursor: pointer; display: flex; align-items: center; justify-content: space-between; padding: 12px;">
           <div>
-            <div style="font-weight: 600; color: #f8fafc; font-size: 0.86rem;">📢 ${c.name}</div>
-            <div style="font-size: 0.74rem; color: #38bdf8;">${c.handle} • ${c.count || 0} subscribers</div>
+            <div style="font-weight: 600; color: #f8fafc; font-size: 0.86rem;">📢 ${escapeHtml(c.name)}</div>
+            <div style="font-size: 0.74rem; color: #38bdf8;">${escapeHtml(c.handle)} • ${c.count || 0} subscribers</div>
           </div>
           <span style="color: #64748b;">›</span>
         </div>
@@ -249,8 +247,8 @@ export class SovraProfileSurface {
       return pages.map(pg => `
         <div class="spatial-option-card" style="cursor: pointer; display: flex; align-items: center; justify-content: space-between; padding: 12px;">
           <div>
-            <div style="font-weight: 600; color: #f8fafc; font-size: 0.86rem;">📄 ${pg.name}</div>
-            <div style="font-size: 0.74rem; color: #10b981;">${pg.handle} • ${pg.count || 0} followers</div>
+            <div style="font-weight: 600; color: #f8fafc; font-size: 0.86rem;">📄 ${escapeHtml(pg.name)}</div>
+            <div style="font-size: 0.74rem; color: #10b981;">${escapeHtml(pg.handle)} • ${pg.count || 0} followers</div>
           </div>
           <span style="color: #64748b;">›</span>
         </div>
@@ -264,7 +262,7 @@ export class SovraProfileSurface {
       return groups.map(g => `
         <div class="spatial-option-card" style="cursor: pointer; display: flex; align-items: center; justify-content: space-between; padding: 12px;">
           <div>
-            <div style="font-weight: 600; color: #f8fafc; font-size: 0.86rem;">👥 ${g.name}</div>
+            <div style="font-weight: 600; color: #f8fafc; font-size: 0.86rem;">👥 ${escapeHtml(g.name)}</div>
             <div style="font-size: 0.74rem; color: #c084fc;">${g.privacy === 'private' ? '🔒 Private' : '🌐 Public'} • ${g.memberCount || 0} members</div>
           </div>
           <span style="color: #64748b;">›</span>
@@ -297,10 +295,10 @@ export class SovraProfileSurface {
     this.container.querySelector('#btnToggleFollow')?.addEventListener('click', async () => {
       const isFollowing = this.profileData?.relationship?.isFollowing;
       const endpoint = isFollowing ? '/api/social/unfollow' : '/api/social/follow';
-      const token = typeof localStorage !== 'undefined' ? localStorage.getItem('sovra_session_token') : null;
       await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        credentials: 'same-origin',
+        headers: buildIdentityHeaders(true),
         body: JSON.stringify({ targetDid: user.did }),
       });
       await this.fetchProfile();
@@ -310,27 +308,29 @@ export class SovraProfileSurface {
     // Friend Action
     this.container.querySelector('#btnFriendAction')?.addEventListener('click', async () => {
       const status = this.profileData?.relationship?.friendshipStatus;
-      const token = typeof localStorage !== 'undefined' ? localStorage.getItem('sovra_session_token') : null;
 
       if (status === 'none') {
         // Send request
         await fetch('/api/friends/request', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+          credentials: 'same-origin',
+          headers: buildIdentityHeaders(true),
           body: JSON.stringify({ toDid: user.did }),
         });
       } else if (status === 'pending_received') {
         // Accept request
         await fetch('/api/friends/respond', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+          credentials: 'same-origin',
+          headers: buildIdentityHeaders(true),
           body: JSON.stringify({ fromDid: user.did, status: 'accept' }),
         });
       } else if (status === 'accepted') {
         // Remove friendship
         await fetch('/api/friends/remove', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+          credentials: 'same-origin',
+          headers: buildIdentityHeaders(true),
           body: JSON.stringify({ targetDid: user.did }),
         });
       }
@@ -351,10 +351,10 @@ export class SovraProfileSurface {
     this.container.querySelector('#btnBlockAction')?.addEventListener('click', async () => {
       const isBlocked = this.profileData?.relationship?.isBlocked;
       const endpoint = isBlocked ? '/api/social/unblock' : '/api/social/block';
-      const token = typeof localStorage !== 'undefined' ? localStorage.getItem('sovra_session_token') : null;
       await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        credentials: 'same-origin',
+        headers: buildIdentityHeaders(true),
         body: JSON.stringify({ targetDid: user.did, isUnblock: isBlocked }),
       });
       await this.fetchProfile();

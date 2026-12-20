@@ -50,6 +50,8 @@ describe('🚀 Sovra Production-Grade Hardening E2E Test Suite', () => {
 
   describe('Milestone 3: SQLite Communities & Channels Persistence', () => {
     let testCommId = '';
+    let authToken = '';
+    let memberDid = '';
 
     it('GET /api/communities/list returns active communities from SQLite', async () => {
       const res = await fetch(`${BASE_URL}/api/communities/list`);
@@ -58,12 +60,31 @@ describe('🚀 Sovra Production-Grade Hardening E2E Test Suite', () => {
       expect(data.ok).toBe(true);
       expect(Array.isArray(data.communities)).toBe(true);
       expect(data.communities.length).toBeGreaterThan(0);
-    });
 
-    it('POST /api/communities/create creates a new community in SQLite', async () => {
-      const res = await fetch(`${BASE_URL}/api/communities/create`, {
+      const regRes = await fetch(`${BASE_URL}/api/user/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ handle: '@comm_e2e_' + Date.now(), name: 'Community Tester' }),
+      });
+      const regData = await regRes.json();
+      authToken = regData.sessionToken;
+      memberDid = regData.user.did;
+    });
+
+    it('POST /api/communities/create rejects unauth (401) and creates a new community in SQLite with auth', async () => {
+      const unauthRes = await fetch(`${BASE_URL}/api/communities/create`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Unauth Guild' }),
+      });
+      expect(unauthRes.status).toBe(401);
+
+      const res = await fetch(`${BASE_URL}/api/communities/create`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
         body: JSON.stringify({
           name: 'Vitest E2E Test Guild',
           description: 'Testing SQLite community persistence',
@@ -80,12 +101,22 @@ describe('🚀 Sovra Production-Grade Hardening E2E Test Suite', () => {
 
     it('POST /api/communities/join joins a community and updates membership in SQLite', async () => {
       expect(testCommId).toBeTruthy();
-      const res = await fetch(`${BASE_URL}/api/communities/join`, {
+      const unauthJoin = await fetch(`${BASE_URL}/api/communities/join`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ communityId: testCommId, memberDid }),
+      });
+      expect(unauthJoin.status).toBe(401);
+
+      const res = await fetch(`${BASE_URL}/api/communities/join`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
         body: JSON.stringify({
           communityId: testCommId,
-          memberDid: 'did:sovra:tester_alpha'
+          memberDid,
         })
       });
       expect(res.status).toBe(200);

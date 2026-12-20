@@ -127,6 +127,7 @@ type SocketRequest struct {
 	Vote      *Vote     `json:"vote,omitempty"`
 	Proposal  *Proposal `json:"proposal,omitempty"`
 	DataHex   string    `json:"data,omitempty"`
+	AuthToken string    `json:"auth_token,omitempty"`
 }
 
 type SocketResponse struct {

@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import crypto from 'node:crypto';
 import {
   DoubleRatchetChatEngine,
   computeSafetyNumbers,
@@ -6,12 +7,22 @@ import {
   TreeKemGroupEngine,
 } from '../src/chat-engine.js';
 
+function createConfiguredEngine(localDid: string, peerDid: string, sharedRoot?: Uint8Array) {
+  const secret = sharedRoot ?? new Uint8Array(crypto.randomBytes(32));
+  const engine = new DoubleRatchetChatEngine(localDid);
+  engine.getOrCreateRatchetSession(peerDid, secret);
+  return { engine, sharedRoot: secret };
+}
+
 describe('DoubleRatchetChatEngine', () => {
   const aliceDid = 'did:sovra:alice123';
   const bobDid = 'did:sovra:bob456';
 
-  it('initializes ratchet session with root and symmetric chain keys', () => {
-    const engine = new DoubleRatchetChatEngine(aliceDid);
+  it('rejects deterministic public-DID key derivation and initializes ratchet session with explicit 32-byte sharedRootSecret', () => {
+    const bareEngine = new DoubleRatchetChatEngine(aliceDid);
+    expect(() => bareEngine.getOrCreateRatchetSession(bobDid)).toThrow(/sharedRootSecret/i);
+
+    const { engine } = createConfiguredEngine(aliceDid, bobDid);
     const session = engine.getOrCreateRatchetSession(bobDid);
 
     expect(session.rootKeyHex).toBeDefined();
@@ -21,7 +32,7 @@ describe('DoubleRatchetChatEngine', () => {
   });
 
   it('advances symmetric ratchet chain with each dispatched message', () => {
-    const engine = new DoubleRatchetChatEngine(aliceDid);
+    const { engine } = createConfiguredEngine(aliceDid, bobDid);
     const step1 = engine.advanceSenderRatchet(bobDid);
     const step2 = engine.advanceSenderRatchet(bobDid);
 
@@ -31,7 +42,7 @@ describe('DoubleRatchetChatEngine', () => {
   });
 
   it('sends text message with initial state "sent" (single grey check)', () => {
-    const engine = new DoubleRatchetChatEngine(aliceDid);
+    const { engine } = createConfiguredEngine(aliceDid, bobDid);
     const msg = engine.sendTextMessage(bobDid, 'Hello Bob! Sovereign E2EE chat.');
 
     expect(msg.senderDid).toBe(aliceDid);
@@ -46,7 +57,7 @@ describe('DoubleRatchetChatEngine', () => {
   });
 
   it('supports voice note message with audio duration and waveform amplitude bars', () => {
-    const engine = new DoubleRatchetChatEngine(aliceDid);
+    const { engine } = createConfiguredEngine(aliceDid, bobDid);
     const waveform = [10, 45, 90, 75, 30, 85, 60, 40, 100, 20];
     const voiceMsg = engine.sendVoiceNote(bobDid, 5.4, waveform);
 
@@ -57,7 +68,7 @@ describe('DoubleRatchetChatEngine', () => {
   });
 
   it('updates delivery receipt monotonically from sent -> delivered -> read', () => {
-    const engine = new DoubleRatchetChatEngine(aliceDid);
+    const { engine } = createConfiguredEngine(aliceDid, bobDid);
     const msg = engine.sendTextMessage(bobDid, 'Verifying tick lifecycle');
 
     expect(msg.state).toBe('sent');
@@ -81,7 +92,7 @@ describe('DoubleRatchetChatEngine', () => {
   });
 
   it('marks all incoming unread messages as read', () => {
-    const engine = new DoubleRatchetChatEngine(aliceDid);
+    const { engine } = createConfiguredEngine(aliceDid, bobDid);
     engine.receiveIncomingMessage(bobDid, 'Hey Alice!', 'Bob');
     engine.receiveIncomingMessage(bobDid, 'Are you there?', 'Bob');
 
@@ -97,7 +108,7 @@ describe('DoubleRatchetChatEngine', () => {
   });
 
   it('supports disappearing messages with expiration timers and automated purge', () => {
-    const engine = new DoubleRatchetChatEngine(aliceDid);
+    const { engine } = createConfiguredEngine(aliceDid, bobDid);
     // Enable 5 second disappearing timer
     engine.setDisappearingTimer(bobDid, 5);
     expect(engine.getDisappearingTimer(bobDid)).toBe(5);
@@ -127,7 +138,8 @@ describe('DoubleRatchetChatEngine', () => {
   });
 
   it('computes 60-digit safety numbers formatted in 12 blocks of 5 digits', () => {
-    const engine = new DoubleRatchetChatEngine(aliceDid);
+    const shared = new Uint8Array(crypto.randomBytes(32));
+    const { engine } = createConfiguredEngine(aliceDid, bobDid, shared);
     const numbers = engine.getSafetyNumbers(bobDid);
 
     expect(numbers.formattedNumbers).toBeDefined();
@@ -138,17 +150,15 @@ describe('DoubleRatchetChatEngine', () => {
       expect(/^\d{5}$/.test(b)).toBe(true);
     }
 
-    // Both parties compute identical safety numbers irrespective of who called
-    const engineBob = new DoubleRatchetChatEngine(bobDid);
-    const sessionAlice = engine.getOrCreateRatchetSession(bobDid);
-    // Shared root key
-    const numbersBob = computeSafetyNumbers(bobDid, aliceDid, sessionAlice.rootKeyHex);
+    // Both parties with matching X25519 shared secret compute identical safety numbers
+    const { engine: engineBob } = createConfiguredEngine(bobDid, aliceDid, shared);
+    const numbersBob = engineBob.getSafetyNumbers(aliceDid);
     expect(numbersBob.formattedNumbers).toBe(numbers.formattedNumbers);
     expect(numbersBob.qrPayload).toBe(numbers.qrPayload);
   });
 
   it('handles emoji reactions on messages', () => {
-    const engine = new DoubleRatchetChatEngine(aliceDid);
+    const { engine } = createConfiguredEngine(aliceDid, bobDid);
     const msg = engine.sendTextMessage(bobDid, 'Check this new P2P spec');
 
     // Bob reacts with ❤️

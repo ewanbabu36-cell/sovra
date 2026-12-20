@@ -29,6 +29,7 @@ import {
   searchGlobal,
   followUser,
   unfollowUser,
+  fetchUserProfile,
   type GlobalSearchResult,
   type GlobalSearchUser,
 } from '../services/api.js';
@@ -833,6 +834,7 @@ export function FeedScreen(): React.JSX.Element {
   const [newPersonaBio, setNewPersonaBio] = useState<string>('');
   const [checkoutItem, setCheckoutItem] = useState<CheckoutItemPayload | null>(null);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState<boolean>(false);
+  const [walletBalanceSov, setWalletBalanceSov] = useState<number>(0);
 
   const handleCreatePersona = () => {
     const rawHandle = newPersonaHandle.trim().replace(/^@/, '');
@@ -960,11 +962,15 @@ export function FeedScreen(): React.JSX.Element {
               .catch(() => fetchFeedPosts())
           : fetchFeedPosts();
 
-      const [storiesData, postsData] = await Promise.allSettled([
+      const [storiesData, postsData, profileData] = await Promise.allSettled([
         fetchStoriesSwarm().catch(() => fetchStories()),
         postsPromise,
+        fetchUserProfile().catch(() => null),
       ]);
 
+      if (profileData.status === 'fulfilled' && profileData.value && typeof profileData.value.balanceSov === 'number') {
+        setWalletBalanceSov(Number(profileData.value.balanceSov));
+      }
       if (storiesData.status === 'fulfilled' && storiesData.value.length > 0) {
         setStories(storiesData.value);
       }
@@ -1563,9 +1569,9 @@ export function FeedScreen(): React.JSX.Element {
 
       {/* Top Sovereign Node & Wallet Hero Anchor Card */}
       <SovereignHeroAnchorCard
-        balance="450.50 SOV"
-        peerCount={7}
-        rttMs={12}
+        balance={`${walletBalanceSov.toFixed(2)} SOV`}
+        peerCount={0}
+        rttMs={0}
         onSendSov={() => showToast('Opening P2P Transfer Drawer...')}
         onScanQr={() => showToast('Activating Peer DID Camera Scanner...')}
         onGoLive={() => showToast('Initializing Instant P2P Live Broadcast Swarm...')}
@@ -3426,7 +3432,7 @@ export function FeedScreen(): React.JSX.Element {
       <SovereignCheckoutModal
         isOpen={isCheckoutOpen}
         item={checkoutItem}
-        userBalanceSov={450.5}
+        userBalanceSov={walletBalanceSov}
         onClose={() => {
           setIsCheckoutOpen(false);
           setCheckoutItem(null);

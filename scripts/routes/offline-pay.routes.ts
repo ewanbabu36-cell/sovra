@@ -10,13 +10,7 @@ export interface OfflinePayRouteContext {
   enforceAuth?: (req: http.IncomingMessage, res: http.ServerResponse, bodyObj?: Record<string, any>) => AuthenticatedPrincipal | null;
 }
 
-function resolveSenderPubKeyBytes(did: string, userRecord?: any, explicitPubKey?: string): Uint8Array | null {
-  if (explicitPubKey) {
-    try {
-      const clean = String(explicitPubKey).replace(/^0x/, '');
-      if (clean.length === 64) return hexToBytes(clean);
-    } catch {}
-  }
+function resolveSenderPubKeyBytes(did: string, userRecord?: any): Uint8Array | null {
   if (typeof did === 'string' && did.startsWith('did:key:z')) {
     try {
       if (isValidEd25519DidKey(did)) return decodeEd25519DidKey(did);
@@ -59,14 +53,10 @@ function authenticateBearerPrincipal(req: http.IncomingMessage, ctx?: OfflinePay
   return null;
 }
 
-function sendJson(res: http.ServerResponse, statusCode: number, data: any) {
-  res.writeHead(statusCode, {
-    'Content-Type': 'application/json',
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Sovra-DID, X-Sovra-Signature',
-  });
-  res.end(JSON.stringify(data));
+import { sendSecureJson, handleSecureOptionsPreflight } from './route-security.ts';
+
+function sendJson(res: http.ServerResponse, statusCode: number, data: any, req?: http.IncomingMessage) {
+  sendSecureJson(res, statusCode, data, req);
 }
 
 function parseJsonBody(req: http.IncomingMessage, maxBytes = 2 * 1024 * 1024): Promise<any> {
@@ -112,13 +102,7 @@ export async function handleOfflinePayRoutes(
   }
 
   if (method === 'OPTIONS') {
-    res.writeHead(200, {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Sovra-DID, X-Sovra-Signature',
-    });
-    res.end();
-    return true;
+    return handleSecureOptionsPreflight(req, res);
   }
 
   // 1. POST /api/wallet/offline/generate-voucher - Generates authenticated & Ed25519-signed offline voucher
@@ -173,7 +157,7 @@ export async function handleOfflinePayRoutes(
       }
 
       const cleanSig = signature.replace(/^0x/, '');
-      const senderPub = resolveSenderPubKeyBytes(senderDid, sender, body.publicKey || body.signerPublicKey);
+      const senderPub = resolveSenderPubKeyBytes(senderDid, sender);
       let sigVerified = false;
       if (senderPub && /^[0-9a-fA-F]{128}$/.test(cleanSig)) {
         try {
@@ -237,25 +221,19 @@ export async function handleOfflinePayRoutes(
         return true;
       }
 
-      // Header spoofing check first (preserves explicit 403 Forbidden assertion on mismatch)
-      const xDid = (req.headers?.['x-sovra-did'] || req.headers?.['did']) as string;
-      if (xDid && xDid.trim() !== claimantDid) {
-        sendJson(res, 403, { ok: false, error: 'Forbidden: Cannot claim voucher on behalf of another sovereign DID' });
-        return true;
-      }
-
       const principal = ctx?.enforceAuth
         ? ctx.enforceAuth(req, res)
         : authenticateBearerPrincipal(req, ctx);
       if (!principal) {
         if (!ctx?.enforceAuth) {
-          sendJson(res, 401, { ok: false, error: 'Unauthorized: Valid session authentication required to claim offline vouchers' });
+          sendJson(res, 401, { ok: false, error: 'Unauthorized: Valid session authentication required to claim offline vouchers' }, req);
         }
         return true;
       }
 
-      if (principal.did !== claimantDid) {
-        sendJson(res, 403, { ok: false, error: 'Forbidden: Cannot claim voucher on behalf of another sovereign DID' });
+      const xDid = (req.headers?.['x-sovra-did'] || req.headers?.['did']) as string;
+      if ((xDid && xDid.trim() !== principal.did) || principal.did !== claimantDid) {
+        sendJson(res, 403, { ok: false, error: 'Forbidden: Cannot claim voucher on behalf of another sovereign DID' }, req);
         return true;
       }
 
@@ -278,34 +256,35 @@ export async function handleOfflinePayRoutes(
     }
   }
 
-  // 3. GET /api/wallet/offline/vouchers - List offline vouchers (Privacy & Anti-Frontrunning Gated)
+  // 3. GET /api/wallet/offline/vouchers - List offline vouchers (Authenticated Owner / Admin Only)
   if (method === 'GET' && (url === '/api/wallet/offline/vouchers' || url.startsWith('/api/wallet/offline/vouchers?'))) {
     const parsedUrl = new URL(url, 'http://localhost');
     const did = parsedUrl.searchParams.get('did') || undefined;
 
-    const authHeader = req.headers.authorization;
-    const xDid = (req.headers['x-sovra-did'] || req.headers['did']) as string;
-    let callerDid: string | null = null;
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      const token = authHeader.substring(7).trim();
-      const user = sovraDb.findUserBySessionToken(token);
-      if (user) callerDid = user.did;
-    } else if (xDid) {
-      callerDid = xDid.trim();
-    }
-
-    if (callerDid && did && callerDid !== did && callerDid !== 'did:sovra:admin') {
-      sendJson(res, 403, { ok: false, error: 'Forbidden: Cannot view offline vouchers for another identity' });
+    const principal = ctx?.enforceAuth
+      ? ctx.enforceAuth(req, res)
+      : authenticateBearerPrincipal(req, ctx);
+    if (!principal) {
+      if (!ctx?.enforceAuth) {
+        sendJson(res, 401, { ok: false, error: 'Unauthorized: Valid session authentication required to list offline vouchers' }, req);
+      }
       return true;
     }
 
-    const effectiveDid = did || callerDid;
+    const role = String((principal as any).role || '').toUpperCase();
+    const isAdmin = role === 'ADMIN' || role === 'SUPER_ADMIN';
+    if (did && principal.did !== did && !isAdmin) {
+      sendJson(res, 403, { ok: false, error: 'Forbidden: Cannot view offline vouchers for another identity' }, req);
+      return true;
+    }
+
+    const effectiveDid = did || principal.did;
     const vouchers = sovraDb.getOfflinePaymentVouchers(effectiveDid);
     sendJson(res, 200, {
       ok: true,
       count: vouchers.length,
       vouchers,
-    });
+    }, req);
     return true;
   }
 

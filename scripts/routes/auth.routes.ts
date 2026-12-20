@@ -8,6 +8,7 @@
  */
 
 import http from 'node:http';
+import { logger } from './observability.ts';
 import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
@@ -74,7 +75,50 @@ function defaultValidateMediaMagicBytes(buffer: Buffer, declaredMime?: string): 
     return { valid: true, detectedMime: 'image/webp' };
   }
   if (hex4.startsWith('1a45dfa3')) return { valid: true, detectedMime: 'video/webm' };
-  return { valid: true, detectedMime: declaredMime || 'application/octet-stream' };
+  if (buffer.length >= 12 && buffer.subarray(4, 8).toString('ascii') === 'ftyp') {
+    const brand = buffer.subarray(8, 12).toString('ascii').toLowerCase();
+    if (brand.startsWith('qt')) return { valid: true, detectedMime: 'video/quicktime' };
+    return { valid: true, detectedMime: 'video/mp4' };
+  }
+  if (hex4 === '25504446') return { valid: true, detectedMime: 'application/pdf' };
+  return { valid: false, error: `Unsupported or unrecognized media signature (declared: ${declaredMime || 'unknown'})` };
+}
+
+function isHttpsOrProd(req: http.IncomingMessage): boolean {
+  return Boolean((req.socket as any)?.encrypted || req.headers['x-forwarded-proto'] === 'https' || process.env.NODE_ENV === 'production');
+}
+
+function buildCsrfSetCookie(isSecure: boolean, maxAgeSeconds: number = 2592000): string {
+  const token = crypto.randomBytes(32).toString('hex');
+  return `sovra_csrf=${token}; Path=/; SameSite=Strict; Max-Age=${maxAgeSeconds}${isSecure ? '; Secure' : ''}`;
+}
+
+function buildSessionSetCookies(
+  sessionToken: string,
+  isSecure: boolean,
+  refreshToken?: string,
+  maxAgeSeconds: number = 2592000,
+): string[] {
+  const sec = isSecure ? '; Secure' : '';
+  const cookies = [
+    `sovra_session_token=${encodeURIComponent(sessionToken)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSeconds}${sec}`,
+    `sovra_session=${encodeURIComponent(sessionToken)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSeconds}${sec}`,
+  ];
+  if (typeof refreshToken === 'string') {
+    cookies.push(`sovra_refresh_token=${encodeURIComponent(refreshToken)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSeconds}${sec}`);
+  }
+  cookies.push(buildCsrfSetCookie(isSecure, maxAgeSeconds));
+  return cookies;
+}
+
+function buildClearSessionCookies(isSecure: boolean): string[] {
+  const sec = isSecure ? '; Secure' : '';
+  return [
+    `sovra_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${sec}`,
+    `sovra_session_token=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${sec}`,
+    `sovra_refresh_token=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${sec}`,
+    `sovra_csrf=; Path=/; SameSite=Strict; Max-Age=0${sec}`,
+  ];
 }
 
 /**
@@ -197,10 +241,14 @@ export async function handleAuthRoutes(ctx: AuthRouteContext): Promise<boolean> 
         return true;
       }
 
-      if (sovraDb.findUserByHandle(handle)) {
-        res.writeHead(409, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: `Handle ${handle} is already taken by another peer. Please choose a different handle.` }));
-        return true;
+      // SEC-006: Block reserved privileged DID prefixes on public self-registration
+      if (parsed.did) {
+        const lowerDid = String(parsed.did).trim().toLowerCase();
+        if (/^did:sovra:(admin|system|root|treasury|protocol|network_treasury)([:_-]|$)/.test(lowerDid)) {
+          res.writeHead(403, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: 'Forbidden: Reserved privileged DID prefix cannot be self-registered' }));
+          return true;
+        }
       }
 
       const did = parsed.did && (String(parsed.did).startsWith('did:key:') || String(parsed.did).startsWith('did:sovra:'))
@@ -215,14 +263,25 @@ export async function handleAuthRoutes(ctx: AuthRouteContext): Promise<boolean> 
       const displayName = String(parsed.name || parsed.displayName || handle.replace('@', '')).trim();
       const securityPin = parsed.securityPin ? String(parsed.securityPin).trim() : (parsed.pin ? String(parsed.pin).trim() : undefined);
 
-      // Enforce Cosmos PBFT hard monetary policy: cap registration grants within 100M SOV lifetime limit
-      // GAP-P0-02: Zero unbacked balance creation. Default registration grant is strictly 0.0 SOV.
-      const requestedGrant = typeof parsed.balanceSov === 'number' ? parsed.balanceSov : 0.0;
-      const currentSupply = typeof sovraDb.getTotalSovSupply === 'function' ? sovraDb.getTotalSovSupply() : null;
-      const remainingCap = currentSupply ? currentSupply.remainingMintableSov : 100_000_000;
-      const verifiedGrant = Math.max(0, Math.min(requestedGrant, remainingCap));
+      // Zero-Trust Monetary Policy (VULN-P0-02): Reject client-supplied registration balance grants.
+      // New accounts strictly start with 0.0 SOV; balances may only increase through verified ledger transfers, deposits, or guarded faucet claims.
+      if (parsed.balanceSov !== undefined && Number(parsed.balanceSov) !== 0) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Forbidden: Self-assigned registration balance is prohibited' }));
+        return true;
+      }
+      if (process.env.SOVRA_REQUIRE_EXPLICIT_CONSENT === 'true' && parsed.acceptTerms !== true) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Explicit Terms & Privacy policy acceptance (acceptTerms: true) is required' }));
+        return true;
+      }
+      const verifiedGrant = 0.0;
+      const consentTermsVersion = String(parsed.termsVersion || '2026-12-01').slice(0, 32);
+      const consentPrivacyVersion = String(parsed.privacyVersion || '2026-12-01').slice(0, 32);
+      const consentAcceptedAt = Date.now();
+      const ipHash = crypto.createHash('sha256').update(regIp).digest('hex');
 
-      const regResult = sovraDb.registerUser({
+      const regResult = await sovraDb.registerUserAsync({
         did,
         handle,
         displayName: displayName || 'Sovereign Peer',
@@ -235,6 +294,12 @@ export async function handleAuthRoutes(ctx: AuthRouteContext): Promise<boolean> 
         sessionToken,
         securityPin,
         balanceSov: verifiedGrant,
+        consent: {
+          termsVersion: consentTermsVersion,
+          privacyVersion: consentPrivacyVersion,
+          acceptedAt: consentAcceptedAt,
+          ipHash,
+        },
       });
 
       if (!regResult.ok) {
@@ -244,18 +309,32 @@ export async function handleAuthRoutes(ctx: AuthRouteContext): Promise<boolean> 
       }
 
       const user = regResult.user;
-      const isSecureReg = Boolean((req.socket as any)?.encrypted || req.headers['x-forwarded-proto'] === 'https' || process.env.NODE_ENV === 'production');
+      try {
+        const store = sovraDb.getSovraStore();
+        if (store.isPostgresEnabled()) {
+          await store.upsertUserAtomic({
+            did: user.did,
+            handle: user.handle,
+            displayName: user.displayName,
+            balanceSov: Number(user.balanceSov || 0),
+            role: user.role || 'citizen',
+          });
+          await store.saveUserSessionAtomic({ token: user.sessionToken, userDid: user.did });
+        }
+      } catch {}
+      const isSecureReg = isHttpsOrProd(req);
       res.writeHead(200, {
         'Content-Type': 'application/json',
-        'Set-Cookie': [
-          `sovra_session=${encodeURIComponent(user.sessionToken)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${isSecureReg ? '; Secure' : ''}`,
-          `sovra_session_token=${encodeURIComponent(user.sessionToken)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${isSecureReg ? '; Secure' : ''}`,
-          `sovra_refresh_token=${encodeURIComponent(regResult.refreshToken || '')}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${isSecureReg ? '; Secure' : ''}`,
-        ],
+        'Set-Cookie': buildSessionSetCookies(user.sessionToken, isSecureReg, regResult.refreshToken || ''),
       });
       res.end(JSON.stringify({
         ok: true,
         user: toPublicUserDTO(user),
+        consent: {
+          termsVersion: consentTermsVersion,
+          privacyVersion: consentPrivacyVersion,
+          acceptedAt: consentAcceptedAt,
+        },
         sessionToken: user.sessionToken,
         token: user.sessionToken,
         refreshToken: regResult.refreshToken,
@@ -292,10 +371,15 @@ export async function handleAuthRoutes(ctx: AuthRouteContext): Promise<boolean> 
       const pin = parsed.securityPin ? String(parsed.securityPin).trim() : (parsed.pin ? String(parsed.pin).trim() : undefined);
       const totpCode = parsed.totpCode ? String(parsed.totpCode).trim() : undefined;
 
+      if (parsed.bypassPin === true) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Security policy violation: PIN bypass is prohibited' }));
+        return true;
+      }
+
       const loginRes = sovraDb.loginUser(identifier, deviceName, clientIp, req.headers['user-agent'] as string, {
         pin,
         totpCode,
-        bypassPin: parsed.bypassPin === true,
       });
 
       if (!loginRes.ok || !loginRes.user) {
@@ -310,14 +394,10 @@ export async function handleAuthRoutes(ctx: AuthRouteContext): Promise<boolean> 
         return true;
       }
 
-      const isSecureLogin = Boolean((req.socket as any)?.encrypted || req.headers['x-forwarded-proto'] === 'https' || process.env.NODE_ENV === 'production');
+      const isSecureLogin = isHttpsOrProd(req);
       res.writeHead(200, {
         'Content-Type': 'application/json',
-        'Set-Cookie': [
-          `sovra_session_token=${encodeURIComponent(loginRes.sessionToken)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${isSecureLogin ? '; Secure' : ''}`,
-          `sovra_session=${encodeURIComponent(loginRes.sessionToken)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${isSecureLogin ? '; Secure' : ''}`,
-          `sovra_refresh_token=${encodeURIComponent((loginRes as any).refreshToken || '')}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${isSecureLogin ? '; Secure' : ''}`,
-        ],
+        'Set-Cookie': buildSessionSetCookies(loginRes.sessionToken, isSecureLogin, (loginRes as any).refreshToken || ''),
       });
       res.end(JSON.stringify({
         ok: true,
@@ -377,14 +457,10 @@ export async function handleAuthRoutes(ctx: AuthRouteContext): Promise<boolean> 
         return true;
       }
 
-      const isSecure = Boolean((req.socket as any)?.encrypted || req.headers['x-forwarded-proto'] === 'https' || process.env.NODE_ENV === 'production');
+      const isSecure = isHttpsOrProd(req);
       res.writeHead(200, {
         'Content-Type': 'application/json',
-        'Set-Cookie': [
-          `sovra_session_token=${encodeURIComponent(rotateRes.sessionToken!)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${isSecure ? '; Secure' : ''}`,
-          `sovra_session=${encodeURIComponent(rotateRes.sessionToken!)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${isSecure ? '; Secure' : ''}`,
-          `sovra_refresh_token=${encodeURIComponent(rotateRes.refreshToken!)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${isSecure ? '; Secure' : ''}`,
-        ],
+        'Set-Cookie': buildSessionSetCookies(rotateRes.sessionToken!, isSecure, rotateRes.refreshToken!),
       });
       res.end(JSON.stringify({
         ok: true,
@@ -400,13 +476,18 @@ export async function handleAuthRoutes(ctx: AuthRouteContext): Promise<boolean> 
     return true;
   }
 
-  // 4. WebAuthn Registration Options (Supports 1-Tap Anonymous Registration or Authenticated User)
+  // 4. WebAuthn Registration Options (Authenticated linking or brand-new handle only)
   if (url.pathname === '/api/auth/webauthn/register-options' && req.method === 'GET') {
     const principal = resolvePrincipal(req);
     let user = principal ? sovraDb.findUserByDid(principal.did) : undefined;
     const handleParam = url.searchParams.get('handle') || url.searchParams.get('identifier');
     if (!user && handleParam) {
-      user = sovraDb.findUserByHandle(handleParam) || sovraDb.findUserByDid(handleParam);
+      const existing = sovraDb.findUserByHandle(handleParam) || sovraDb.findUserByDid(handleParam);
+      if (existing) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Unauthorized: Authentication required to link WebAuthn passkey to an existing account' }));
+        return true;
+      }
     }
     const host = (req.headers.host || 'localhost').split(':')[0];
     const options = generateRegistrationOptions(user, host);
@@ -415,7 +496,7 @@ export async function handleAuthRoutes(ctx: AuthRouteContext): Promise<boolean> 
     return true;
   }
 
-  // 5. WebAuthn Registration Verify (Supports 1-Tap Account Creation & Instant Session)
+  // 5. WebAuthn Registration Verify (Requires session when linking to existing account)
   if (url.pathname === '/api/auth/webauthn/register-verify' && req.method === 'POST') {
     const { body, ok } = await readBoundedBody(req, res, 64 * 1024);
     if (!ok) return true;
@@ -423,12 +504,37 @@ export async function handleAuthRoutes(ctx: AuthRouteContext): Promise<boolean> 
       const parsed = JSON.parse(body || '{}');
       const principal = resolvePrincipal(req, parsed);
       let user = principal ? sovraDb.findUserByDid(principal.did) : undefined;
-      if (!user && parsed.identifier) {
-        user = sovraDb.findUserByHandle(parsed.identifier) || sovraDb.findUserByDid(parsed.identifier);
+      if (!principal) {
+        const claimedIdentifier = parsed.identifier || parsed.did || parsed.handle;
+        if (claimedIdentifier) {
+          const existingTarget = sovraDb.findUserByDid(String(claimedIdentifier)) || sovraDb.findUserByHandle(String(claimedIdentifier));
+          if (existingTarget) {
+            res.writeHead(401, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: 'Unauthorized: Active session required to register a passkey on an existing account' }));
+            return true;
+          }
+        }
       }
-      
-      const host = (req.headers.host || 'localhost').split(':')[0];
-      const verifyRes = verifyRegistrationResponse(parsed, host);
+
+      // SEC-013: Prefer explicitly configured WebAuthn RP ID over untrusted Host header
+      const configuredRpId = process.env.SOVRA_RP_ID?.trim().toLowerCase();
+      const allowedRpIds = (process.env.SOVRA_ALLOWED_RP_IDS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+      const rawHost = String(req.headers.host || '').split(':')[0].trim().toLowerCase();
+      let host = configuredRpId || '';
+      if (!host) {
+        if (allowedRpIds.includes(rawHost)) {
+          host = rawHost;
+        } else if (process.env.NODE_ENV !== 'production' && (rawHost === 'localhost' || rawHost === '127.0.0.1' || !rawHost)) {
+          host = rawHost || 'localhost';
+        } else {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: 'WebAuthn RP ID is not configured or host is not allowed' }));
+          return true;
+        }
+      }
+      const verifyRes = verifyRegistrationResponse(parsed, host, {
+        ...(principal?.did ? { expectedDid: principal.did } : {}),
+      });
       if (!verifyRes.ok || !verifyRes.credential) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: verifyRes.error || 'Biometric verification failed' }));
@@ -440,7 +546,12 @@ export async function handleAuthRoutes(ctx: AuthRouteContext): Promise<boolean> 
         isNewUser = true;
         const autoHex = crypto.randomBytes(2).toString('hex').toLowerCase();
         const autoHandle = parsed.handle || `@sovra_${autoHex}`;
-        const autoDid = parsed.did || `did:key:z6Mko${crypto.randomBytes(16).toString('hex')}`;
+        const autoDid = verifyRes.challengeDid || parsed.did || `did:key:z6Mko${crypto.randomBytes(16).toString('hex')}`;
+        if (sovraDb.findUserByDid(autoDid) || sovraDb.findUserByHandle(autoHandle)) {
+          res.writeHead(409, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: 'Conflict: Account identifier already exists' }));
+          return true;
+        }
         const cleanName = autoHandle.replace(/^@/, '');
         user = sovraDb.createUser({
           did: autoDid,
@@ -451,7 +562,7 @@ export async function handleAuthRoutes(ctx: AuthRouteContext): Promise<boolean> 
           avatar: '⚡',
           avatarBg: '#6366f1',
           role: 'peer',
-          balanceSov: 5.0,
+          balanceSov: 0.0,
           sessionToken: 'stk_' + crypto.randomBytes(24).toString('hex'),
           webauthnCredentials: [verifyRes.credential],
         });
@@ -461,15 +572,17 @@ export async function handleAuthRoutes(ctx: AuthRouteContext): Promise<boolean> 
 
       const deviceName = String(parsed.device || (req.headers['user-agent']?.includes('Mobile') ? 'Mobile Biometric' : 'Desktop Biometric'));
       const loginRes = sovraDb.loginUser(user.handle, deviceName, clientIp, req.headers['user-agent'] as string, { webauthnVerified: true });
-      const sessionToken = (loginRes.ok && loginRes.sessionToken) ? loginRes.sessionToken : (user.sessionToken || 'stk_' + Date.now());
+      if (!loginRes.ok || !loginRes.sessionToken) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: loginRes.error || 'Session creation failed' }));
+        return true;
+      }
+      const sessionToken = loginRes.sessionToken;
 
-      const isSecureWebAuthn = Boolean((req.socket as any)?.encrypted || req.headers['x-forwarded-proto'] === 'https' || process.env.NODE_ENV === 'production');
+      const isSecureWebAuthn = isHttpsOrProd(req);
       res.writeHead(200, {
         'Content-Type': 'application/json',
-        'Set-Cookie': [
-          `sovra_session=${encodeURIComponent(sessionToken)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${isSecureWebAuthn ? '; Secure' : ''}`,
-          `sovra_session_token=${encodeURIComponent(sessionToken)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${isSecureWebAuthn ? '; Secure' : ''}`,
-        ],
+        'Set-Cookie': buildSessionSetCookies(sessionToken, isSecureWebAuthn),
       });
       res.end(JSON.stringify({
         ok: true,
@@ -503,6 +616,41 @@ export async function handleAuthRoutes(ctx: AuthRouteContext): Promise<boolean> 
       let effectiveDeviceToken = deviceToken;
 
       if (!user) {
+        const regIp = clientIp ? clientIp.replace(/^::ffff:/, '') : '127.0.0.1';
+        const isLoopback = regIp === '127.0.0.1' || regIp === '::1' || regIp === 'localhost';
+        const isTestEnv = process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST);
+        if (!isTestEnv) {
+          const nowTs = Date.now();
+          const timestamps = (ipRegistrationThrottle.get(regIp) || []).filter(t => nowTs - t < 3600000);
+          const maxLimit = isLoopback ? 500 : 10;
+          if (timestamps.length >= maxLimit) {
+            res.writeHead(429, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: 'Registration rate limit exceeded: maximum 10 accounts per hour per IP' }));
+            return true;
+          }
+          if ((process.env.SOVRA_REQUIRE_POW === 'true' || !isLoopback) && (!parsed.challengeId || !parsed.nonce)) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: 'Proof-of-Work challenge is required for registration' }));
+            return true;
+          }
+          if (parsed.challengeId) {
+            const challenge = activeChallenges.get(String(parsed.challengeId));
+            if (!challenge || challenge.expiresAt < nowTs) {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ ok: false, error: 'Proof-of-Work challenge expired or invalid' }));
+              return true;
+            }
+            const hash = crypto.createHash('sha256').update(`${challenge.prefix}:${String(parsed.nonce || '')}`).digest('hex');
+            if (!hash.startsWith('0'.repeat(challenge.difficulty))) {
+              res.writeHead(400, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ ok: false, error: 'Proof-of-Work verification failed' }));
+              return true;
+            }
+            activeChallenges.delete(String(parsed.challengeId));
+          }
+          timestamps.push(nowTs);
+          ipRegistrationThrottle.set(regIp, timestamps);
+        }
         isNewUser = true;
         effectiveDeviceToken = 'devtok_' + crypto.randomBytes(24).toString('hex');
         let autoHandle = `@sovra_${crypto.randomBytes(2).toString('hex').toLowerCase()}`;
@@ -520,7 +668,7 @@ export async function handleAuthRoutes(ctx: AuthRouteContext): Promise<boolean> 
           avatar: '⚡',
           avatarBg: '#6366f1',
           role: 'peer',
-          balanceSov: 5.0,
+          balanceSov: 0.0,
           sessionToken: 'stk_' + crypto.randomBytes(24).toString('hex'),
           deviceToken: effectiveDeviceToken,
           deviceType: req.headers['user-agent']?.includes('Mobile') ? 'Mobile' : 'Desktop',
@@ -529,15 +677,17 @@ export async function handleAuthRoutes(ctx: AuthRouteContext): Promise<boolean> 
 
       const deviceName = String(parsed.device || (req.headers['user-agent']?.includes('Mobile') ? 'Mobile Touch' : 'Desktop Touch'));
       const loginRes = sovraDb.loginUser(user.handle, deviceName, clientIp, req.headers['user-agent'] as string, { webauthnVerified: true });
-      const sessionToken = (loginRes.ok && loginRes.sessionToken) ? loginRes.sessionToken : (user.sessionToken || 'stk_' + Date.now());
+      if (!loginRes.ok || !loginRes.sessionToken) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: loginRes.error || 'Session creation failed' }));
+        return true;
+      }
+      const sessionToken = loginRes.sessionToken;
 
-      const isSecure = Boolean((req.socket as any)?.encrypted || req.headers['x-forwarded-proto'] === 'https' || process.env.NODE_ENV === 'production');
+      const isSecure = isHttpsOrProd(req);
       res.writeHead(200, {
         'Content-Type': 'application/json',
-        'Set-Cookie': [
-          `sovra_session=${encodeURIComponent(sessionToken)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${isSecure ? '; Secure' : ''}`,
-          `sovra_session_token=${encodeURIComponent(sessionToken)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${isSecure ? '; Secure' : ''}`,
-        ],
+        'Set-Cookie': buildSessionSetCookies(sessionToken, isSecure),
       });
       res.end(JSON.stringify({
         ok: true,
@@ -561,9 +711,49 @@ export async function handleAuthRoutes(ctx: AuthRouteContext): Promise<boolean> 
     if (!ok) return true;
     try {
       const parsed = JSON.parse(body || '{}');
+      const regIp = clientIp ? clientIp.replace(/^::ffff:/, '') : '127.0.0.1';
+      const isLoopback = regIp === '127.0.0.1' || regIp === '::1' || regIp === 'localhost';
+      const isTestEnv = process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST);
+      if (!isTestEnv) {
+        const nowTs = Date.now();
+        const timestamps = (ipRegistrationThrottle.get(regIp) || []).filter(t => nowTs - t < 3600000);
+        const maxLimit = isLoopback ? 500 : 10;
+        if (timestamps.length >= maxLimit) {
+          res.writeHead(429, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: 'Registration rate limit exceeded: maximum 10 accounts per hour per IP' }));
+          return true;
+        }
+        if ((process.env.SOVRA_REQUIRE_POW === 'true' || !isLoopback) && (!parsed.challengeId || !parsed.nonce)) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: 'Proof-of-Work challenge is required for registration' }));
+          return true;
+        }
+        if (parsed.challengeId) {
+          const challenge = activeChallenges.get(String(parsed.challengeId));
+          if (!challenge || challenge.expiresAt < nowTs) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: 'Proof-of-Work challenge expired or invalid' }));
+            return true;
+          }
+          const hash = crypto.createHash('sha256').update(`${challenge.prefix}:${String(parsed.nonce || '')}`).digest('hex');
+          if (!hash.startsWith('0'.repeat(challenge.difficulty))) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: 'Proof-of-Work verification failed' }));
+            return true;
+          }
+          activeChallenges.delete(String(parsed.challengeId));
+        }
+        timestamps.push(nowTs);
+        ipRegistrationThrottle.set(regIp, timestamps);
+      }
       const autoHex = crypto.randomBytes(3).toString('hex').toLowerCase();
       const autoHandle = parsed.handle ? (String(parsed.handle).startsWith('@') ? String(parsed.handle) : '@' + String(parsed.handle)) : `@sovra_${autoHex}`;
       const autoDid = parsed.did || `did:key:z6Mko${crypto.randomBytes(16).toString('hex')}`;
+      if (sovraDb.findUserByDid(autoDid) || sovraDb.findUserByHandle(autoHandle)) {
+        res.writeHead(409, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Conflict: Account DID or handle already exists' }));
+        return true;
+      }
       const cleanName = parsed.displayName || autoHandle.replace(/^@/, '');
       const user = sovraDb.createUser({
         did: autoDid,
@@ -574,7 +764,7 @@ export async function handleAuthRoutes(ctx: AuthRouteContext): Promise<boolean> 
         avatar: '⚡',
         avatarBg: '#6366f1',
         role: 'peer',
-        balanceSov: 5.0,
+        balanceSov: 0.0,
         sessionToken: 'stk_' + crypto.randomBytes(24).toString('hex'),
         webauthnCredentials: parsed.credential ? [parsed.credential] : undefined,
       });
@@ -583,21 +773,18 @@ export async function handleAuthRoutes(ctx: AuthRouteContext): Promise<boolean> 
       const loginRes = sovraDb.loginUser(user.handle, deviceName, clientIp, req.headers['user-agent'] as string, { webauthnVerified: true });
       const sessionToken = (loginRes.ok && loginRes.sessionToken) ? loginRes.sessionToken : user.sessionToken;
 
-      const isSecure = Boolean((req.socket as any)?.encrypted || req.headers['x-forwarded-proto'] === 'https' || process.env.NODE_ENV === 'production');
+      const isSecure = isHttpsOrProd(req);
       res.writeHead(200, {
         'Content-Type': 'application/json',
-        'Set-Cookie': [
-          `sovra_session=${encodeURIComponent(sessionToken)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${isSecure ? '; Secure' : ''}`,
-          `sovra_session_token=${encodeURIComponent(sessionToken)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${isSecure ? '; Secure' : ''}`,
-        ],
+        'Set-Cookie': buildSessionSetCookies(sessionToken, isSecure),
       });
       res.end(JSON.stringify({
         ok: true,
         user: toPublicUserDTO(user),
         sessionToken,
         token: sessionToken,
-        starterGas_uSOV: 5.0,
-        message: '1-Click Sovereign Passkey account created with starter gas!',
+        starterGas_uSOV: 0.0,
+        message: '1-Click Sovereign Passkey account created!',
       }));
     } catch (err: any) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -639,7 +826,23 @@ export async function handleAuthRoutes(ctx: AuthRouteContext): Promise<boolean> 
         return true;
       }
       const creds = user.webauthnCredentials || [];
-      const verifyRes = verifyLoginResponse(parsed, creds);
+      // SEC-013: Prefer explicitly configured WebAuthn RP ID over untrusted Host header
+      const configuredRpId = process.env.SOVRA_RP_ID?.trim().toLowerCase();
+      const allowedRpIds = (process.env.SOVRA_ALLOWED_RP_IDS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+      const rawHost = String(req.headers.host || '').split(':')[0].trim().toLowerCase();
+      let host = configuredRpId || '';
+      if (!host) {
+        if (allowedRpIds.includes(rawHost)) {
+          host = rawHost;
+        } else if (process.env.NODE_ENV !== 'production' && (rawHost === 'localhost' || rawHost === '127.0.0.1' || !rawHost)) {
+          host = rawHost || 'localhost';
+        } else {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: 'WebAuthn RP ID is not configured or host is not allowed' }));
+          return true;
+        }
+      }
+      const verifyRes = verifyLoginResponse(parsed, creds, host, { expectedDid: user.did });
       if (!verifyRes.ok) {
         res.writeHead(401, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: verifyRes.error || 'Biometric authentication failed' }));
@@ -652,13 +855,10 @@ export async function handleAuthRoutes(ctx: AuthRouteContext): Promise<boolean> 
         res.end(JSON.stringify({ ok: false, error: loginRes.error || 'Session creation failed' }));
         return true;
       }
-      const isSecureWebAuthn = Boolean((req.socket as any)?.encrypted || req.headers['x-forwarded-proto'] === 'https' || process.env.NODE_ENV === 'production');
+      const isSecureWebAuthn = isHttpsOrProd(req);
       res.writeHead(200, {
         'Content-Type': 'application/json',
-        'Set-Cookie': [
-          `sovra_session=${encodeURIComponent(loginRes.sessionToken)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${isSecureWebAuthn ? '; Secure' : ''}`,
-          `sovra_session_token=${encodeURIComponent(loginRes.sessionToken)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${isSecureWebAuthn ? '; Secure' : ''}`,
-        ],
+        'Set-Cookie': buildSessionSetCookies(loginRes.sessionToken, isSecureWebAuthn),
       });
       res.end(JSON.stringify({
         ok: true,
@@ -759,7 +959,8 @@ export async function handleAuthRoutes(ctx: AuthRouteContext): Promise<boolean> 
       const principal = enforceAuth(req, res, parsed);
       if (!principal) return true;
       const pin = String(parsed.pin || '').trim();
-      const disableRes = sovraDb.disableUserTotp(principal.did, pin);
+      const totpCode = String(parsed.totpCode || parsed.code || '').trim() || undefined;
+      const disableRes = sovraDb.disableUserTotp(principal.did, pin, totpCode);
       if (!disableRes.ok) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: disableRes.error || 'Failed to disable 2FA' }));
@@ -784,8 +985,8 @@ export async function handleAuthRoutes(ctx: AuthRouteContext): Promise<boolean> 
       if (!principal) return true;
       const oldPin = String(parsed.oldPin || '').trim();
       const newPin = String(parsed.newPin || '').trim();
-      const forceSync = Boolean(parsed.forceSync);
-      const updateRes = sovraDb.updateSecurityPin(principal.did, oldPin, newPin, forceSync);
+      // SEC-006: Never allow client-supplied forceSync to bypass current PIN verification
+      const updateRes = sovraDb.updateSecurityPin(principal.did, oldPin, newPin, false);
       if (!updateRes.ok) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: updateRes.error || 'Failed to update PIN' }));
@@ -829,10 +1030,7 @@ export async function handleAuthRoutes(ctx: AuthRouteContext): Promise<boolean> 
         'Content-Type': 'application/json',
         'Referrer-Policy': 'no-referrer',
         'X-Content-Type-Options': 'nosniff',
-        'Set-Cookie': [
-          `sovra_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${isSecure ? '; Secure' : ''}`,
-          `sovra_session_token=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${isSecure ? '; Secure' : ''}`,
-        ],
+        'Set-Cookie': buildClearSessionCookies(isSecure),
       });
       res.end(JSON.stringify({ ok: true, message: 'Security PIN reset successfully! All active sessions have been revoked. Please log in with your new PIN.' }));
     } catch (err: any) {
@@ -848,24 +1046,76 @@ export async function handleAuthRoutes(ctx: AuthRouteContext): Promise<boolean> 
     if (!ok) return true;
     try {
       const parsed = JSON.parse(body || '{}');
-      const identifier = String(parsed.identifier || parsed.handle || parsed.did || '').trim();
+      const principal = enforceAuth(req, res, parsed);
+      if (!principal) return true;
+
+      const claimedId = String(parsed.identifier || parsed.handle || parsed.did || '').trim();
       const newPin = String(parsed.newPin || '').trim();
-      if (!identifier || !newPin) {
+      if (!newPin || newPin.length < 4 || newPin.length > 64) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: 'Identifier and new PIN are required.' }));
+        res.end(JSON.stringify({ ok: false, error: 'Valid newPin (4-64 chars) is required.' }));
         return true;
       }
-      const user = sovraDb.findUser(identifier);
+
+      const user = sovraDb.findUserByDid(principal.did);
       if (!user) {
         res.writeHead(404, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: 'User not found.' }));
         return true;
       }
+
+      if (claimedId && claimedId !== user.did && claimedId.toLowerCase() !== String(user.handle || '').toLowerCase()) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Forbidden: Cannot reset PIN for another sovereign identity.' }));
+        return true;
+      }
+
+      const creds = user.webauthnCredentials || [];
+      if (creds.length === 0) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Forbidden: No enrolled WebAuthn hardware credential on this account.' }));
+        return true;
+      }
+
+      const assertionPayload = parsed.assertion || (parsed.id && parsed.response ? parsed : null);
+      if (!assertionPayload) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Unauthorized: Signed WebAuthn hardware assertion with User Verification is required.' }));
+        return true;
+      }
+
+      // SEC-013: Prefer explicitly configured WebAuthn RP ID over untrusted Host header
+      const configuredRpId = process.env.SOVRA_RP_ID?.trim().toLowerCase();
+      const allowedRpIds = (process.env.SOVRA_ALLOWED_RP_IDS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+      const rawHost = String(req.headers.host || '').split(':')[0].trim().toLowerCase();
+      let host = configuredRpId || '';
+      if (!host) {
+        if (allowedRpIds.includes(rawHost)) {
+          host = rawHost;
+        } else if (process.env.NODE_ENV !== 'production' && (rawHost === 'localhost' || rawHost === '127.0.0.1' || !rawHost)) {
+          host = rawHost || 'localhost';
+        } else {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: 'WebAuthn RP ID is not configured or host is not allowed' }));
+          return true;
+        }
+      }
+      const verifyRes = verifyLoginResponse(assertionPayload, creds, host, {
+        requireUserVerification: true,
+        expectedDid: user.did,
+      });
+      if (!verifyRes.ok) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: verifyRes.error || 'Biometric verification failed.' }));
+        return true;
+      }
+
       user.securityPinHash = sovraDb.hashSecurityPin(newPin);
       user.updatedAt = Date.now();
+      (sovraDb as any).getSqliteEngine?.()?.updateUserAuthCredentials?.(user.did, { securityPinHash: user.securityPinHash });
       sovraDb.save(true);
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, message: 'Security PIN reset successfully via Biometrics!' }));
+      res.end(JSON.stringify({ ok: true, message: 'Security PIN reset successfully via verified Biometrics!' }));
     } catch (err: any) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: false, error: err?.message || 'Invalid JSON' }));
@@ -902,13 +1152,7 @@ export async function handleAuthRoutes(ctx: AuthRouteContext): Promise<boolean> 
     return true;
   }
 
-function resolveGuardianPubKey(guardianId: string, guardianUser?: any, explicitPubKey?: string): Uint8Array | null {
-  if (explicitPubKey) {
-    try {
-      const clean = explicitPubKey.replace(/^0x/, '');
-      if (clean.length === 64) return hexToBytes(clean);
-    } catch {}
-  }
+function resolveGuardianPubKey(guardianId: string, guardianUser?: any): Uint8Array | null {
   if (typeof guardianId === 'string' && guardianId.startsWith('did:key:z') && isValidEd25519DidKey(guardianId)) {
     try {
       return decodeEd25519DidKey(guardianId);
@@ -983,31 +1227,34 @@ function resolveGuardianPubKey(guardianId: string, guardianUser?: any, explicitP
       }
 
       const targetUser = sovraDb.findUserByDid(targetDid);
-      let guardians: string[] = [];
+      if (!targetUser) {
+        res.writeHead(404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Target identity not found' }));
+        return true;
+      }
 
-      // If user has pre-registered authorized guardians, enforce them strictly
-      if (targetUser && (targetUser as any).authorizedGuardians && Array.isArray((targetUser as any).authorizedGuardians) && (targetUser as any).authorizedGuardians.length >= 2) {
-        guardians = (targetUser as any).authorizedGuardians;
-        // If caller supplied guardians, ensure they do not substitute fake guardians
-        if (Array.isArray(parsed.guardians) && parsed.guardians.length > 0) {
-          const supplied = parsed.guardians.map((g: any) => String(g).trim());
-          const mismatch = supplied.some((g: string) => !guardians.includes(g));
-          if (mismatch) {
-            res.writeHead(403, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ ok: false, error: 'Forbidden: Cannot substitute guardians for registered target identity' }));
-            return true;
-          }
-        }
-      } else {
-        guardians = Array.isArray(parsed.guardians) ? parsed.guardians.map((g: any) => String(g).trim()).filter(Boolean) : [];
-        if (guardians.length < 2) {
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: false, error: 'At least 2 guardians required for social recovery' }));
+      const registeredGuardians = Array.isArray((targetUser as any).authorizedGuardians)
+        ? (targetUser as any).authorizedGuardians.map((g: any) => String(g).trim()).filter(Boolean)
+        : [];
+      if (registeredGuardians.length < 2) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Forbidden: Target identity has no pre-registered authorized guardians' }));
+        return true;
+      }
+
+      const guardians: string[] = registeredGuardians;
+      // Reject any attempt to supply arbitrary un-registered guardians
+      if (Array.isArray(parsed.guardians) && parsed.guardians.length > 0) {
+        const supplied = parsed.guardians.map((g: any) => String(g).trim());
+        const mismatch = supplied.some((g: string) => !guardians.includes(g));
+        if (mismatch) {
+          res.writeHead(403, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: 'Forbidden: Cannot substitute guardians for registered target identity' }));
           return true;
         }
       }
 
-      const recoveryId = 'rec_' + Date.now() + '_' + Math.random().toString(36).substring(2, 8);
+      const recoveryId = 'rec_' + Date.now() + '_' + crypto.randomBytes(4).toString('hex');
       const expiresAt = Date.now() + 3600 * 1000; // 1 hour TTL
 
       if (!(sovraDb as any)._socialRecoverySessions) {
@@ -1108,43 +1355,32 @@ function resolveGuardianPubKey(guardianId: string, guardianUser?: any, explicitP
         return true;
       }
 
-      // Cryptographic guardian signature verification
+      // Cryptographic guardian signature verification (fail-closed)
       const rawSig = parsed.signature || parsed.signatureHex || parsed.sig;
       const guardianUser = sovraDb.findUserByDid(guardianId) || sovraDb.findUserByHandle(guardianId.replace(/^@/, ''));
-      const guardianPubKey = resolveGuardianPubKey(guardianId, guardianUser, parsed.publicKey);
+      const guardianPubKey = resolveGuardianPubKey(guardianId, guardianUser);
 
-      if (guardianPubKey) {
-        if (!rawSig) {
-          res.writeHead(401, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: false, error: 'Unauthorized: Cryptographic signature required for guardian approval' }));
-          return true;
-        }
-        const cleanSig = String(rawSig).replace(/^0x/, '');
-        let validSig = false;
-        if (cleanSig.length === 128) {
-          try {
-            const sigBytes = hexToBytes(cleanSig);
-            const m1 = new TextEncoder().encode(`sovra:recovery:approve:${session.recoveryId}:${guardianId}:${session.targetDid}`);
-            const m2 = new TextEncoder().encode(`${session.recoveryId}:${guardianId}`);
-            const m3 = new TextEncoder().encode(`sovra-guardian-approval:${session.recoveryId}:${guardianId}:${session.targetDid}`);
-            validSig = verifyEd25519(guardianPubKey, m1, sigBytes) ||
-                       verifyEd25519(guardianPubKey, m2, sigBytes) ||
-                       verifyEd25519(guardianPubKey, m3, sigBytes);
-          } catch {}
-        }
-        if (!validSig) {
-          res.writeHead(401, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: false, error: 'Unauthorized: Invalid guardian cryptographic signature' }));
-          return true;
-        }
-      } else if (rawSig) {
-        // Handle unverified guardian handles: reject known dummy signatures (e.g. 0xdeadbeef)
-        const cleanSig = String(rawSig).replace(/^0x/, '');
-        if (cleanSig.length < 64 || cleanSig.toLowerCase() === 'deadbeef') {
-          res.writeHead(401, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: false, error: 'Unauthorized: Invalid or dummy guardian cryptographic signature' }));
-          return true;
-        }
+      if (!guardianPubKey || !rawSig) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Unauthorized: Registered guardian public key and Ed25519 signature required' }));
+        return true;
+      }
+
+      const cleanSig = String(rawSig).replace(/^0x/, '');
+      let validSig = false;
+      if (cleanSig.length === 128) {
+        try {
+          const sigBytes = hexToBytes(cleanSig);
+          const m1 = new TextEncoder().encode(`sovra:recovery:approve:${session.recoveryId}:${guardianId}:${session.targetDid}`);
+          const m3 = new TextEncoder().encode(`sovra-guardian-approval:${session.recoveryId}:${guardianId}:${session.targetDid}`);
+          validSig = verifyEd25519(guardianPubKey, m1, sigBytes) ||
+                     verifyEd25519(guardianPubKey, m3, sigBytes);
+        } catch {}
+      }
+      if (!validSig) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Unauthorized: Invalid guardian cryptographic signature' }));
+        return true;
       }
 
       session.approvals.push(guardianId);
@@ -1332,20 +1568,41 @@ function resolveGuardianPubKey(guardianId: string, guardianUser?: any, explicitP
       if (refreshToken) {
         sovraDb.revokeToken(refreshToken, 'User logout');
       }
-      const isSecureLogout = Boolean((req.socket as any)?.encrypted || req.headers['x-forwarded-proto'] === 'https' || process.env.NODE_ENV === 'production');
+      const isSecureLogout = isHttpsOrProd(req);
       res.writeHead(200, {
         'Content-Type': 'application/json',
-        'Set-Cookie': [
-          `sovra_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${isSecureLogout ? '; Secure' : ''}`,
-          `sovra_session_token=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${isSecureLogout ? '; Secure' : ''}`,
-          `sovra_refresh_token=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${isSecureLogout ? '; Secure' : ''}`,
-        ],
+        'Set-Cookie': buildClearSessionCookies(isSecureLogout),
       });
       res.end(JSON.stringify({ ok: true }));
     } catch (err: any) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: false, error: err?.message || 'Invalid JSON' }));
     }
+    return true;
+  }
+
+  // 14.5 GDPR Subject Access Request (DSAR) Full Data Export
+  if ((url.pathname === '/api/user/export' || url.pathname === '/api/user/dsar/export') && req.method === 'GET') {
+    const principal = enforceAuth(req, res);
+    if (!principal) return true;
+    const dbAny = sovraDb as any;
+    const sqEng = dbAny.getSqliteEngine?.();
+    const sqliteBundle = sqEng?.exportUserDsarBundle ? sqEng.exportUserDsarBundle(principal.did) : { did: principal.did, exportedAt: new Date().toISOString() };
+    const kyc = dbAny.getSovraStore?.()?.getKycVerification
+      ? await dbAny.getSovraStore().getKycVerification(principal.did)
+      : null;
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Disposition': 'attachment; filename="sovra-dsar-export.json"',
+      'Cache-Control': 'no-store',
+    });
+    res.end(JSON.stringify({
+      ok: true,
+      dsar: {
+        ...sqliteBundle,
+        kyc,
+      },
+    }));
     return true;
   }
 
@@ -1371,10 +1628,7 @@ function resolveGuardianPubKey(guardianId: string, guardianUser?: any, explicitP
         ctx.dynamicSocialStore.pages = sovraDb.getAllPages();
       }
 
-      res.setHeader('Set-Cookie', [
-        'sovra_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict',
-        'sovra_session_token=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict'
-      ]);
+      res.setHeader('Set-Cookie', buildClearSessionCookies(isHttpsOrProd(req)));
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, deletedDid: principal.did, message: 'Account and associated data deleted permanently' }));
     } catch (err: any) {
@@ -1626,7 +1880,7 @@ function resolveGuardianPubKey(guardianId: string, guardianUser?: any, explicitP
         fs.writeFileSync(filePath, imgBuffer);
         avatarUrl = `/api/user/avatar/${filename}`;
       } catch (writeErr) {
-        console.warn('[Storage] Failed to save avatar file to disk:', writeErr);
+        logger.warn('[Storage] Failed to save avatar file to disk', { error: (writeErr as any)?.message || String(writeErr) });
       }
 
       const user = sovraDb.updateUserAvatar(did, avatarDataUrl);
@@ -1645,15 +1899,28 @@ function resolveGuardianPubKey(guardianId: string, guardianUser?: any, explicitP
     return true;
   }
 
-  // 20. Serve Avatar Image
+  // 20. Serve Avatar Image (SEC-017: traversal guard, isFile check, nosniff)
   if (url.pathname.startsWith('/api/user/avatar/') && req.method === 'GET') {
-    const filename = path.basename(url.pathname);
-    const filePath = path.join(avatarsDir, filename);
-    if (fs.existsSync(filePath)) {
-      res.writeHead(200, { 'Content-Type': 'image/webp' });
+    let filename = '';
+    try {
+      filename = decodeURIComponent(url.pathname.slice('/api/user/avatar/'.length));
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'application/json', 'X-Content-Type-Options': 'nosniff' });
+      res.end(JSON.stringify({ ok: false, error: 'Malformed avatar filename' }));
+      return true;
+    }
+    const safeAvRoot = path.resolve(avatarsDir);
+    const filePath = path.resolve(safeAvRoot, filename);
+    if (!filename || !/^[a-zA-Z0-9._-]+$/.test(filename) || filename.includes('..') || !filePath.startsWith(safeAvRoot + path.sep)) {
+      res.writeHead(400, { 'Content-Type': 'application/json', 'X-Content-Type-Options': 'nosniff' });
+      res.end(JSON.stringify({ ok: false, error: 'Invalid avatar filename' }));
+      return true;
+    }
+    if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+      res.writeHead(200, { 'Content-Type': 'image/webp', 'X-Content-Type-Options': 'nosniff' });
       fs.createReadStream(filePath).pipe(res);
     } else {
-      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.writeHead(404, { 'Content-Type': 'application/json', 'X-Content-Type-Options': 'nosniff' });
       res.end(JSON.stringify({ ok: false, error: 'Avatar not found' }));
     }
     return true;
@@ -1717,7 +1984,7 @@ function resolveGuardianPubKey(guardianId: string, guardianUser?: any, explicitP
         fs.writeFileSync(filePath, imgBuffer);
         coverUrl = `/api/user/cover/${filename}`;
       } catch (writeErr) {
-        console.warn('[Storage] Failed to save cover file to disk:', writeErr);
+        logger.warn('[Storage] Failed to save cover file to disk', { error: (writeErr as any)?.message || String(writeErr) });
       }
 
       const user = sovraDb.updateUserCover(did, coverDataUrl);
@@ -1760,15 +2027,28 @@ function resolveGuardianPubKey(guardianId: string, guardianUser?: any, explicitP
     return true;
   }
 
-  // 24. Serve Cover Image
+  // 24. Serve Cover Image (SEC-017: traversal guard, isFile check, nosniff)
   if (url.pathname.startsWith('/api/user/cover/') && req.method === 'GET') {
-    const filename = path.basename(url.pathname);
-    const filePath = path.join(coversDir, filename);
-    if (fs.existsSync(filePath)) {
-      res.writeHead(200, { 'Content-Type': 'image/webp' });
+    let filename = '';
+    try {
+      filename = decodeURIComponent(url.pathname.slice('/api/user/cover/'.length));
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'application/json', 'X-Content-Type-Options': 'nosniff' });
+      res.end(JSON.stringify({ ok: false, error: 'Malformed cover filename' }));
+      return true;
+    }
+    const safeCoverRoot = path.resolve(coversDir);
+    const filePath = path.resolve(safeCoverRoot, filename);
+    if (!filename || !/^[a-zA-Z0-9._-]+$/.test(filename) || filename.includes('..') || !filePath.startsWith(safeCoverRoot + path.sep)) {
+      res.writeHead(400, { 'Content-Type': 'application/json', 'X-Content-Type-Options': 'nosniff' });
+      res.end(JSON.stringify({ ok: false, error: 'Invalid cover filename' }));
+      return true;
+    }
+    if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+      res.writeHead(200, { 'Content-Type': 'image/webp', 'X-Content-Type-Options': 'nosniff' });
       fs.createReadStream(filePath).pipe(res);
     } else {
-      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.writeHead(404, { 'Content-Type': 'application/json', 'X-Content-Type-Options': 'nosniff' });
       res.end(JSON.stringify({ ok: false, error: 'Cover not found' }));
     }
     return true;
@@ -1789,46 +2069,24 @@ function resolveGuardianPubKey(guardianId: string, guardianUser?: any, explicitP
     return true;
   }
 
-  // 26. User Me Endpoint
+  // 26. User Me Endpoint (SEC-004: strict auth, zero auto-provisioning, zero cross-user IDOR)
   if (url.pathname === '/api/user/me' && req.method === 'GET') {
-    const principal = resolvePrincipal(req);
-    const did = url.searchParams.get('did') || '';
-    const handle = url.searchParams.get('handle') || '';
-    let user: any = null;
-    if (did) {
-      user = sovraDb.findUserByDid(did);
+    const principal = enforceAuth(req, res);
+    if (!principal) return true;
+    const requestedDid = (url.searchParams.get('did') || '').trim();
+    const requestedHandle = (url.searchParams.get('handle') || '').trim().toLowerCase();
+    const user = sovraDb.findUserByDid(principal.did);
+    if (!user) {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: 'User profile not found' }));
+      return true;
     }
-    if (!user && handle) {
-      user = sovraDb.findUserByHandle(handle);
-    }
-    if (!user && principal) {
-      user = sovraDb.findUserByDid(principal.did);
-    }
-    if (!user && (did || handle)) {
-      if (handle === '@laptop_host' || did === 'did:sovra:laptop_host') {
-        user = sovraDb.getAllUsers().find(u => u.handle === '@laptop_host' || u.did === 'did:sovra:laptop_host') || null;
-      }
-      if (!user) {
-        const rawHandle = handle || (did ? '@peer_' + did.replace(/[^a-zA-Z0-9]/g, '').substring(0, 8) : '@creator_node');
-        const cleanHandle = rawHandle.startsWith('@') ? rawHandle : '@' + rawHandle;
-        const cleanName = cleanHandle.replace(/^@/, '');
-        const newDid = did || principal?.did || ('did:sovra:' + cleanName);
-        user = sovraDb.createUser({
-          did: newDid,
-          handle: cleanHandle,
-          name: cleanName,
-          displayName: cleanName,
-          bio: 'Sovereign Social & Creator Node',
-          avatar: '💻',
-          avatarBg: '#0284c7',
-          role: 'creator',
-          sessionToken: 'stk_' + Date.now(),
-        });
-      }
-    }
-    if (!user && !did && !handle) {
-      res.writeHead(401, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: false, error: 'Unauthorized: No active session' }));
+    const ownHandleNorm = String(user.handle || '').trim().toLowerCase();
+    const reqHandleNorm = requestedHandle ? (requestedHandle.startsWith('@') ? requestedHandle : '@' + requestedHandle) : '';
+    const isAdmin = principal.role === 'SUPER_ADMIN' || principal.role === 'SECURITY_ADMIN';
+    if (!isAdmin && ((requestedDid && requestedDid !== principal.did) || (reqHandleNorm && reqHandleNorm !== ownHandleNorm))) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: 'Forbidden: Cannot access another user profile via /api/user/me' }));
       return true;
     }
     const userDTO: any = toPublicUserDTO(user);
@@ -1895,7 +2153,7 @@ function resolveGuardianPubKey(guardianId: string, guardianUser?: any, explicitP
           sessionToken: newToken,
           recoveryPhraseHash: recHash,
           recoveryPhraseSalt: recSalt,
-          balanceSov: 500.0,
+          balanceSov: 0.0,
         });
       } else {
         const oldToken = user.sessionToken;
@@ -1911,15 +2169,12 @@ function resolveGuardianPubKey(guardianId: string, guardianUser?: any, explicitP
         }
       }
 
-      const isSecureRestore = Boolean((req.socket as any)?.encrypted || req.headers['x-forwarded-proto'] === 'https' || process.env.NODE_ENV === 'production');
+      const isSecureRestore = isHttpsOrProd(req);
       res.writeHead(200, {
         'Content-Type': 'application/json',
         'Referrer-Policy': 'no-referrer',
         'X-Content-Type-Options': 'nosniff',
-        'Set-Cookie': [
-          `sovra_session=${encodeURIComponent(user.sessionToken)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${isSecureRestore ? '; Secure' : ''}`,
-          `sovra_session_token=${encodeURIComponent(user.sessionToken)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${isSecureRestore ? '; Secure' : ''}`,
-        ],
+        'Set-Cookie': buildSessionSetCookies(user.sessionToken, isSecureRestore),
       });
       res.end(JSON.stringify({
         ok: true,
@@ -2071,7 +2326,7 @@ function resolveGuardianPubKey(guardianId: string, guardianUser?: any, explicitP
         return true;
       }
 
-      const newToken = 'stk_' + Date.now() + '_' + crypto.randomBytes(16).toString('hex');
+      const newToken = 'stk_' + crypto.randomBytes(24).toString('hex');
       const deviceName = String(parsed.deviceName || (parsed.deviceType === 'Mobile' ? 'Companion Mobile Phone' : 'Linked Secondary Browser'));
       const deviceType = (parsed.deviceType === 'Mobile' || parsed.deviceType === 'Tablet') ? parsed.deviceType : 'Desktop';
 
@@ -2085,13 +2340,10 @@ function resolveGuardianPubKey(guardianId: string, guardianUser?: any, explicitP
 
       deviceLinkTickets.delete(ticket);
 
-      const isSecure = Boolean((req.socket as any)?.encrypted || req.headers['x-forwarded-proto'] === 'https' || process.env.NODE_ENV === 'production');
+      const isSecure = isHttpsOrProd(req);
       res.writeHead(200, {
         'Content-Type': 'application/json',
-        'Set-Cookie': [
-          `sovra_session=${encodeURIComponent(newToken)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${isSecure ? '; Secure' : ''}`,
-          `sovra_session_token=${encodeURIComponent(newToken)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${isSecure ? '; Secure' : ''}`,
-        ],
+        'Set-Cookie': buildSessionSetCookies(newToken, isSecure),
       });
       res.end(JSON.stringify({
         ok: true,

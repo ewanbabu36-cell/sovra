@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { dispatchApiRequest } from '../src/routes/index.js';
+import { walletController } from '../src/controllers/wallet.controller.js';
 import { authController } from '../src/controllers/auth.controller.js';
 import { clearReplayNonceCache } from '../src/middleware/auth.middleware.js';
 
@@ -182,7 +183,7 @@ describe('services/api Security Middleware & Controller Hardening (BLK-06)', () 
     expect(balReqRes.res.getStatusCode()).toBe(200);
     const balData = balReqRes.res.getBody();
     expect(balData.ok).toBe(true);
-    expect(balData.balance).toBe(500.0);
+    expect(balData.balance).toBe(0.0);
 
     // 3. Create a post with Bearer token
     const postReqRes = createMockReqRes({
@@ -244,6 +245,7 @@ describe('services/api Security Middleware & Controller Hardening (BLK-06)', () 
     prefixed[1] = 0x01;
     prefixed.set(rawPub, 2);
     const didKey = `did:key:z${encodeBase58(prefixed)}`;
+    walletController.creditBalance(didKey, 100.0);
 
     const method = 'POST';
     const pathname = '/api/wallet/transfer';
@@ -333,6 +335,7 @@ describe('services/api Security Middleware & Controller Hardening (BLK-06)', () 
     prefixed[1] = 0x01;
     prefixed.set(rawPub, 2);
     const didKey = `did:key:z${encodeBase58(prefixed)}`;
+    walletController.creditBalance(didKey, 100.0);
 
     const method = 'POST';
     const pathname = '/api/wallet/transfer';

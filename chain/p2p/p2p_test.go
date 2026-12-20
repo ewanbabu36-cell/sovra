@@ -270,3 +270,85 @@ func TestThreeNodePEXDiscovery(t *testing.T) {
 			len(sw4.GetPeers()), sw4.GetPeers())
 	}
 }
+
+func TestP2P_TLS13_MutualAuthAndPinning(t *testing.T) {
+	portA, err := getFreePort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	portB, err := getFreePort()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pubA, privA, _ := ed25519.GenerateKey(rand.Reader)
+	nodeIDA := ComputeNodeID(pubA)
+
+	pubB, privB, _ := ed25519.GenerateKey(rand.Reader)
+	nodeIDB := ComputeNodeID(pubB)
+
+	cfgA := P2PConfig{
+		ListenAddr:   fmt.Sprintf("tcp://127.0.0.1:%d", portA),
+		ExternalAddr: fmt.Sprintf("127.0.0.1:%d", portA),
+		PEX:          true,
+		EnableTLS:    true,
+		RequireTLS:   true,
+		NodePrivKey:  privA,
+	}
+	cfgB := P2PConfig{
+		ListenAddr:   fmt.Sprintf("tcp://127.0.0.1:%d", portB),
+		ExternalAddr: fmt.Sprintf("127.0.0.1:%d", portB),
+		PEX:          true,
+		EnableTLS:    true,
+		RequireTLS:   true,
+		NodePrivKey:  privB,
+		Seeds:        []string{fmt.Sprintf("%s@127.0.0.1:%d", nodeIDA, portA)},
+	}
+
+	swA := NewSwitch(cfgA, nodeIDA, "tls-a", "sovra-testnet-0", portA, SwitchCallbacks{})
+	swB := NewSwitch(cfgB, nodeIDB, "tls-b", "sovra-testnet-0", portB, SwitchCallbacks{})
+	if err := swA.Start(); err != nil {
+		t.Fatalf("TLS switch A failed to start: %v", err)
+	}
+	defer swA.Stop()
+	if err := swB.Start(); err != nil {
+		t.Fatalf("TLS switch B failed to start: %v", err)
+	}
+	defer swB.Stop()
+
+	var connected bool
+	for i := 0; i < 40; i++ {
+		time.Sleep(100 * time.Millisecond)
+		if len(swA.GetPeers()) > 0 && len(swB.GetPeers()) > 0 {
+			connected = true
+			break
+		}
+	}
+	if !connected {
+		t.Fatalf("expected mutual TLS 1.3 P2P peers to connect (peersA=%d peersB=%d)", len(swA.GetPeers()), len(swB.GetPeers()))
+	}
+
+	// Verify mismatched NodeID pinning fails TLS handshake cleanly
+	portWrong, _ := getFreePort()
+	pubWrong, privWrong, _ := ed25519.GenerateKey(rand.Reader)
+	fakeID := ComputeNodeID(pubA) // Wrong expected NodeID for privWrong!
+	cfgWrong := P2PConfig{
+		ListenAddr:   fmt.Sprintf("tcp://127.0.0.1:%d", portWrong),
+		ExternalAddr: fmt.Sprintf("127.0.0.1:%d", portWrong),
+		EnableTLS:    true,
+		RequireTLS:   true,
+		NodePrivKey:  privWrong,
+		Seeds:        []string{fmt.Sprintf("%s@127.0.0.1:%d", ComputeNodeID(pubB), portB)},
+	}
+	swWrong := NewSwitch(cfgWrong, fakeID, "tls-wrong", "sovra-testnet-0", portWrong, SwitchCallbacks{})
+	_ = swWrong.Start()
+	defer swWrong.Stop()
+
+	// Also verify strict TLS rejects missing NodePrivKey
+	swFail := NewSwitch(P2PConfig{ListenAddr: "tcp://127.0.0.1:0", RequireTLS: true}, nodeIDA, "no-key", "sovra-testnet-0", 0, SwitchCallbacks{})
+	if err := swFail.Start(); err == nil {
+		swFail.Stop()
+		t.Fatalf("expected RequireTLS without NodePrivKey to fail closed")
+	}
+	_ = pubWrong
+}

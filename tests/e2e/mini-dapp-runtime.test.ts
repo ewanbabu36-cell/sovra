@@ -3,10 +3,11 @@ import http from 'node:http';
 import { handleDAppRoutes } from '../../scripts/routes/dapp.routes.ts';
 import { sovraDb } from '../../scripts/database-engine.ts';
 
-function createMockReqRes(method: string, url: string, bodyObj?: any) {
+function createMockReqRes(method: string, url: string, bodyObj?: any, reqHeaders: Record<string, string> = {}) {
   const req = new http.IncomingMessage(null as any);
   req.method = method;
   req.url = url;
+  req.headers = { ...reqHeaders };
 
   const res = new http.ServerResponse(req);
   let statusCode = 200;
@@ -48,6 +49,28 @@ function createMockReqRes(method: string, url: string, bodyObj?: any) {
 }
 
 describe('Cycle 1: Sovereign Mini-DApp Sandbox Runtime', () => {
+  const testActorDid = 'did:key:z6MkoVmKwZQZ9GyXrNEyztNNuYK3e36NqvfHri1vSTRQEFDD';
+  const ensureAuthedSession = () => {
+    let user = sovraDb.getUserByDid(testActorDid);
+    const token = user?.sessionToken || `stk_dapp_test_${Date.now()}`;
+    if (!user) {
+      sovraDb.saveUser({
+        did: testActorDid,
+        handle: 'creator',
+        name: 'Creator',
+        balance_sov: 50.0,
+        balanceSov: 50.0,
+        sessionToken: token,
+      } as any);
+    } else {
+      user.balance_sov = 50.0;
+      user.balanceSov = 50.0;
+      user.sessionToken = token;
+      sovraDb.save(true);
+    }
+    return token;
+  };
+
   it('GET /api/dapps/explore returns seeded mini-dapps with categories', async () => {
     const { req, res, getResponse } = createMockReqRes('GET', '/api/dapps/explore');
     const handled = await handleDAppRoutes(req, res);
@@ -72,10 +95,11 @@ describe('Cycle 1: Sovereign Mini-DApp Sandbox Runtime', () => {
     expect(json.dapps.every((d: any) => d.category === 'games')).toBe(true);
   });
 
-  it('POST /api/dapps/publish registers a new decentralized Mini-DApp', async () => {
+  it('POST /api/dapps/publish rejects unauthenticated requests (401) and registers when authenticated', async () => {
+    const token = ensureAuthedSession();
     const newDApp = {
       name: 'P2P Chess Masters',
-      authorDid: 'did:key:z6MkoVmKwZQZ9GyXrNEyztNNuYK3e36NqvfHri1vSTRQEFDD',
+      authorDid: testActorDid,
       version: '1.0.0',
       bundleCid: 'bafybeigchess7ug3vsqbqum46x762f5bftn33u4p6k23d72fxh5hsp36yymu',
       category: 'games',
@@ -83,7 +107,13 @@ describe('Cycle 1: Sovereign Mini-DApp Sandbox Runtime', () => {
       description: 'E2EE turn-based P2P chess on libp2p gossip mesh.',
     };
 
-    const { req, res, getResponse } = createMockReqRes('POST', '/api/dapps/publish', newDApp);
+    const unauth = createMockReqRes('POST', '/api/dapps/publish', newDApp);
+    await handleDAppRoutes(unauth.req, unauth.res);
+    expect(unauth.getResponse().statusCode).toBe(401);
+
+    const { req, res, getResponse } = createMockReqRes('POST', '/api/dapps/publish', newDApp, {
+      authorization: `Bearer ${token}`,
+    });
     const handled = await handleDAppRoutes(req, res);
     expect(handled).toBe(true);
 
@@ -93,11 +123,19 @@ describe('Cycle 1: Sovereign Mini-DApp Sandbox Runtime', () => {
     expect(json.dapp.id).toBeDefined();
   });
 
-  it('POST /api/dapps/launch issues a scoped capability token and increments installs', async () => {
+  it('POST /api/dapps/launch issues a scoped capability token only when authenticated and prevents spoofing', async () => {
+    const token = ensureAuthedSession();
+    const spoofed = createMockReqRes('POST', '/api/dapps/launch', {
+      dappId: 'dapp_flappy_sov',
+      userDid: 'did:sovra:victim_target',
+    }, { authorization: `Bearer ${token}` });
+    await handleDAppRoutes(spoofed.req, spoofed.res);
+    expect(spoofed.getResponse().statusCode).toBe(403);
+
     const { req, res, getResponse } = createMockReqRes('POST', '/api/dapps/launch', {
       dappId: 'dapp_flappy_sov',
-      userDid: 'did:key:z6MkoVmKwZQZ9GyXrNEyztNNuYK3e36NqvfHri1vSTRQEFDD',
-    });
+      userDid: testActorDid,
+    }, { authorization: `Bearer ${token}` });
     const handled = await handleDAppRoutes(req, res);
     expect(handled).toBe(true);
 
@@ -108,7 +146,7 @@ describe('Cycle 1: Sovereign Mini-DApp Sandbox Runtime', () => {
     expect(json.dapp.permissions).toContain('wallet:pay');
   });
 
-  it('GET /api/dapps/:id/bundle serves the sandboxed entry HTML', async () => {
+  it('GET /api/dapps/:id/bundle serves the sandboxed entry HTML with strict CSP sandbox header', async () => {
     const { req, res, getResponse } = createMockReqRes('GET', '/api/dapps/dapp_flappy_sov/bundle');
     const handled = await handleDAppRoutes(req, res);
     expect(handled).toBe(true);
@@ -116,32 +154,29 @@ describe('Cycle 1: Sovereign Mini-DApp Sandbox Runtime', () => {
     const resp = getResponse();
     expect(resp.statusCode).toBe(200);
     expect(resp.body).toContain('Flappy SOV');
+    expect(String(resp.headers['Content-Security-Policy'] || '')).toContain('sandbox allow-scripts');
   });
 
-  it('POST /api/dapps/rpc executes wallet:pay when permitted and settles user balance', async () => {
+  it('POST /api/dapps/rpc executes positive wallet:pay when permitted and rejects negative/zero minting', async () => {
+    const sessionTok = ensureAuthedSession();
     // 1. Launch to obtain token
     const launch = createMockReqRes('POST', '/api/dapps/launch', {
       dappId: 'dapp_flappy_sov',
-      userDid: 'did:key:z6MkoVmKwZQZ9GyXrNEyztNNuYK3e36NqvfHri1vSTRQEFDD',
-    });
+      userDid: testActorDid,
+    }, { authorization: `Bearer ${sessionTok}` });
     await handleDAppRoutes(launch.req, launch.res);
     const token = launch.getResponse().json().launchToken;
 
-    // Ensure user has initial balance
-    let user = sovraDb.getUserByDid('did:key:z6MkoVmKwZQZ9GyXrNEyztNNuYK3e36NqvfHri1vSTRQEFDD');
-    if (!user) {
-      sovraDb.saveUser({
-        did: 'did:key:z6MkoVmKwZQZ9GyXrNEyztNNuYK3e36NqvfHri1vSTRQEFDD',
-        handle: 'creator',
-        name: 'Creator',
-        balance_sov: 50.0,
-      } as any);
-    } else {
-      user.balance_sov = 50.0;
-      sovraDb.save();
-    }
+    // 1b. Reject negative amount minting exploit (VULN-P0-03)
+    const negRpc = createMockReqRes('POST', '/api/dapps/rpc', {
+      launchToken: token,
+      method: 'wallet:pay',
+      params: { amount: -100, memo: 'Negative Mint Exploit' },
+    });
+    await handleDAppRoutes(negRpc.req, negRpc.res);
+    expect(negRpc.getResponse().statusCode).toBe(400);
 
-    // 2. Execute RPC
+    // 2. Execute legitimate RPC
     const rpc = createMockReqRes('POST', '/api/dapps/rpc', {
       launchToken: token,
       method: 'wallet:pay',

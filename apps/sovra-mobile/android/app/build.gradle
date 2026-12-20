@@ -5,14 +5,30 @@ plugins {
 
 android {
     namespace = "network.sovra.mobile"
-    compileSdk = 34
+    compileSdk = 36
+
+    buildFeatures {
+        buildConfig = true
+    }
 
     defaultConfig {
         applicationId = "network.sovra.mobile"
         minSdk = 24
-        targetSdk = 34
+        targetSdk = 36
         versionCode = 1
         versionName = "1.0.0"
+        def tlsPins = (System.getenv("SOVRA_TLS_SPKI_PINS") ?: "").replace("\"", "")
+        def playProjectNum = 0L
+        try {
+            def rawProj = System.getenv("SOVRA_CLOUD_PROJECT_NUMBER")
+            if (rawProj != null && rawProj.trim().length() > 0) {
+                playProjectNum = Long.parseLong(rawProj.trim())
+            }
+        } catch (Exception ignored) {
+            playProjectNum = 0L
+        }
+        buildConfigField "String", "SOVRA_TLS_SPKI_PINS", "\"${tlsPins}\""
+        buildConfigField "long", "SOVRA_CLOUD_PROJECT_NUMBER", "${playProjectNum}L"
     }
 
     signingConfigs {
@@ -29,6 +45,16 @@ android {
                 throw new GradleException(
                     "Release builds require SOVRA_RELEASE_KEYSTORE_FILE, SOVRA_RELEASE_KEYSTORE_PASSWORD, SOVRA_RELEASE_KEY_ALIAS, and SOVRA_RELEASE_KEY_PASSWORD environment variables."
                 )
+            }
+            if (isReleaseTask) {
+                def envPins = (System.getenv("SOVRA_TLS_SPKI_PINS") ?: "").trim()
+                def envProj = (System.getenv("SOVRA_CLOUD_PROJECT_NUMBER") ?: "0").trim()
+                if (envPins.isEmpty()) {
+                    throw new GradleException("Release builds require non-empty SOVRA_TLS_SPKI_PINS for OkHttp TLS pinning.")
+                }
+                if (envProj == "0" || envProj.isEmpty()) {
+                    throw new GradleException("Release builds require non-zero SOVRA_CLOUD_PROJECT_NUMBER for Play Integrity attestation.")
+                }
             }
             if (ksFile && ksPass && ksAlias && ksKeyPass) {
                 storeFile file(ksFile)
@@ -75,6 +101,10 @@ tasks.withType(org.gradle.api.tasks.bundling.AbstractArchiveTask).configureEach 
 dependencies {
     implementation("androidx.core:core-ktx:1.12.0")
     implementation("androidx.appcompat:appcompat:1.6.1")
+    implementation("androidx.biometric:biometric:1.1.0")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.google.android.play:integrity:1.4.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
     implementation("com.facebook.react:react-android:0.73.6")
+    testImplementation("junit:junit:4.13.2")
 }

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { sovraDb } from '../../scripts/database-engine.ts';
+import { createSignedStreamTicket } from '../../scripts/routes/media.routes.ts';
 
 describe('Sovra Creator VIP Monetization & AirDrop Mesh Radar Engine Suite', () => {
   const BASE_URL = 'http://localhost:3001';
@@ -10,27 +11,58 @@ describe('Sovra Creator VIP Monetization & AirDrop Mesh Radar Engine Suite', () 
   describe('1. Creator P2P Micro-Tipping & 95/5 Split Settlement', () => {
     it('processes P2P micro-tips with 95% creator split, 5% seeder split, and 0% platform fee', async () => {
       const ts = Date.now();
-      const senderDid = `did:sovra:tipper_${ts}`;
-      const creatorDid = `did:sovra:creator_${ts}`;
-
-      // Register tipper and creator in DB
-      sovraDb.registerUser({
-        did: senderDid,
-        handle: `@tipper_${ts}`,
-        displayName: 'Generous Supporter',
+      // Register tipper and creator via live server + set authoritative test balances in SQLite
+      const tipRegRes = await fetch(`${BASE_URL}/api/user/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ handle: `@tipper_${ts}`, displayName: 'Generous Supporter' }),
       });
-      sovraDb.registerUser({
-        did: creatorDid,
-        handle: `@creator_${ts}`,
-        displayName: 'Master Creator',
-      });
+      const tipReg = await tipRegRes.json();
+      expect(tipRegRes.status).toBe(200);
+      const senderDid = tipReg.user.did;
+      const senderToken = tipReg.sessionToken;
 
-      const senderBefore = sovraDb.findUserByDid(senderDid)!.balanceSov;
-      const creatorBefore = sovraDb.findUserByDid(creatorDid)!.balanceSov;
+      const crRegRes = await fetch(`${BASE_URL}/api/user/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ handle: `@creator_${ts}`, displayName: 'Master Creator' }),
+      });
+      const crReg = await crRegRes.json();
+      expect(crRegRes.status).toBe(200);
+      const creatorDid = crReg.user.did;
+
+      const sqlite = sovraDb.getSqliteEngine()?.getRawDb();
+      sqlite?.prepare('UPDATE users SET balance_sov = 100.0 WHERE did = ?').run(senderDid);
+      sqlite?.prepare('UPDATE users SET balance_sov = 0.0 WHERE did = ?').run(creatorDid);
+
+      const senderBefore = 100.0;
+      const creatorBefore = 0.0;
+
+      // Negative control: unauthenticated tip must fail 401
+      const unauthRes = await fetch(`${BASE_URL}/api/creator/tip`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fromDid: senderDid, creatorDid, amount: 5, targetType: 'post' }),
+      });
+      expect(unauthRes.status).toBe(401);
+
+      // Negative control: spoofed fromDid must fail 403
+      const spoofRes = await fetch(`${BASE_URL}/api/creator/tip`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${senderToken}`,
+        },
+        body: JSON.stringify({ fromDid: creatorDid, creatorDid, amount: 5, targetType: 'post' }),
+      });
+      expect(spoofRes.status).toBe(403);
 
       const res = await fetch(`${BASE_URL}/api/creator/tip`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${senderToken}`,
+        },
         body: JSON.stringify({
           fromDid: senderDid,
           creatorDid,
@@ -54,17 +86,32 @@ describe('Sovra Creator VIP Monetization & AirDrop Mesh Radar Engine Suite', () 
 
       // Verify creator's balance received 95% directly
       await new Promise(r => setTimeout(r, 100));
-      sovraDb.load(true);
-      const creatorAfter = sovraDb.findUserByDid(creatorDid)!.balanceSov;
+      const creatorRow = sqlite?.prepare('SELECT balance_sov FROM users WHERE did = ?').get(creatorDid) as any;
+      const creatorAfter = creatorRow ? Number(creatorRow.balance_sov) : (sovraDb.load(true), sovraDb.findUserByDid(creatorDid)!.balanceSov);
       expect(creatorAfter).toBeCloseTo(creatorBefore + 19, 2);
     });
 
     it('rejects invalid, negative, or zero tip amounts with HTTP 400', async () => {
-      const res = await fetch(`${BASE_URL}/api/creator/tip`, {
+      const ts = Date.now();
+      const regRes = await fetch(`${BASE_URL}/api/user/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ handle: `@neg_sender_${ts}`, displayName: 'Neg Sender' }),
+      });
+      const reg = await regRes.json();
+      expect(regRes.status).toBe(200);
+      const sDid = reg.user.did;
+      const sqlite = sovraDb.getSqliteEngine()?.getRawDb();
+      sqlite?.prepare('UPDATE users SET balance_sov = 50.0 WHERE did = ?').run(sDid);
+
+      const res = await fetch(`${BASE_URL}/api/creator/tip`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${reg.sessionToken}`,
+        },
         body: JSON.stringify({
-          fromDid: 'did:sovra:soundwave_sender',
+          fromDid: sDid,
           creatorDid: 'did:sovra:soundwave_merchant',
           amount: -5,
           targetType: 'post',
@@ -78,11 +125,26 @@ describe('Sovra Creator VIP Monetization & AirDrop Mesh Radar Engine Suite', () 
     });
 
     it('rejects tips when sender has insufficient balance', async () => {
-      const res = await fetch(`${BASE_URL}/api/creator/tip`, {
+      const ts = Date.now();
+      const regRes = await fetch(`${BASE_URL}/api/user/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ handle: `@poor_sender_${ts}`, displayName: 'Poor Sender' }),
+      });
+      const reg = await regRes.json();
+      expect(regRes.status).toBe(200);
+      const sDid = reg.user.did;
+      const sqlite = sovraDb.getSqliteEngine()?.getRawDb();
+      sqlite?.prepare('UPDATE users SET balance_sov = 1.0 WHERE did = ?').run(sDid);
+
+      const res = await fetch(`${BASE_URL}/api/creator/tip`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${reg.sessionToken}`,
+        },
         body: JSON.stringify({
-          fromDid: 'did:sovra:soundwave_sender',
+          fromDid: sDid,
           creatorDid: 'did:sovra:soundwave_merchant',
           amount: 999999, // Exceeds balance
           targetType: 'post',
@@ -130,10 +192,18 @@ describe('Sovra Creator VIP Monetization & AirDrop Mesh Radar Engine Suite', () 
       expect(data.status).toBe('VIP_PASS_RESTRICTED');
     });
 
-    it('grants streaming access to VIP media when a valid VIP membership ticket header is provided', async () => {
-      const res = await fetch(`${BASE_URL}/api/feed/video/vip_exclusive_stream.mp4`, {
+    it('grants streaming access to VIP media when a cryptographically signed VIP membership ticket is provided and rejects legacy static ticket', async () => {
+      const forgedStaticRes = await fetch(`${BASE_URL}/api/feed/video/vip_exclusive_stream.mp4`, {
         headers: {
           'x-sovra-vip-ticket': 'sov_vip_pass_master_access_ticket',
+        },
+      });
+      expect(forgedStaticRes.status).toBe(403);
+
+      const signedTicket = createSignedStreamTicket('vip_exclusive_stream', 'sovra1vipholder_e2e_test', 120);
+      const res = await fetch(`${BASE_URL}/api/feed/video/vip_exclusive_stream.mp4`, {
+        headers: {
+          'x-sovra-vip-ticket': signedTicket,
         },
       });
 
@@ -147,6 +217,30 @@ describe('Sovra Creator VIP Monetization & AirDrop Mesh Radar Engine Suite', () 
   // =========================================================================
   describe('4. AirDrop-Style BLE Mesh Radar & DTN Relay', () => {
     it('discovers nearby BLE peers with spatial triangulation and cryptographic beacon verification', async () => {
+      const ts = Date.now();
+      for (let i = 1; i <= 3; i++) {
+        const reg = await fetch(`${BASE_URL}/api/user/register`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ handle: `@ble_peer_${i}_${ts}`, displayName: `BLE Peer ${i}` }),
+        });
+        const regData = await reg.json();
+        const bRes = await fetch(`${BASE_URL}/api/mesh/ble/beacon`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${regData.sessionToken}`,
+          },
+          body: JSON.stringify({
+            peerDid: regData.user.did,
+            handle: regData.user.handle,
+            displayName: `BLE Peer ${i}`,
+            rssiDbm: -45 - i * 4,
+          }),
+        });
+        expect(bRes.status).toBe(200);
+      }
+
       const res = await fetch(`${BASE_URL}/api/mesh/ble/scan`);
       expect(res.status).toBe(200);
       const data = await res.json();

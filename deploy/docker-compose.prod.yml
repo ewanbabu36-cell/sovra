@@ -30,8 +30,12 @@ services:
       - sovra-data-wal:/app/.sovra-storage-prod
     ports:
       - "4001:4001" # Sovereign Noise_XX P2P Mesh
-      - "3001:3001" # Internal HTTP Microservices
-      - "3443:3443" # Mobile WebRTC Secure Calling
+      - "127.0.0.1:3001:3001" # Loopback HTTP (exposed publicly only via Caddy TLS)
+      - "127.0.0.1:3443:3443" # Internal WebRTC signaling
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     deploy:
       resources:
         limits:

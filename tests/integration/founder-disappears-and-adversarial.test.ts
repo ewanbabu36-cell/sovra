@@ -456,17 +456,30 @@ describe('SOVRA Founder-Independent Network & Adversarial Chaos Matrix (Phases 2
       { receiptId: `rcpt_self_${uid}`, contentCid: 'bafkreiabc', seederDid, downloaderDid: seederDid, bytesServed: 1024 * 1024 * 1024, totalMediaBytes: 1024 * 1024 * 1024, timestamp: Date.now() },
       dlA.privateKey,
     );
-    const callCtx = (bodyObj: any) => {
+    const callCtx = (bodyObj: any, authenticated = true) => {
       const m = createMockReqRes('POST', '/api/wallet/claim-seeder-yield', bodyObj);
+      const principal = authenticated
+        ? { did: seederDid, deviceId: 'dev1', devicePublicKeyHex: bytesToHex(dlA.publicKey) }
+        : null;
       return handleWalletRoutes({
         req: m.req,
         res: m.res,
         url: new URL('http://127.0.0.1:3001/api/wallet/claim-seeder-yield'),
         readBoundedBody: async () => ({ body: JSON.stringify(bodyObj), ok: true }),
-        resolvePrincipal: () => ({ did: seederDid, deviceId: 'dev1', devicePublicKeyHex: bytesToHex(dlA.publicKey) }),
-        enforceAuth: () => null,
+        resolvePrincipal: () => principal,
+        enforceAuth: (_req: any, res: any) => {
+          if (!principal) {
+            res.writeHead(401, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: 'Unauthorized' }));
+            return null;
+          }
+          return principal;
+        },
       }).then(() => m.getResult());
     };
+
+    const unauthClaim = await callCtx({ did: seederDid, receipts: [] }, false);
+    expect(unauthClaim.status).toBe(401);
 
     const selfRes = await callCtx({ did: seederDid, receipts: [selfSigReceipt] });
     expect(selfRes.status).toBe(400);

@@ -24,6 +24,7 @@ describe('Production Social Graph & Multi-Device Session Lifecycle', () => {
         name: 'Alice Sovereign',
         bio: 'Decentralized identity pioneer',
         device: 'Laptop Core X',
+        securityPin: '123456',
       }),
     });
     expect(resA.status).toBe(200);
@@ -42,6 +43,7 @@ describe('Production Social Graph & Multi-Device Session Lifecycle', () => {
         name: 'Bob Mesh Node',
         bio: 'libp2p enthusiast',
         device: 'Mobile Node',
+        securityPin: '123456',
       }),
     });
     expect(resB.status).toBe(200);

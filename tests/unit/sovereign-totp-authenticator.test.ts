@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, vi } from 'vitest';
 import { sovraDb } from '../../scripts/database-engine.js';
 
 describe('Sovereign RFC 6238 TOTP Authenticator & Multi-Factor Security Suite', () => {
@@ -45,12 +45,16 @@ describe('Sovereign RFC 6238 TOTP Authenticator & Multi-Factor Security Suite', 
     expect(uri).toContain('period=30');
   });
 
-  it('enforces timing-safe 6-digit Security PIN verification and updates', () => {
+  it('enforces timing-safe salted scrypt 6-digit Security PIN verification and updates', () => {
     const hash = sovraDb.hashSecurityPin('849201');
+    const hash2 = sovraDb.hashSecurityPin('849201');
     expect(hash).toBeDefined();
-    expect(hash.length).toBe(64);
+    expect(hash.startsWith('$scrypt$')).toBe(true);
+    expect(hash.length).toBeGreaterThanOrEqual(64);
+    expect(hash).not.toBe(hash2);
 
     expect(sovraDb.verifySecurityPin('849201', hash)).toBe(true);
+    expect(sovraDb.verifySecurityPin('849201', hash2)).toBe(true);
     expect(sovraDb.verifySecurityPin('123456', hash)).toBe(false);
     expect(sovraDb.verifySecurityPin('', hash)).toBe(false);
   });
@@ -110,8 +114,13 @@ describe('Sovereign RFC 6238 TOTP Authenticator & Multi-Factor Security Suite', 
     expect(loginWithoutTotp.ok).toBe(false);
     expect(loginWithoutTotp.error).toBe('Invalid credentials');
 
-    const freshCode = sovraDb.computeTotpCode(userSecret);
-    const loginWithTotp = sovraDb.loginUser(handle, 'Desktop', { pin: initialPin, totpCode: freshCode });
+    // Replay of the exact same TOTP code used to enable 2FA must be rejected (RFC 6238 anti-replay)
+    const replayAttempt = sovraDb.loginUser(handle, 'Desktop', { pin: initialPin, totpCode: validCode });
+    expect(replayAttempt.ok).toBe(false);
+
+    // Next 30s time step code succeeds
+    const nextCode = sovraDb.computeTotpCode(userSecret, 1);
+    const loginWithTotp = sovraDb.loginUser(handle, 'Desktop', { pin: initialPin, totpCode: nextCode });
     expect(loginWithTotp.ok).toBe(true);
 
     // 5. Update Security PIN
@@ -121,12 +130,21 @@ describe('Sovereign RFC 6238 TOTP Authenticator & Multi-Factor Security Suite', 
     const goodPinUpdateRes = sovraDb.updateSecurityPin(did, initialPin, '112233');
     expect(goodPinUpdateRes.ok).toBe(true);
 
-    // 6. Disable 2FA using new Security PIN
+    // 6. Disable 2FA requires valid Security PIN AND fresh TOTP step-up code
     const disableWrongPinRes = sovraDb.disableUserTotp(did, 'wrong_pin');
     expect(disableWrongPinRes.ok).toBe(false);
 
-    const disableGoodPinRes = sovraDb.disableUserTotp(did, '112233');
-    expect(disableGoodPinRes.ok).toBe(true);
+    const disableMissingTotpRes = sovraDb.disableUserTotp(did, '112233');
+    expect(disableMissingTotpRes.ok).toBe(false);
+
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 65000);
+    try {
+      const disableStepUpCode = sovraDb.computeTotpCode(userSecret, 0);
+      const disableGoodPinRes = sovraDb.disableUserTotp(did, '112233', disableStepUpCode);
+      expect(disableGoodPinRes.ok).toBe(true);
+    } finally {
+      nowSpy.mockRestore();
+    }
 
     // 7. After disabling TOTP, login succeeds with the updated PIN alone
     const loginAfterDisable = sovraDb.loginUser(handle, 'Desktop', { pin: '112233' });

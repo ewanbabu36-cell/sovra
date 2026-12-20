@@ -1,5 +1,6 @@
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import crypto from 'node:crypto';
+import http from 'node:http';
 import { handleEnterpriseProtocolRoutes } from '../../scripts/routes/enterprise-protocol.routes.ts';
 import { sovraDb } from '../../scripts/database-engine.ts';
 import { EventEmitter } from 'node:events';
@@ -164,30 +165,78 @@ describe('Target Multi-Chain Non-Custodial Liquidity Settlement Bridge', () => {
 
   // 2. Base L2 USDC Settlement
   describe('Base L2 USDC Non-Custodial Meta-Transaction Settlement', () => {
-    it('settles SOV earnings into Base L2 USDC with strict state machine', async () => {
+    it('queues PENDING_RELAY with null txHash offline and commits ONLY after live JSON-RPC receipt verification', async () => {
+      const prevEvmRpc = process.env.SOVRA_EVM_RPC_URL;
+      delete process.env.SOVRA_EVM_RPC_URL;
       const targetAddress = '0x8ba1f109551bD432803012645Ac136ddd64DBA72';
-      const { req, res, getResponse } = createMockReqRes('POST', '/api/bridge/evm/settle', {
+
+      // Without RPC/signedTx: stays PENDING_RELAY with txHash: null (zero fabricated hashes)
+      const pendingCall = createMockReqRes('POST', '/api/bridge/evm/settle', {
         creatorDid: recipientDid,
         targetAddress,
         network: 'base',
         token: 'USDC',
         amountSov: 50.0,
       });
+      expect(await handleEnterpriseProtocolRoutes(pendingCall.req, pendingCall.res)).toBe(true);
+      const pendingResp = pendingCall.getResponse();
+      expect(pendingResp.statusCode).toBe(200);
+      const pendingJson = pendingResp.json();
+      expect(pendingJson.ok).toBe(true);
+      expect(pendingJson.txHash).toBeNull();
+      expect(pendingJson.state).toBe('PENDING_RELAY');
+      expect(pendingJson.settlementStatus).toBe('PENDING_RELAY');
 
-      const handled = await handleEnterpriseProtocolRoutes(req, res);
-      expect(handled).toBe(true);
+      // Spin up local JSON-RPC server simulating Base L2 RPC
+      const realTxHash = '0x' + 'ab'.repeat(32);
+      const rpcServer = http.createServer((r, w) => {
+        const chunks: Buffer[] = [];
+        r.on('data', c => chunks.push(c));
+        r.on('end', () => {
+          const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          let result: any = null;
+          if (body.method === 'eth_sendRawTransaction') {
+            result = realTxHash;
+          } else if (body.method === 'eth_getTransactionReceipt') {
+            result = { transactionHash: realTxHash, status: '0x1', blockNumber: '0x1234' };
+          }
+          w.writeHead(200, { 'Content-Type': 'application/json' });
+          w.end(JSON.stringify({ jsonrpc: '2.0', id: body.id, result }));
+        });
+      });
+      await new Promise<void>(resolve => rpcServer.listen(0, '127.0.0.1', resolve));
+      const port = (rpcServer.address() as any).port;
+      process.env.SOVRA_EVM_RPC_URL = `http://127.0.0.1:${port}`;
 
-      const resp = getResponse();
-      expect(resp.statusCode).toBe(200);
-      const json = resp.json();
-      expect(json.ok).toBe(true);
-      expect(json.chainId).toBe(8453);
-      expect(json.network).toBe('base');
-      expect(json.settledUsdc).toBe(50.0);
-      expect(json.txHash).toMatch(/^0x[0-9a-f]{64}$/);
-      expect(json.targetAddress).toBe(targetAddress);
-      expect(json.state).toBe('COMPLETED');
-      expect(json.settlementStatus).toBe('COMMITTED_L2');
+      try {
+        const { req, res, getResponse } = createMockReqRes('POST', '/api/bridge/evm/settle', {
+          creatorDid: recipientDid,
+          targetAddress,
+          network: 'base',
+          token: 'USDC',
+          amountSov: 50.0,
+          signedTx: '0x' + '02f870'.repeat(12),
+        });
+
+        const handled = await handleEnterpriseProtocolRoutes(req, res);
+        expect(handled).toBe(true);
+
+        const resp = getResponse();
+        expect(resp.statusCode).toBe(200);
+        const json = resp.json();
+        expect(json.ok).toBe(true);
+        expect(json.chainId).toBe(8453);
+        expect(json.network).toBe('base');
+        expect(json.settledUsdc).toBe(50.0);
+        expect(json.txHash).toBe(realTxHash);
+        expect(json.targetAddress).toBe(targetAddress);
+        expect(json.state).toBe('COMPLETED');
+        expect(json.settlementStatus).toBe('COMMITTED_L2');
+      } finally {
+        await new Promise<void>(resolve => rpcServer.close(() => resolve()));
+        if (prevEvmRpc === undefined) delete process.env.SOVRA_EVM_RPC_URL;
+        else process.env.SOVRA_EVM_RPC_URL = prevEvmRpc;
+      }
     });
 
     it('rejects malformed EVM addresses (Fail-Closed Non-Custodial Binding)', async () => {
@@ -251,25 +300,53 @@ describe('Target Multi-Chain Non-Custodial Liquidity Settlement Bridge', () => {
       generatedQuoteId = json.quoteId;
     });
 
-    it('settles Solana SPL micro-liquidity swap (PENDING_RELAY -> COMMITTED_SOLANA_SPL)', async () => {
-      const { req, res, getResponse } = createMockReqRes('POST', '/api/bridge/solana/settle', {
-        quoteId: generatedQuoteId,
-        creatorDid: recipientDid,
-        solanaAddress: validSolanaAddress,
-        amountSov: 40.0,
+    it('settles Solana SPL micro-liquidity swap via live JSON-RPC verification (PENDING_RELAY -> COMMITTED_SOLANA_SPL)', async () => {
+      const prevSolRpc = process.env.SOVRA_SOLANA_RPC_URL;
+      const realSolSig = '5' + 'SolanaVerifiedTxSignatureBase58Proof'.padEnd(63, '9');
+      const solRpcServer = http.createServer((r, w) => {
+        const chunks: Buffer[] = [];
+        r.on('data', c => chunks.push(c));
+        r.on('end', () => {
+          const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          let result: any = null;
+          if (body.method === 'sendTransaction') {
+            result = realSolSig;
+          } else if (body.method === 'getSignatureStatuses') {
+            result = { value: [{ confirmationStatus: 'finalized', err: null }] };
+          }
+          w.writeHead(200, { 'Content-Type': 'application/json' });
+          w.end(JSON.stringify({ jsonrpc: '2.0', id: body.id, result }));
+        });
       });
+      await new Promise<void>(resolve => solRpcServer.listen(0, '127.0.0.1', resolve));
+      const port = (solRpcServer.address() as any).port;
+      process.env.SOVRA_SOLANA_RPC_URL = `http://127.0.0.1:${port}`;
 
-      const handled = await handleEnterpriseProtocolRoutes(req, res);
-      expect(handled).toBe(true);
+      try {
+        const { req, res, getResponse } = createMockReqRes('POST', '/api/bridge/solana/settle', {
+          quoteId: generatedQuoteId,
+          creatorDid: recipientDid,
+          solanaAddress: validSolanaAddress,
+          amountSov: 40.0,
+          signedTx: Buffer.from('mock_signed_solana_tx_bytes').toString('base64'),
+        });
 
-      const resp = getResponse();
-      expect(resp.statusCode).toBe(200);
-      const json = resp.json();
-      expect(json.ok).toBe(true);
-      expect(json.state).toBe('COMPLETED');
-      expect(json.solSettled).toBe(2.0);
-      expect(json.settlementStatus).toBe('COMMITTED_SOLANA_SPL');
-      expect(json.txSignature).toMatch(/^0x[0-9a-f]{64}$/);
+        const handled = await handleEnterpriseProtocolRoutes(req, res);
+        expect(handled).toBe(true);
+
+        const resp = getResponse();
+        expect(resp.statusCode).toBe(200);
+        const json = resp.json();
+        expect(json.ok).toBe(true);
+        expect(json.state).toBe('COMPLETED');
+        expect(json.solSettled).toBe(2.0);
+        expect(json.settlementStatus).toBe('COMMITTED_SOLANA_SPL');
+        expect(json.txSignature).toBe(realSolSig);
+      } finally {
+        await new Promise<void>(resolve => solRpcServer.close(() => resolve()));
+        if (prevSolRpc === undefined) delete process.env.SOVRA_SOLANA_RPC_URL;
+        else process.env.SOVRA_SOLANA_RPC_URL = prevSolRpc;
+      }
     });
 
     it('rejects invalid Solana address formats', async () => {

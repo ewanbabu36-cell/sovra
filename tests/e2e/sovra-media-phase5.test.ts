@@ -25,8 +25,9 @@ describe('SOVRA Phase 5: Media Experience Verification Suite', () => {
   let sampleVideoCid: string;
   let privateVideoCid: string;
   let privatePostId: string;
-  const videoPayloadSize = 16384; // 16 KB binary buffer
-  const sampleVideoBuffer = crypto.randomBytes(videoPayloadSize);
+  const videoPayloadSize = 16384; // 16 KB MP4 binary buffer with valid ftyp header
+  const mp4Header = Buffer.from('AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDE=', 'base64');
+  const sampleVideoBuffer = Buffer.concat([mp4Header, crypto.randomBytes(videoPayloadSize - mp4Header.length)]);
 
   beforeAll(async () => {
     // 1. Register User A (Creator / Owner)
@@ -226,7 +227,7 @@ describe('SOVRA Phase 5: Media Experience Verification Suite', () => {
   // ==========================================================================
   describe('3. Video Access Control & BOLA/IDOR Protection', () => {
     it('creates a private post containing video owned by User A', async () => {
-      const privateBuffer = crypto.randomBytes(4096);
+      const privateBuffer = Buffer.concat([mp4Header, crypto.randomBytes(4096 - mp4Header.length)]);
       const res = await fetch(`${BASE_URL}/api/feed/create`, {
         method: 'POST',
         headers: {

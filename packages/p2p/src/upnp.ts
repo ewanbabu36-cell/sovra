@@ -19,6 +19,7 @@ export interface PortMappingRequest {
   readonly multicastAddress?: string;
   readonly multicastPort?: number;
   readonly timeoutMs?: number;
+  readonly allowLoopbackForTesting?: boolean;
 }
 
 export interface PortMappingLease {
@@ -36,6 +37,7 @@ export interface PortMappingLease {
   readonly pcpPort?: number;
   readonly pcpNonceHex?: string;
   readonly clientIp?: string;
+  readonly allowLoopbackForTesting?: boolean;
 }
 
 export type PortMappingResult =
@@ -196,17 +198,69 @@ function parseSsdpLocation(rawHeaders: string): string | null {
   return m?.[1]?.trim() || null;
 }
 
-function httpGetText(urlStr: string, timeoutMs: number): Promise<string | null> {
+function isSafeUpnpLanUrl(urlStr: string, allowLoopbackForTesting = false): URL | null {
+  try {
+    const parsed = new URL(urlStr);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    if (parsed.username || parsed.password) return null;
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    const allowLoopback = allowLoopbackForTesting && process.env.NODE_ENV !== 'production';
+    // Always block cloud metadata / link-local and unspecified hosts
+    if (
+      host === '0.0.0.0' ||
+      host === 'metadata.google.internal' ||
+      host.startsWith('169.254.') ||
+      host.startsWith('fe80:')
+    ) {
+      return null;
+    }
+    if (allowLoopback && (host === '127.0.0.1' || host === '::1' || host === 'localhost')) {
+      return parsed;
+    }
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '::1' ||
+      host.startsWith('127.')
+    ) {
+      return null;
+    }
+    // UPnP IGD gateways MUST be RFC1918 private IPv4 literals (prevents SSRF to arbitrary external/metadata hosts)
+    if (!/^(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})$/.test(host)) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function httpGetText(urlStr: string, timeoutMs: number, allowLoopbackForTesting = false): Promise<string | null> {
   return new Promise(resolve => {
+    const safeTarget = isSafeUpnpLanUrl(urlStr, allowLoopbackForTesting);
+    if (!safeTarget) {
+      resolve(null);
+      return;
+    }
     try {
-      const req = http.get(urlStr, { timeout: timeoutMs }, res => {
-        if ((res.statusCode ?? 0) >= 400) {
+      const req = http.get(safeTarget, { timeout: timeoutMs }, res => {
+        if ((res.statusCode ?? 0) >= 300) {
           res.resume();
           resolve(null);
           return;
         }
         const chunks: Buffer[] = [];
-        res.on('data', (c: Buffer) => chunks.push(c));
+        let total = 0;
+        const MAX_UPNP_BYTES = 256 * 1024;
+        res.on('data', (c: Buffer) => {
+          total += c.length;
+          if (total > MAX_UPNP_BYTES) {
+            req.destroy();
+            resolve(null);
+            return;
+          }
+          chunks.push(c);
+        });
         res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
       });
       req.on('error', () => resolve(null));
@@ -226,7 +280,12 @@ function postUpnpSoap(
   action: string,
   innerXml: string,
   timeoutMs: number,
+  allowLoopbackForTesting = false,
 ): Promise<{ ok: boolean; status: number; body: string }> {
+  const safeTarget = isSafeUpnpLanUrl(controlUrl, allowLoopbackForTesting);
+  if (!safeTarget) {
+    return Promise.resolve({ ok: false, status: 403, body: 'Blocked unsafe UPnP controlURL (SSRF protection)' });
+  }
   const envelope =
     '<?xml version="1.0"?>' +
     '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">' +
@@ -234,7 +293,7 @@ function postUpnpSoap(
 
   return new Promise(resolve => {
     try {
-      const target = new URL(controlUrl);
+      const target = safeTarget;
       const req = http.request(
         target,
         {
@@ -478,7 +537,8 @@ export class AutoPortMapper {
       ));
 
     if (locationUrl) {
-      const xml = await httpGetText(locationUrl, timeoutMs);
+      const allowLoopback = Boolean(req.allowLoopbackForTesting);
+      const xml = await httpGetText(locationUrl, timeoutMs, allowLoopback);
       const endpoint = xml ? extractUpnpControlEndpoint(xml, locationUrl) : null;
       if (endpoint) {
         const desc = (req.description || 'Sovra P2P Node').replace(/[<>&"]/g, '');
@@ -495,6 +555,7 @@ export class AutoPortMapper {
             `<NewPortMappingDescription>${desc}</NewPortMappingDescription>` +
             `<NewLeaseDuration>${leaseSeconds}</NewLeaseDuration>`,
           timeoutMs,
+          allowLoopback,
         );
         if (addRes.ok) {
           const extRes = await postUpnpSoap(
@@ -503,6 +564,7 @@ export class AutoPortMapper {
             'GetExternalIPAddress',
             '',
             timeoutMs,
+            allowLoopback,
           );
           const ipMatch = extRes.body.match(/<NewExternalIPAddress>([^<]+)<\/NewExternalIPAddress>/i);
           const externalIp = ipMatch?.[1]?.trim() || localIp;
@@ -516,6 +578,7 @@ export class AutoPortMapper {
             leaseSeconds,
             controlUrl: endpoint.controlUrl,
             serviceType: endpoint.serviceType,
+            ...(allowLoopback ? { allowLoopbackForTesting: true } : {}),
           };
           this.activeLeases.push(lease);
           return lease;
@@ -576,6 +639,7 @@ export class AutoPortMapper {
             `<NewExternalPort>${lease.externalPort}</NewExternalPort>` +
             `<NewProtocol>${lease.protocol}</NewProtocol>`,
           timeoutMs,
+          Boolean(lease.allowLoopbackForTesting),
         ).catch(() => {});
       } else if (lease.method === 'nat-pmp' && lease.gatewayIp) {
         const pkt = buildNatPmpMappingPacket(lease.protocol, lease.internalPort, 0, 0);

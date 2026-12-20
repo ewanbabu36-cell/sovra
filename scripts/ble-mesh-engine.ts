@@ -114,7 +114,11 @@ export interface MeshPingResult {
   totalPings: number;
 }
 
-const BEACON_SECRET = process.env.SOVRA_BLE_HMAC_SECRET || 'sovra-ble-offline-mesh-v1-key';
+const resolvedBleSecret = (process.env.SOVRA_BLE_HMAC_SECRET || '').trim();
+if (process.env.NODE_ENV === 'production' && (!resolvedBleSecret || resolvedBleSecret.startsWith('replace_with_'))) {
+  throw new Error('[FATAL] SOVRA_BLE_HMAC_SECRET must be configured with a strong secret in production.');
+}
+const BEACON_SECRET = resolvedBleSecret || crypto.randomBytes(32).toString('hex');
 
 /**
  * Estimates physical distance in meters from RSSI (dBm) using the ITU/Log-Distance Path Loss model:

@@ -4,7 +4,7 @@
   "consensus_params": {
     "block": {
       "max_bytes": "22020096",
-      "max_gas": "-1",
+      "max_gas": "50000000",
       "time_iota_ms": "1000"
     },
     "evidence": {
@@ -41,35 +41,35 @@
         {
           "seat": 1,
           "did": "did:sovra:council-1",
-          "pub_key": "50dec499bc1281f64488a3ca9500c9c1a4eea67f5147af0450ee0deebf8601be",
+          "pub_key": "50c0d91ea175fb2f1e0fce9d42e2c4eecd3f90e4adc4d53996755646151c9f13",
           "role": "SECURITY_COUNCIL",
           "label": "Seat 1: Core Protocol"
         },
         {
           "seat": 2,
           "did": "did:sovra:council-2",
-          "pub_key": "a81cd7b53eb1edcfc9abce54679faf08ccaa002bd5898b63431f29cc964e67e3",
+          "pub_key": "29b48e12369314c58100cce40958503822c67e694603beb55b57341f5b67983a",
           "role": "SECURITY_COUNCIL",
           "label": "Seat 2: Cryptography & Zero-Knowledge"
         },
         {
           "seat": 3,
           "did": "did:sovra:council-3",
-          "pub_key": "d6cbcf5c5acf4688995801c2993a53f4c5ff164bd897362909fb2f1a5ede7724",
+          "pub_key": "1c053b3e67f567c082f2aa9e2deeb08f66a1f780d0033226b13f16d2b5bcb6dc",
           "role": "SECURITY_COUNCIL",
           "label": "Seat 3: Network Topology & P2P Mesh"
         },
         {
           "seat": 4,
           "did": "did:sovra:council-4",
-          "pub_key": "b5fc366f668f7d6dfc43a9b2942895ccb9e4eea5d7b1ca46f1e8c710347977ec",
+          "pub_key": "fd53035c1baacce7286055004e18345c63814c4fd0ec009a7eb755dacadfca57",
           "role": "SECURITY_COUNCIL",
           "label": "Seat 4: Community & Treasury Custody"
         },
         {
           "seat": 5,
           "did": "did:sovra:council-5",
-          "pub_key": "7f9c2d4509da86668f6c4b74fdda6c96438ec6d8d72cadd95491b25f2b2216fd",
+          "pub_key": "0d070eca474b8eab104282ff1e5c8f4da09977d705d0866004dc497871edf26c",
           "role": "SECURITY_COUNCIL",
           "label": "Seat 5: Emergency Response & Hardware Enclave"
         }
@@ -77,22 +77,50 @@
     }
   },
   "accounts": {
-    "sovra188bf7314475bba74c0740246e3f23dce62c5086d": "30000000000000",
+    "sovra1568f42ca14f9ce53fdc2c149db2a9e58c7a16698": "7500000000000",
+    "sovra1b22dfbba1042dce0088f46c5579a2494f1c28790": "7500000000000",
+    "sovra1e4ccdad4b54c6adbc90993d5a458a7decfb362e5": "7500000000000",
+    "sovra13c800d85af675cc13098236158c08bcc5c346aad": "7500000000000",
     "sovra1community000000000000000000000000000000": "40000000000000",
     "sovra1validatorpool00000000000000000000000000": "20000000000000",
     "sovra1seederescrow000000000000000000000000000": "10000000000000"
   },
   "validators": [
     {
-      "name": "sovra-mainnet-seed",
-      "address": "sovra188bf7314475bba74c0740246e3f23dce62c5086d",
-      "pub_key": "8236781f27b1ad67e951f8a33cc0d1a5f6cfdbff6563c5c123cb2caed6df7d42",
-      "voting_power": 100,
-      "node_id": "88bf7314475bba74c0740246e3f23dce62c5086d",
-      "p2p_addr": "88bf7314475bba74c0740246e3f23dce62c5086d@seed1.sovra.network:26656"
+      "name": "sovra-mainnet-val-0",
+      "address": "sovra1568f42ca14f9ce53fdc2c149db2a9e58c7a16698",
+      "pub_key": "c7772b2686508fbee641cec1739a3dfc9d0a64273056d5d3776d870f742db4a8",
+      "voting_power": 25,
+      "node_id": "568f42ca14f9ce53fdc2c149db2a9e58c7a16698",
+      "p2p_addr": "568f42ca14f9ce53fdc2c149db2a9e58c7a16698@val0.sovra.network:26656"
+    },
+    {
+      "name": "sovra-mainnet-val-1",
+      "address": "sovra1b22dfbba1042dce0088f46c5579a2494f1c28790",
+      "pub_key": "8fc9390fe842afcb437df0e60e6c142a3eb3f5a20c0130ac043d1bfde9ee59b1",
+      "voting_power": 25,
+      "node_id": "b22dfbba1042dce0088f46c5579a2494f1c28790",
+      "p2p_addr": "b22dfbba1042dce0088f46c5579a2494f1c28790@val1.sovra.network:26656"
+    },
+    {
+      "name": "sovra-mainnet-val-2",
+      "address": "sovra1e4ccdad4b54c6adbc90993d5a458a7decfb362e5",
+      "pub_key": "abbea69b7ea03e4993ac1a066ac7fc59c6bfb65f6c72b70d1339d477696814d5",
+      "voting_power": 25,
+      "node_id": "e4ccdad4b54c6adbc90993d5a458a7decfb362e5",
+      "p2p_addr": "e4ccdad4b54c6adbc90993d5a458a7decfb362e5@val2.sovra.network:26656"
+    },
+    {
+      "name": "sovra-mainnet-val-3",
+      "address": "sovra13c800d85af675cc13098236158c08bcc5c346aad",
+      "pub_key": "e1df677609e507a4bf12d15dfa605aa4f94d5797275b5091d3ab20ea40b8d33f",
+      "voting_power": 25,
+      "node_id": "3c800d85af675cc13098236158c08bcc5c346aad",
+      "p2p_addr": "3c800d85af675cc13098236158c08bcc5c346aad@val3.sovra.network:26656"
     }
   ],
   "seed_nodes": [
-    "88bf7314475bba74c0740246e3f23dce62c5086d@seed1.sovra.network:26656"
+    "568f42ca14f9ce53fdc2c149db2a9e58c7a16698@val0.sovra.network:26656",
+    "b22dfbba1042dce0088f46c5579a2494f1c28790@val1.sovra.network:26656"
   ]
 }

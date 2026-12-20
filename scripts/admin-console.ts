@@ -176,6 +176,21 @@ export interface AdminConsoleOptions {
   }>;
 }
 
+function escapeAdminSsrHtml(val: unknown): string {
+  return String(val == null ? '' : val)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function escapeAdminSsrJsArg(val: unknown): string {
+  return escapeAdminSsrHtml(
+    String(val == null ? '' : val).replace(/\\/g, '\\\\').replace(/[\r\n]/g, ' ')
+  );
+}
+
 export function renderAdminHtml(opts: AdminConsoleOptions): string {
   const {
     peerId,
@@ -1352,12 +1367,12 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
             <tbody id="meshPeersTableBody">
               ${meshPeers.length > 0 ? meshPeers.map(p => `
                 <tr>
-                  <td><span class="code-pill">${p.peerId}</span></td>
-                  <td>${p.transport || 'Noise_XX / Yamux'}</td>
-                  <td><span class="code-pill" style="color:#94a3b8;">${p.multiaddr || `/ip4/127.0.0.1/tcp/${tcpPort}`}</span></td>
-                  <td><span style="color:#10b981; font-weight: bold;">${p.latency || '8ms'}</span></td>
-                  <td>${p.role || 'Mesh Peer'}</td>
-                  <td><span class="ops-pill ${p.status === 'Active' || p.status === 'CONNECTED' ? 'online' : ''}"><span class="pulse-dot"></span> ${p.status || 'Active'}</span></td>
+                  <td><span class="code-pill">${escapeAdminSsrHtml(p.peerId)}</span></td>
+                  <td>${escapeAdminSsrHtml(p.transport || 'Noise_XX / Yamux')}</td>
+                  <td><span class="code-pill" style="color:#94a3b8;">${escapeAdminSsrHtml(p.multiaddr || `/ip4/127.0.0.1/tcp/${tcpPort}`)}</span></td>
+                  <td><span style="color:#10b981; font-weight: bold;">${escapeAdminSsrHtml(p.latency || '8ms')}</span></td>
+                  <td>${escapeAdminSsrHtml(p.role || 'Mesh Peer')}</td>
+                  <td><span class="ops-pill ${p.status === 'Active' || p.status === 'CONNECTED' ? 'online' : ''}"><span class="pulse-dot"></span> ${escapeAdminSsrHtml(p.status || 'Active')}</span></td>
                 </tr>
               `).join('') : `
                 <tr>
@@ -1423,11 +1438,11 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
             <tbody>
               ${pinnedCids.length > 0 ? pinnedCids.map(c => `
                 <tr>
-                  <td><span class="code-pill">${c.cid}</span></td>
-                  <td>${c.codec || 'dag-pb'}</td>
-                  <td>${c.size || '256 KB'}</td>
-                  <td><span style="color:#10b981; font-weight: bold;">${c.status || 'Pinned (Root)'}</span></td>
-                  <td><button class="copy-btn" onclick="copyValue('${c.cid}', this)">Copy CID</button></td>
+                  <td><span class="code-pill">${escapeAdminSsrHtml(c.cid)}</span></td>
+                  <td>${escapeAdminSsrHtml(c.codec || 'dag-pb')}</td>
+                  <td>${escapeAdminSsrHtml(c.size || '256 KB')}</td>
+                  <td><span style="color:#10b981; font-weight: bold;">${escapeAdminSsrHtml(c.status || 'Pinned (Root)')}</span></td>
+                  <td><button class="copy-btn" onclick="copyValue('${escapeAdminSsrJsArg(c.cid)}', this)">Copy CID</button></td>
                 </tr>
               `).join('') : `
                 <tr>
@@ -1702,25 +1717,25 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
             </thead>
             <tbody id="usersTableBody">
               ${registeredUsers.length === 0 ? `<tr><td colspan="7" style="text-align: center; color: #94a3b8; padding: 2rem;">No users registered yet in database.</td></tr>` : registeredUsers.map(u => `
-                <tr class="admin-user-row" data-handle="${(u.handle || '').toLowerCase()}" data-name="${(u.displayName || '').toLowerCase()}" data-did="${(u.did || '').toLowerCase()}" data-role="${u.role || 'USER'}">
-                  <td style="text-align: center;"><input type="checkbox" class="user-select-chk" value="${u.did}" onchange="updateAdminBatchToolbar()"></td>
+                <tr class="admin-user-row" data-handle="${escapeAdminSsrHtml((u.handle || '').toLowerCase())}" data-name="${escapeAdminSsrHtml((u.displayName || '').toLowerCase())}" data-did="${escapeAdminSsrHtml((u.did || '').toLowerCase())}" data-role="${escapeAdminSsrHtml(u.role || 'USER')}">
+                  <td style="text-align: center;"><input type="checkbox" class="user-select-chk" value="${escapeAdminSsrHtml(u.did)}" onchange="updateAdminBatchToolbar()"></td>
                   <td>
                     <div style="display: flex; align-items: center; gap: 0.65rem;">
                       <div style="width: 32px; height: 32px; border-radius: 50%; background: #6366f1; display: flex; align-items: center; justify-content: center; font-weight: bold; color: #fff; font-size: 0.85rem;">
-                        ${(u.displayName || u.handle)[0].toUpperCase()}
+                        ${escapeAdminSsrHtml(((u.displayName || u.handle || 'S')[0] || 'S').toUpperCase())}
                       </div>
                       <div>
                         <div style="font-weight: 700; color: #fff; display: flex; align-items: center; gap: 4px;">
-                          ${u.displayName}
+                          ${escapeAdminSsrHtml(u.displayName)}
                           ${u.isVerified ? '<span title="Verified Sovereign DID" style="color: #38bdf8; font-size: 0.85rem;">✓</span>' : ''}
                         </div>
-                        <div style="font-size: 0.72rem; color: #38bdf8; font-family: var(--font-mono);">${u.handle}</div>
+                        <div style="font-size: 0.72rem; color: #38bdf8; font-family: var(--font-mono);">${escapeAdminSsrHtml(u.handle)}</div>
                       </div>
                     </div>
                   </td>
                   <td>
                     <span class="code-pill" style="color: ${u.role === 'ADMIN' ? '#f87171' : u.role === 'CREATOR' ? '#a855f7' : u.role === 'OPERATOR' ? '#38bdf8' : '#94a3b8'}; border-color: rgba(255,255,255,0.1);">
-                      ${u.role || 'USER'}
+                      ${escapeAdminSsrHtml(u.role || 'USER')}
                     </span>
                   </td>
                   <td>
@@ -1729,24 +1744,24 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
                     </span>
                   </td>
                   <td>
-                    <strong style="color: #fbbf24; font-family: var(--font-mono);">${(u.balanceSov ?? 500).toFixed(2)} SOV</strong>
+                    <strong style="color: #fbbf24; font-family: var(--font-mono);">${(u.balanceSov ?? 0).toFixed(2)} SOV</strong>
                   </td>
                   <td>
-                    <span class="code-pill" title="${u.did}">${u.did.length > 20 ? u.did.substring(0, 20) + '...' : u.did}</span>
-                    <button class="copy-btn" onclick="copyValue('${u.did}', this)">Copy</button>
+                    <span class="code-pill" title="${escapeAdminSsrHtml(u.did)}">${escapeAdminSsrHtml(u.did.length > 20 ? u.did.substring(0, 20) + '...' : u.did)}</span>
+                    <button class="copy-btn" onclick="copyValue('${escapeAdminSsrJsArg(u.did)}', this)">Copy</button>
                   </td>
                   <td style="font-size: 0.75rem; color: #94a3b8;">
-                    ${new Date(u.createdAt).toLocaleDateString()} ${new Date(u.createdAt).toLocaleTimeString()}
+                    ${escapeAdminSsrHtml(new Date(u.createdAt).toLocaleDateString())} ${escapeAdminSsrHtml(new Date(u.createdAt).toLocaleTimeString())}
                   </td>
                   <td style="text-align: right;">
                     <div style="display: inline-flex; gap: 4px;">
-                      <button class="btn-ops" style="padding: 3px 8px; font-size: 0.72rem; background: rgba(99,102,241,0.2); color: #818cf8; border-color: rgba(99,102,241,0.4);" onclick="promptChangeUserRole('${u.did}', '${u.role || 'USER'}')" title="Change Role">
+                      <button class="btn-ops" style="padding: 3px 8px; font-size: 0.72rem; background: rgba(99,102,241,0.2); color: #818cf8; border-color: rgba(99,102,241,0.4);" onclick="promptChangeUserRole('${escapeAdminSsrJsArg(u.did)}', '${escapeAdminSsrJsArg(u.role || 'USER')}')" title="Change Role">
                         👑 Role
                       </button>
-                      <button class="btn-ops" style="padding: 3px 8px; font-size: 0.72rem; background: rgba(245,158,11,0.2); color: #fbbf24; border-color: rgba(245,158,11,0.4);" onclick="promptAdjustUserBalance('${u.did}', '${u.handle}')" title="Adjust Balance">
+                      <button class="btn-ops" style="padding: 3px 8px; font-size: 0.72rem; background: rgba(245,158,11,0.2); color: #fbbf24; border-color: rgba(245,158,11,0.4);" onclick="promptAdjustUserBalance('${escapeAdminSsrJsArg(u.did)}', '${escapeAdminSsrJsArg(u.handle)}')" title="Adjust Balance">
                         ± SOV
                       </button>
-                      <button class="btn-ops" style="padding: 3px 8px; font-size: 0.72rem; background: rgba(56,189,248,0.2); color: #38bdf8; border-color: rgba(56,189,248,0.4);" onclick="toggleUserVerified('${u.did}')" title="Toggle Verified Badge">
+                      <button class="btn-ops" style="padding: 3px 8px; font-size: 0.72rem; background: rgba(56,189,248,0.2); color: #38bdf8; border-color: rgba(56,189,248,0.4);" onclick="toggleUserVerified('${escapeAdminSsrJsArg(u.did)}')" title="Toggle Verified Badge">
                         ${u.isVerified ? '✓ Badge' : '+ Badge'}
                       </button>
                     </div>
@@ -1810,21 +1825,21 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
                 else if (log.type.includes('FRIEND')) { badgeColor = '#f43f5e'; badgeBg = 'rgba(244, 63, 94, 0.15)'; }
 
                 return `
-                <tr class="audit-row" data-type="${log.type}">
+                <tr class="audit-row" data-type="${escapeAdminSsrHtml(log.type)}">
                   <td style="font-family: var(--font-mono); font-size: 0.75rem; color: #94a3b8;">
-                    ${new Date(log.timestamp).toLocaleTimeString()}
+                    ${escapeAdminSsrHtml(new Date(log.timestamp).toLocaleTimeString())}
                   </td>
                   <td>
                     <span style="display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 0.72rem; font-weight: 700; font-family: var(--font-mono); color: ${badgeColor}; background: ${badgeBg}; border: 1px solid ${badgeColor}33;">
-                      ${log.type}
+                      ${escapeAdminSsrHtml(log.type)}
                     </span>
                   </td>
                   <td>
-                    <span style="font-weight: 700; color: #fff;">${log.actorHandle}</span>
-                    <div style="font-size: 0.68rem; color: #64748b; font-family: var(--font-mono);">${log.actorDid.slice(-10)}</div>
+                    <span style="font-weight: 700; color: #fff;">${escapeAdminSsrHtml(log.actorHandle)}</span>
+                    <div style="font-size: 0.68rem; color: #64748b; font-family: var(--font-mono);">${escapeAdminSsrHtml(log.actorDid.slice(-10))}</div>
                   </td>
                   <td>
-                    <span style="color: #e2e8f0;">${log.details}</span>
+                    <span style="color: #e2e8f0;">${escapeAdminSsrHtml(log.details)}</span>
                   </td>
                 </tr>
                 `;
@@ -2058,15 +2073,15 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
                   ? '<span class="ops-pill online"><span class="pulse-dot"></span> Quorum Reached</span>'
                   : '<span class="ops-pill" style="color:#f59e0b; border-color:rgba(245,158,11,0.3); background:rgba(245,158,11,0.08);">🗳️ Voting Active</span>';
                 
-                const safePayload = encodeURIComponent(JSON.stringify(c));
+                const safePayload = encodeURIComponent(JSON.stringify(c)).replace(/'/g, '%27').replace(/</g, '%3C').replace(/>/g, '%3E');
                 return `
                 <tr>
-                  <td><span class="code-pill">${c.id}</span></td>
+                  <td><span class="code-pill">${escapeAdminSsrHtml(c.id)}</span></td>
                   <td>
-                    <span class="code-pill" style="color:#e2e8f0;">${(c.targetMediaCid || c.targetAuthorDid || c.targetId || '').slice(0, 20)}...</span>
-                    ${c.targetPreviewText ? `<div style="font-size:0.7rem; color:#94a3b8; max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${c.targetPreviewText}</div>` : ''}
+                    <span class="code-pill" style="color:#e2e8f0;">${escapeAdminSsrHtml((c.targetMediaCid || c.targetAuthorDid || c.targetId || '').slice(0, 20))}...</span>
+                    ${c.targetPreviewText ? `<div style="font-size:0.7rem; color:#94a3b8; max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeAdminSsrHtml(c.targetPreviewText)}</div>` : ''}
                   </td>
-                  <td><span style="color:#f87171; font-weight:600; font-size:0.8rem;">🚨 ${category}</span></td>
+                  <td><span style="color:#f87171; font-weight:600; font-size:0.8rem;">🚨 ${escapeAdminSsrHtml(category)}</span></td>
                   <td>
                     <div style="display:flex; align-items:center; gap:8px;">
                       <div style="flex:1; height:6px; background:#1e293b; border-radius:3px; overflow:hidden; min-width:60px;">
@@ -2077,7 +2092,7 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
                   </td>
                   <td>${statusPill}</td>
                   <td>
-                    <button class="btn-ops btn-ops-user-app" style="padding: 3px 10px; font-size: 0.74rem;" onclick="openJurorBallotModal('${c.id}', decodeURIComponent('${safePayload}'))">
+                    <button class="btn-ops btn-ops-user-app" style="padding: 3px 10px; font-size: 0.74rem;" onclick="openJurorBallotModal('${escapeAdminSsrJsArg(c.id)}', decodeURIComponent('${safePayload}'))">
                       ⚖️ Inspect &amp; Vote
                     </button>
                   </td>
@@ -2903,20 +2918,20 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
                         <tr>
                           <td>
                             <div style="display:flex; align-items:center; gap:8px;">
-                              <div style="width:28px; height:28px; border-radius:8px; background:${c.bg || '#38bdf8'}; display:flex; align-items:center; justify-content:center; font-size:0.9rem;">${c.avatar || '📢'}</div>
-                              <span style="font-weight:600; color:#f8fafc;">${c.name}</span>
+                              <div style="width:28px; height:28px; border-radius:8px; background:${escapeAdminSsrHtml(c.bg || '#38bdf8')}; display:flex; align-items:center; justify-content:center; font-size:0.9rem;">${escapeAdminSsrHtml(c.avatar || '📢')}</div>
+                              <span style="font-weight:600; color:#f8fafc;">${escapeAdminSsrHtml(c.name)}</span>
                             </div>
                           </td>
-                          <td style="color:#38bdf8; font-weight:600;">${c.handle}</td>
+                          <td style="color:#38bdf8; font-weight:600;">${escapeAdminSsrHtml(c.handle)}</td>
                           <td><span class="badge" style="background:rgba(56,189,248,0.15); color:#38bdf8; font-size:0.7rem;">📢 Channel</span></td>
-                          <td><span style="color:#94a3b8; font-size:0.8rem;">${c.category || 'tech'}</span></td>
+                          <td><span style="color:#94a3b8; font-size:0.8rem;">${escapeAdminSsrHtml(c.category || 'tech')}</span></td>
                           <td><span style="font-weight:600; color:#f8fafc;">${(c.count || 0).toLocaleString()}</span></td>
-                          <td><code style="font-size:0.75rem; color:#94a3b8;" title="${c.ownerDid || 'System'}">${(c.ownerDid || 'did:sovra:system').slice(0, 18)}...</code></td>
+                          <td><code style="font-size:0.75rem; color:#94a3b8;" title="${escapeAdminSsrHtml(c.ownerDid || 'System')}">${escapeAdminSsrHtml((c.ownerDid || 'did:sovra:system').slice(0, 18))}...</code></td>
                           <td>
                             ${
                               c.ownerDid === 'did:sovra:system' || c.id === 'chan_sovra_official' || c.handle === '@sovra'
                                 ? '<span style="font-size:0.72rem; color:#64748b;">Protected Seed</span>'
-                                : `<button class="btn-ops" style="padding:3px 8px; font-size:0.72rem; background:rgba(239,68,68,0.15); border:1px solid rgba(239,68,68,0.3); color:#f87171;" onclick="deleteAdminChannel('${c.id}', '${c.name}')">Delete</button>`
+                                : `<button class="btn-ops" style="padding:3px 8px; font-size:0.72rem; background:rgba(239,68,68,0.15); border:1px solid rgba(239,68,68,0.3); color:#f87171;" onclick="deleteAdminChannel('${escapeAdminSsrJsArg(c.id)}', '${escapeAdminSsrJsArg(c.name)}')">Delete</button>`
                             }
                           </td>
                         </tr>
@@ -2925,20 +2940,20 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
                         <tr>
                           <td>
                             <div style="display:flex; align-items:center; gap:8px;">
-                              <div style="width:28px; height:28px; border-radius:8px; background:${p.bg || '#c084fc'}; display:flex; align-items:center; justify-content:center; font-size:0.9rem;">${p.avatar || '🏢'}</div>
-                              <span style="font-weight:600; color:#f8fafc;">${p.name}</span>
+                              <div style="width:28px; height:28px; border-radius:8px; background:${escapeAdminSsrHtml(p.bg || '#c084fc')}; display:flex; align-items:center; justify-content:center; font-size:0.9rem;">${escapeAdminSsrHtml(p.avatar || '🏢')}</div>
+                              <span style="font-weight:600; color:#f8fafc;">${escapeAdminSsrHtml(p.name)}</span>
                             </div>
                           </td>
-                          <td style="color:#c084fc; font-weight:600;">${p.handle}</td>
+                          <td style="color:#c084fc; font-weight:600;">${escapeAdminSsrHtml(p.handle)}</td>
                           <td><span class="badge" style="background:rgba(192,132,252,0.15); color:#c084fc; font-size:0.7rem;">🏢 Page</span></td>
-                          <td><span style="color:#94a3b8; font-size:0.8rem;">${p.category || 'brand'}</span></td>
+                          <td><span style="color:#94a3b8; font-size:0.8rem;">${escapeAdminSsrHtml(p.category || 'brand')}</span></td>
                           <td><span style="font-weight:600; color:#f8fafc;">${(p.count || 0).toLocaleString()}</span></td>
-                          <td><code style="font-size:0.75rem; color:#94a3b8;" title="${p.ownerDid || 'System'}">${(p.ownerDid || 'did:sovra:system').slice(0, 18)}...</code></td>
+                          <td><code style="font-size:0.75rem; color:#94a3b8;" title="${escapeAdminSsrHtml(p.ownerDid || 'System')}">${escapeAdminSsrHtml((p.ownerDid || 'did:sovra:system').slice(0, 18))}...</code></td>
                           <td>
                             ${
                               p.ownerDid === 'did:sovra:system' || p.id === 'pg_sovra_official' || p.handle === '@sovra'
                                 ? '<span style="font-size:0.72rem; color:#64748b;">Protected Seed</span>'
-                                : `<button class="btn-ops" style="padding:3px 8px; font-size:0.72rem; background:rgba(239,68,68,0.15); border:1px solid rgba(239,68,68,0.3); color:#f87171;" onclick="deleteAdminPage('${p.id}', '${p.name}')">Delete</button>`
+                                : `<button class="btn-ops" style="padding:3px 8px; font-size:0.72rem; background:rgba(239,68,68,0.15); border:1px solid rgba(239,68,68,0.3); color:#f87171;" onclick="deleteAdminPage('${escapeAdminSsrJsArg(p.id)}', '${escapeAdminSsrJsArg(p.name)}')">Delete</button>`
                             }
                           </td>
                         </tr>
@@ -4448,7 +4463,16 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
   </div>
 
   <script>
-    window.__SOVRA_ADMIN_TOKEN__ = sessionStorage.getItem('sovra_ops_session') || '';
+    function sovraGetAdminCsrf() {
+      var m = document.cookie.match(/(?:^|;\s*)sovra_csrf=([^;]+)/);
+      return m && m[1] ? decodeURIComponent(m[1]).trim() : '';
+    }
+    function sovraAdminHeaders(includeJson) {
+      var h = includeJson ? { 'Content-Type': 'application/json' } : {};
+      var csrf = sovraGetAdminCsrf();
+      if (csrf) h['X-CSRF-Token'] = csrf;
+      return h;
+    }
 
     async function promptAdminLogin() {
       const secret = prompt('Enter Admin Secret Key:');
@@ -4456,13 +4480,12 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
       try {
         const res = await fetch('/api/admin/login', {
           method: 'POST',
+          credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ adminKey: secret })
         });
         const data = await res.json();
-        if (data.ok && data.sessionToken) {
-          sessionStorage.setItem('sovra_ops_session', data.sessionToken);
-          window.__SOVRA_ADMIN_TOKEN__ = data.sessionToken;
+        if (data.ok) {
           showOpsToast('Authenticated successfully');
           window.location.reload();
         } else {
@@ -4647,10 +4670,8 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
       try {
         const res = await fetch('/api/admin/user/update-role', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer ' + (sessionStorage.getItem('sovra_ops_session') || localStorage.getItem('sovra_admin_token') || '')
-          },
+          credentials: 'same-origin',
+          headers: sovraAdminHeaders(true),
           body: JSON.stringify({ did, role: newRole.trim().toUpperCase() })
         });
         const data = await res.json();
@@ -4677,10 +4698,8 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
       try {
         const res = await fetch('/api/admin/user/adjust-balance', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer ' + (sessionStorage.getItem('sovra_ops_session') || localStorage.getItem('sovra_admin_token') || '')
-          },
+          credentials: 'same-origin',
+          headers: sovraAdminHeaders(true),
           body: JSON.stringify({ did, amount, reason })
         });
         const data = await res.json();
@@ -4699,10 +4718,8 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
       try {
         const res = await fetch('/api/admin/user/toggle-badge', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer ' + (sessionStorage.getItem('sovra_ops_session') || localStorage.getItem('sovra_admin_token') || '')
-          },
+          credentials: 'same-origin',
+          headers: sovraAdminHeaders(true),
           body: JSON.stringify({ did })
         });
         const data = await res.json();
@@ -4962,8 +4979,8 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
         if (d && d.ok && Array.isArray(d.logs) && d.logs.length > 0) {
           const log = d.logs[eventCounter % d.logs.length];
           const line = document.createElement('div');
-          const typeBadge = '<span class="t-log-p2p">[' + (log.type || 'P2P_AUDIT') + ']</span> ';
-          line.innerHTML = typeBadge + (log.details || log.actorHandle || 'Action verified') + ' <span style="color:#64748b; font-size:0.75rem;">(' + new Date(log.timestamp).toLocaleTimeString() + ')</span>';
+          const typeBadge = '<span class="t-log-p2p">[' + escRiskHtml(log.type || 'P2P_AUDIT') + ']</span> ';
+          line.innerHTML = typeBadge + escRiskHtml(log.details || log.actorHandle || 'Action verified') + ' <span style="color:#64748b; font-size:0.75rem;">(' + escRiskHtml(new Date(log.timestamp).toLocaleTimeString()) + ')</span>';
           body.appendChild(line);
           if (body.children.length > 35) body.removeChild(body.firstChild);
           body.scrollTop = body.scrollHeight;
@@ -5085,9 +5102,8 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
 
     async function refreshAdminMetrics() {
       try {
-        const token = window.__SOVRA_ADMIN_TOKEN__ || localStorage.getItem('sovra_admin_token') || sessionStorage.getItem('sovra_admin_token');
-        const headers = token ? { 'Authorization': 'Bearer ' + token } : {};
-        const res = await fetch('/api/admin/metrics', { headers });
+        const headers = sovraAdminHeaders(false);
+        const res = await fetch('/api/admin/metrics', { credentials: 'same-origin', headers });
         const data = await res.json();
         if (data.ok) {
           updateAdminMetricsInDom(data);
@@ -5142,11 +5158,11 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
             else if (log.type.includes('TIP')) { badgeColor = '#fbbf24'; badgeBg = 'rgba(251, 191, 36, 0.15)'; }
             else if (log.type.includes('FRIEND')) { badgeColor = '#f43f5e'; badgeBg = 'rgba(244, 63, 94, 0.15)'; }
 
-            return '<tr class="audit-row" data-type="' + log.type + '">' +
-              '<td style="font-family: var(--font-mono); font-size: 0.75rem; color: #94a3b8;">' + new Date(log.timestamp).toLocaleTimeString() + '</td>' +
-              '<td><span style="display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 0.72rem; font-weight: 700; font-family: var(--font-mono); color: ' + badgeColor + '; background: ' + badgeBg + '; border: 1px solid ' + badgeColor + '33;">' + log.type + '</span></td>' +
-              '<td><span style="font-weight: 700; color: #fff;">' + log.actorHandle + '</span><div style="font-size: 0.68rem; color: #64748b; font-family: var(--font-mono);">' + log.actorDid.slice(-10) + '</div></td>' +
-              '<td><span style="color: #e2e8f0;">' + log.details + '</span></td>' +
+            return '<tr class="audit-row" data-type="' + escRiskHtml(log.type) + '">' +
+              '<td style="font-family: var(--font-mono); font-size: 0.75rem; color: #94a3b8;">' + escRiskHtml(new Date(log.timestamp).toLocaleTimeString()) + '</td>' +
+              '<td><span style="display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 0.72rem; font-weight: 700; font-family: var(--font-mono); color: ' + badgeColor + '; background: ' + badgeBg + '; border: 1px solid ' + badgeColor + '33;">' + escRiskHtml(log.type) + '</span></td>' +
+              '<td><span style="font-weight: 700; color: #fff;">' + escRiskHtml(log.actorHandle) + '</span><div style="font-size: 0.68rem; color: #64748b; font-family: var(--font-mono);">' + escRiskHtml((log.actorDid || '').slice(-10)) + '</div></td>' +
+              '<td><span style="color: #e2e8f0;">' + escRiskHtml(log.details) + '</span></td>' +
             '</tr>';
           }).join('');
         }
@@ -5162,11 +5178,11 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
         if (ubody) {
           ubody.innerHTML = data.registeredUsers.map(u => 
             '<tr>' +
-              '<td><div style="display: flex; align-items: center; gap: 0.65rem;"><div style="width: 32px; height: 32px; border-radius: 50%; background: #6366f1; display: flex; align-items: center; justify-content: center; font-weight: bold; color: #fff; font-size: 0.85rem;">' + (u.displayName || u.handle)[0].toUpperCase() + '</div><div><div style="font-weight: 700; color: #fff;">' + u.displayName + '</div><div style="font-size: 0.72rem; color: #38bdf8; font-family: var(--font-mono);">' + u.handle + '</div></div></div></td>' +
+              '<td><div style="display: flex; align-items: center; gap: 0.65rem;"><div style="width: 32px; height: 32px; border-radius: 50%; background: #6366f1; display: flex; align-items: center; justify-content: center; font-weight: bold; color: #fff; font-size: 0.85rem;">' + escRiskHtml(((u.displayName || u.handle || 'S')[0] || 'S').toUpperCase()) + '</div><div><div style="font-weight: 700; color: #fff;">' + escRiskHtml(u.displayName) + '</div><div style="font-size: 0.72rem; color: #38bdf8; font-family: var(--font-mono);">' + escRiskHtml(u.handle) + '</div></div></div></td>' +
               '<td><span class="code-pill" style="color: ' + (u.deviceType === 'Mobile' ? '#38bdf8' : '#10b981') + ';">' + (u.deviceType === 'Mobile' ? '📱 Mobile' : '💻 Desktop') + '</span></td>' +
-              '<td><strong style="color: #fbbf24; font-family: var(--font-mono);">' + (u.balanceSov || 500).toFixed(2) + ' SOV</strong></td>' +
-              '<td><span class="code-pill">' + (u.did.length > 25 ? u.did.substring(0, 25) + '...' : u.did) + '</span></td>' +
-              '<td style="font-size: 0.75rem; color: #94a3b8;">' + new Date(u.createdAt).toLocaleTimeString() + '</td>' +
+              '<td><strong style="color: #fbbf24; font-family: var(--font-mono);">' + Number(u.balanceSov ?? 0).toFixed(2) + ' SOV</strong></td>' +
+              '<td><span class="code-pill">' + escRiskHtml(u.did.length > 25 ? u.did.substring(0, 25) + '...' : u.did) + '</span></td>' +
+              '<td style="font-size: 0.75rem; color: #94a3b8;">' + escRiskHtml(new Date(u.createdAt).toLocaleTimeString()) + '</td>' +
             '</tr>'
           ).join('');
         }
@@ -5262,9 +5278,7 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
       if (btn) { btn.disabled = true; btn.innerText = 'Signing & Broadcasting...'; }
 
       try {
-        const token = window.__SOVRA_ADMIN_TOKEN__ || localStorage.getItem('sovra_admin_token') || sessionStorage.getItem('sovra_admin_token');
-        const headers = { 'Content-Type': 'application/json' };
-        if (token) headers['Authorization'] = 'Bearer ' + token;
+        const headers = sovraAdminHeaders(true);
 
         const res = await fetch('/api/admin/jury/vote', {
           method: 'POST',
@@ -5487,9 +5501,7 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
       }
 
       try {
-        var token = window.__SOVRA_ADMIN_TOKEN__ || localStorage.getItem('sovra_admin_token') || sessionStorage.getItem('sovra_admin_token') || '';
-        var headers = { 'Content-Type': 'application/json' };
-        if (token) headers['Authorization'] = 'Bearer ' + token;
+        var headers = sovraAdminHeaders(true);
 
         var res = await fetch('/api/admin/moderation/action', {
           method: 'POST',
@@ -5532,7 +5544,7 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
           var terminal = document.getElementById('telemetryTerminalBody');
           if (terminal) {
             var line = document.createElement('div');
-            line.innerHTML = '<span class="t-log-warn">[MODERATION]</span> 1-Click Enforcement: ' + action + ' on ' + targetType + ' (' + targetId + ') broadcast via SSE';
+            line.innerHTML = '<span class="t-log-warn">[MODERATION]</span> 1-Click Enforcement: ' + escRiskHtml(action) + ' on ' + escRiskHtml(targetType) + ' (' + escRiskHtml(targetId) + ') broadcast via SSE';
             terminal.appendChild(line);
             terminal.scrollTop = terminal.scrollHeight;
           }
@@ -5549,11 +5561,9 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
 
     async function refreshModerationQueue() {
       try {
-        var token = window.__SOVRA_ADMIN_TOKEN__ || localStorage.getItem('sovra_admin_token') || sessionStorage.getItem('sovra_admin_token') || '';
-        var headers = {};
-        if (token) headers['Authorization'] = 'Bearer ' + token;
+        var headers = sovraAdminHeaders(false);
 
-        var res = await fetch('/api/admin/moderation/queue', { headers: headers });
+        var res = await fetch('/api/admin/moderation/queue', { credentials: 'same-origin', headers: headers });
         var data = await res.json();
         if (data.ok && data.summary) {
           var elPending = document.getElementById('modPendingCount');
@@ -5634,10 +5644,8 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
     // ==============================================
     async function flushCacheAdmin() {
       try {
-        var token = window.__SOVRA_ADMIN_TOKEN__ || localStorage.getItem('sovra_admin_token') || sessionStorage.getItem('sovra_admin_token') || '';
-        var headers = { 'Content-Type': 'application/json' };
-        if (token) headers['Authorization'] = 'Bearer ' + token;
-        var res = await fetch('/api/admin/system/flush-cache', { method: 'POST', headers: headers });
+        var headers = sovraAdminHeaders(true);
+        var res = await fetch('/api/admin/system/flush-cache', { method: 'POST', credentials: 'same-origin', headers: headers });
         var data = await res.json();
         if (data.ok) {
           showOpsToast('🧹 Memory cache flushed! Node process memory reclaimed.');
@@ -5659,10 +5667,8 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
 
     async function compactStorageAdmin() {
       try {
-        var token = window.__SOVRA_ADMIN_TOKEN__ || localStorage.getItem('sovra_admin_token') || sessionStorage.getItem('sovra_admin_token') || '';
-        var headers = { 'Content-Type': 'application/json' };
-        if (token) headers['Authorization'] = 'Bearer ' + token;
-        var res = await fetch('/api/admin/system/compact-storage', { method: 'POST', headers: headers });
+        var headers = sovraAdminHeaders(true);
+        var res = await fetch('/api/admin/system/compact-storage', { method: 'POST', credentials: 'same-origin', headers: headers });
         var data = await res.json();
         if (data.ok) {
           showOpsToast('🗜️ Storage compaction completed successfully!');
@@ -5686,10 +5692,8 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
       var m = document.getElementById('sessionsModal');
       if (m) m.style.display = 'flex';
       try {
-        var token = window.__SOVRA_ADMIN_TOKEN__ || localStorage.getItem('sovra_admin_token') || sessionStorage.getItem('sovra_admin_token') || '';
-        var headers = {};
-        if (token) headers['Authorization'] = 'Bearer ' + token;
-        var res = await fetch('/api/admin/system/sessions', { headers: headers });
+        var headers = sovraAdminHeaders(false);
+        var res = await fetch('/api/admin/system/sessions', { credentials: 'same-origin', headers: headers });
         var data = await res.json();
         if (data.ok && Array.isArray(data.sessions)) {
           var countBadge = document.getElementById('activeSessionsCountBadge');
@@ -5725,9 +5729,7 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
     async function terminateSessionAdmin(sessionId) {
       if (!confirm('Are you sure you want to revoke session ' + sessionId + '?\\n\\nThe client will be disconnected immediately.')) return;
       try {
-        var token = window.__SOVRA_ADMIN_TOKEN__ || localStorage.getItem('sovra_admin_token') || sessionStorage.getItem('sovra_admin_token') || '';
-        var headers = { 'Content-Type': 'application/json' };
-        if (token) headers['Authorization'] = 'Bearer ' + token;
+        var headers = sovraAdminHeaders(true);
         var res = await fetch('/api/admin/system/session/terminate', {
           method: 'POST',
           headers: headers,
@@ -5775,9 +5777,7 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
       var reason = document.getElementById('strikeReasonInput').value.trim();
       if (!userDid || !reason) return;
       try {
-        var token = window.__SOVRA_ADMIN_TOKEN__ || localStorage.getItem('sovra_admin_token') || sessionStorage.getItem('sovra_admin_token') || '';
-        var headers = { 'Content-Type': 'application/json' };
-        if (token) headers['Authorization'] = 'Bearer ' + token;
+        var headers = sovraAdminHeaders(true);
         var res = await fetch('/api/admin/moderation/strike', {
           method: 'POST',
           headers: headers,
@@ -5791,7 +5791,7 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
           var terminal = document.getElementById('telemetryTerminalBody');
           if (terminal) {
             var line = document.createElement('div');
-            line.innerHTML = '<span class="t-log-warn">[STRIKE]</span> Strike Level ' + strikeLevel + ' cryptographically recorded against ' + userDid;
+            line.innerHTML = '<span class="t-log-warn">[STRIKE]</span> Strike Level ' + escRiskHtml(strikeLevel) + ' cryptographically recorded against ' + escRiskHtml(userDid);
             terminal.appendChild(line);
             terminal.scrollTop = terminal.scrollHeight;
           }
@@ -5807,9 +5807,7 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
       var reason = prompt('Enter pardon justification for strike ' + strikeId + ':', 'Appealed and verified compliant by moderator');
       if (reason === null) return;
       try {
-        var token = window.__SOVRA_ADMIN_TOKEN__ || localStorage.getItem('sovra_admin_token') || sessionStorage.getItem('sovra_admin_token') || '';
-        var headers = { 'Content-Type': 'application/json' };
-        if (token) headers['Authorization'] = 'Bearer ' + token;
+        var headers = sovraAdminHeaders(true);
         var res = await fetch('/api/admin/moderation/strike/pardon', {
           method: 'POST',
           headers: headers,
@@ -5831,10 +5829,8 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
 
     async function refreshStrikeLedger() {
       try {
-        var token = window.__SOVRA_ADMIN_TOKEN__ || localStorage.getItem('sovra_admin_token') || sessionStorage.getItem('sovra_admin_token') || '';
-        var headers = {};
-        if (token) headers['Authorization'] = 'Bearer ' + token;
-        var res = await fetch('/api/admin/moderation/strikes', { headers: headers });
+        var headers = sovraAdminHeaders(false);
+        var res = await fetch('/api/admin/moderation/strikes', { credentials: 'same-origin', headers: headers });
         var data = await res.json();
         if (data.ok && Array.isArray(data.strikes)) {
           var tbody = document.getElementById('strikeLedgerTableBody');
@@ -5853,11 +5849,11 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
                     ? '<span class="ops-pill online">✅ PARDONED</span>'
                     : '<span class="ops-pill" style="color:#94a3b8;">EXPIRED</span>');
                 var expiresStr = s.expiresAt === 0 ? 'Permanent' : (s.expiresAt ? new Date(s.expiresAt).toLocaleTimeString() : 'N/A');
-                return '<tr id="strike-row-' + s.id + '">' +
-                  '<td><span class="code-pill">' + s.id + '</span></td>' +
-                  '<td><span class="code-pill" style="color:#38bdf8;" title="' + s.userDid + '">' + (s.userDid || '').slice(0, 18) + '...</span></td>' +
+                return '<tr id="strike-row-' + escRiskHtml(s.id) + '">' +
+                  '<td><span class="code-pill">' + escRiskHtml(s.id) + '</span></td>' +
+                  '<td><span class="code-pill" style="color:#38bdf8;" title="' + escRiskHtml(s.userDid) + '">' + escRiskHtml((s.userDid || '').slice(0, 18)) + '...</span></td>' +
                   '<td>' + lvlBadge + '</td>' +
-                  '<td style="max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.78rem; color: #cbd5e1;">' + (s.reason || '') + '</td>' +
+                  '<td style="max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.78rem; color: #cbd5e1;">' + escRiskHtml(s.reason || '') + '</td>' +
                   '<td id="strike-status-' + s.id + '">' + statusBadge + '</td>' +
                   '<td style="font-size:0.75rem; color:#94a3b8;">' + new Date(s.issuedAt).toLocaleTimeString() + '</td>' +
                   '<td style="font-size:0.75rem; color:#94a3b8;">' + expiresStr + '</td>' +
@@ -5880,11 +5876,9 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
     // ==============================================
     async function refreshMeshTelemetry() {
       try {
-        var token = window.__SOVRA_ADMIN_TOKEN__ || localStorage.getItem('sovra_admin_token') || sessionStorage.getItem('sovra_admin_token') || '';
-        var headers = {};
-        if (token) headers['Authorization'] = 'Bearer ' + token;
+        var headers = sovraAdminHeaders(false);
 
-        var res = await fetch('/api/admin/mesh/telemetry', { headers: headers });
+        var res = await fetch('/api/admin/mesh/telemetry', { credentials: 'same-origin', headers: headers });
         var data = await res.json();
         if (data.ok && data.telemetry) {
           var t = data.telemetry;
@@ -6395,9 +6389,9 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
         var badgeColor = item.itemType === 'SUPER_CHAT' ? '#f59e0b' : (item.itemType === 'PPV' ? '#38bdf8' : '#10b981');
         return '<div style="background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.06); border-radius: 8px; padding: 8px 12px; display: flex; justify-content: space-between; align-items: center;">' +
           '<div style="display: flex; align-items: center; gap: 8px;">' +
-            '<span style="font-size: 0.7rem; font-weight: 800; padding: 2px 6px; border-radius: 4px; background: ' + badgeColor + '20; color: ' + badgeColor + ';">' + item.itemType + '</span>' +
-            '<span style="font-size: 0.8rem; color: #fff; font-weight: 700;">' + (item.description || 'Transaction') + '</span>' +
-            '<span style="font-size: 0.72rem; color: #94a3b8;">' + (item.customerHandle || item.customerDid || '').slice(0, 16) + '</span>' +
+            '<span style="font-size: 0.7rem; font-weight: 800; padding: 2px 6px; border-radius: 4px; background: ' + badgeColor + '20; color: ' + badgeColor + ';">' + escRiskHtml(item.itemType) + '</span>' +
+            '<span style="font-size: 0.8rem; color: #fff; font-weight: 700;">' + escRiskHtml(item.description || 'Transaction') + '</span>' +
+            '<span style="font-size: 0.72rem; color: #94a3b8;">' + escRiskHtml((item.customerHandle || item.customerDid || '').slice(0, 16)) + '</span>' +
           '</div>' +
           '<div style="font-size: 0.88rem; font-weight: 900; color: #10b981;">' + Number(item.grossAmountSov || item.grossSov || 0).toFixed(2) + ' SOV</div>' +
         '</div>';
@@ -6611,13 +6605,13 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
             var signCount = (prop.signatures && prop.signatures.length) || 0;
             var isExecuted = prop.status === 'EXECUTED';
             return '<tr>' +
-              '<td><span class="code-pill">' + prop.id + '</span></td>' +
-              '<td><span class="ops-pill online">' + prop.action + '</span></td>' +
-              '<td><span style="font-size:0.75rem; color:#cbd5e1;">' + (prop.payload ? JSON.stringify(prop.payload).slice(0, 36) : 'Details') + '...</span></td>' +
+              '<td><span class="code-pill">' + escRiskHtml(prop.id) + '</span></td>' +
+              '<td><span class="ops-pill online">' + escRiskHtml(prop.action) + '</span></td>' +
+              '<td><span style="font-size:0.75rem; color:#cbd5e1;">' + escRiskHtml(prop.payload ? JSON.stringify(prop.payload).slice(0, 36) : 'Details') + '...</span></td>' +
               '<td><span style="font-weight:700; color:' + (signCount >= 2 ? '#10b981' : '#f59e0b') + ';">' + signCount + '/2 Signatures</span></td>' +
-              '<td><span class="ops-pill ' + (isExecuted ? 'online' : 'crypto') + '">' + prop.status + '</span></td>' +
+              '<td><span class="ops-pill ' + (isExecuted ? 'online' : 'crypto') + '">' + escRiskHtml(prop.status) + '</span></td>' +
               '<td style="text-align: right;">' +
-                (!isExecuted ? '<button class="btn-ops" style="padding: 3px 8px; font-size: 0.72rem; background: rgba(168,85,247,0.2); border-color: rgba(168,85,247,0.4); color: #c084fc;" data-sovra-onclick="coSignGovernanceProposal(&quot;' + prop.id + '&quot;)">Co-Sign</button>' : '<span style="color:#10b981; font-size:0.72rem;">✓ Executed</span>') +
+                (!isExecuted ? '<button class="btn-ops" style="padding: 3px 8px; font-size: 0.72rem; background: rgba(168,85,247,0.2); border-color: rgba(168,85,247,0.4); color: #c084fc;" data-sovra-onclick="coSignGovernanceProposal(&quot;' + escRiskHtml(prop.id) + '&quot;)">Co-Sign</button>' : '<span style="color:#10b981; font-size:0.72rem;">✓ Executed</span>') +
               '</td>' +
             '</tr>';
           }).join('');
@@ -7155,12 +7149,8 @@ export function renderAdminLoginHtml(): string {
       <div class="form-group">
         <label for="adminKeyInput">Admin Secret Key</label>
         <div style="position: relative;">
-          <input type="password" id="adminKeyInput" placeholder="Enter ADMIN_SECRET_KEY" value="${process.env.NODE_ENV === 'production' ? '' : 'sovra-test-admin-secret-key-32-chars-ok!'}" required autocomplete="current-password" autofocus style="padding-right: 2.75rem;" />
+          <input type="password" id="adminKeyInput" placeholder="Enter ADMIN_SECRET_KEY" value="" required autocomplete="current-password" autofocus style="padding-right: 2.75rem;" />
           <button type="button" onclick="const f=document.getElementById('adminKeyInput');f.type=f.type==='password'?'text':'password';this.innerText=f.type==='password'?'👁️':'🔒'" style="position: absolute; right: 8px; top: 50%; transform: translateY(-50%); background: transparent; border: none; cursor: pointer; font-size: 1rem; color: #94a3b8;" title="Toggle key visibility">👁️</button>
-        </div>
-        <div style="margin-top: 0.5rem; font-size: 0.8rem; color: #94a3b8; display: flex; justify-content: space-between; align-items: center; background: #0f172a; padding: 6px 10px; border-radius: 6px; border: 1px solid #1e293b;">
-          <span>🔑 Dev Key: <code style="color: #38bdf8; font-family: monospace;">sovra-test-admin-secret-key-32-chars-ok!</code></span>
-          <button type="button" onclick="document.getElementById('adminKeyInput').value='sovra-test-admin-secret-key-32-chars-ok!'" style="background: rgba(56, 189, 248, 0.15); border: 1px solid #38bdf8; color: #38bdf8; border-radius: 4px; padding: 2px 8px; cursor: pointer; font-size: 0.75rem; font-weight: 500;">Auto-Fill</button>
         </div>
       </div>
 
@@ -7197,18 +7187,13 @@ export function renderAdminLoginHtml(): string {
       try {
         const res = await fetch('/api/admin/login', {
           method: 'POST',
+          credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ adminKey, role })
         });
         const data = await res.json();
-        if (data.ok && data.sessionToken) {
-          try {
-            sessionStorage.setItem('sovra_ops_session', data.sessionToken);
-            sessionStorage.setItem('sovra_admin_token', data.sessionToken);
-          } catch(e) {}
-          document.cookie = 'sovra_session_token=' + encodeURIComponent(data.sessionToken) + '; Path=/; SameSite=Strict; Max-Age=604800';
-          document.cookie = 'sovra_session=' + encodeURIComponent(data.sessionToken) + '; Path=/; SameSite=Strict; Max-Age=604800';
-          document.cookie = 'sovra_admin_token=' + encodeURIComponent(data.sessionToken) + '; Path=/; SameSite=Strict; Max-Age=604800';
+        if (data.ok) {
+          // Server issues HttpOnly; SameSite=Strict session cookies + readable sovra_csrf cookie (never persist tokens in JS storage).
           window.location.href = '/admin';
         } else {
           errBox.textContent = data.error || 'Authentication failed. Please verify credentials.';
@@ -7433,41 +7418,43 @@ export function renderAdminLoginHtml(): string {
           if (u.status === 'SUSPENDED') statusBadge = '<span class="ops-pill" style="color:#ef4444; border-color:rgba(239,68,68,0.3); background:rgba(239,68,68,0.1);">SUSPENDED</span>';
           else if (u.status === 'BLOCKED') statusBadge = '<span class="ops-pill" style="color:#f59e0b; border-color:rgba(245,158,11,0.3); background:rgba(245,158,11,0.1);">BLOCKED</span>';
 
-          var sbBadge = u.isShadowBanned ? '<span class="ops-pill" style="color:#8b5cf6; border-color:rgba(139,92,246,0.3); background:rgba(139,92,246,0.1);">👻 SHADOWBAN (' + (u.shadowBanScope || 'all') + ')</span>' : '<span style="color:#64748b; font-size:0.75rem;">None</span>';
+          var sbBadge = u.isShadowBanned ? '<span class="ops-pill" style="color:#8b5cf6; border-color:rgba(139,92,246,0.3); background:rgba(139,92,246,0.1);">👻 SHADOWBAN (' + escRiskHtml(u.shadowBanScope || 'all') + ')</span>' : '<span style="color:#64748b; font-size:0.75rem;">None</span>';
           var regDate = u.createdAt ? new Date(u.createdAt).toLocaleDateString() : 'Genesis';
 
+          var safeUdid = escRiskHtml(u.did);
+          var safeUstatus = escRiskHtml(u.status);
           var actions = '';
           if (u.status !== 'BLOCKED') {
-            actions += '<button class="btn-ops" style="padding:4px 8px; font-size:0.72rem; color:#f59e0b; background:rgba(245,158,11,0.1); border:1px solid rgba(245,158,11,0.3);" onclick="openModActionModal(&apos;BLOCK&apos;, &apos;' + u.did + '&apos;, &apos;USER&apos;, &apos;' + u.status + '&apos;)">⛔ Block</button> ';
+            actions += '<button class="btn-ops" style="padding:4px 8px; font-size:0.72rem; color:#f59e0b; background:rgba(245,158,11,0.1); border:1px solid rgba(245,158,11,0.3);" onclick="openModActionModal(&apos;BLOCK&apos;, &apos;' + safeUdid + '&apos;, &apos;USER&apos;, &apos;' + safeUstatus + '&apos;)">⛔ Block</button> ';
           }
           if (u.status !== 'SUSPENDED') {
-            actions += '<button class="btn-ops" style="padding:4px 8px; font-size:0.72rem; color:#ef4444; background:rgba(239,68,68,0.1); border:1px solid rgba(239,68,68,0.3);" onclick="openModActionModal(&apos;SUSPEND&apos;, &apos;' + u.did + '&apos;, &apos;USER&apos;, &apos;' + u.status + '&apos;)">🚫 Suspend</button> ';
+            actions += '<button class="btn-ops" style="padding:4px 8px; font-size:0.72rem; color:#ef4444; background:rgba(239,68,68,0.1); border:1px solid rgba(239,68,68,0.3);" onclick="openModActionModal(&apos;SUSPEND&apos;, &apos;' + safeUdid + '&apos;, &apos;USER&apos;, &apos;' + safeUstatus + '&apos;)">🚫 Suspend</button> ';
           }
           if (u.status === 'BLOCKED' || u.status === 'SUSPENDED') {
-            actions += '<button class="btn-ops" style="padding:4px 8px; font-size:0.72rem; color:#10b981; background:rgba(16,185,129,0.1); border:1px solid rgba(16,185,129,0.3);" onclick="openModActionModal(&apos;RESTORE&apos;, &apos;' + u.did + '&apos;, &apos;USER&apos;, &apos;' + u.status + '&apos;)">🕊️ Restore</button> ';
+            actions += '<button class="btn-ops" style="padding:4px 8px; font-size:0.72rem; color:#10b981; background:rgba(16,185,129,0.1); border:1px solid rgba(16,185,129,0.3);" onclick="openModActionModal(&apos;RESTORE&apos;, &apos;' + safeUdid + '&apos;, &apos;USER&apos;, &apos;' + safeUstatus + '&apos;)">🕊️ Restore</button> ';
           }
           if (!u.isShadowBanned) {
-            actions += '<button class="btn-ops" style="padding:4px 8px; font-size:0.72rem; color:#8b5cf6; background:rgba(139,92,246,0.1); border:1px solid rgba(139,92,246,0.3);" onclick="openModActionModal(&apos;SHADOWBAN&apos;, &apos;' + u.did + '&apos;, &apos;USER&apos;, &apos;' + u.status + '&apos;)">👻 Shadowban</button> ';
+            actions += '<button class="btn-ops" style="padding:4px 8px; font-size:0.72rem; color:#8b5cf6; background:rgba(139,92,246,0.1); border:1px solid rgba(139,92,246,0.3);" onclick="openModActionModal(&apos;SHADOWBAN&apos;, &apos;' + safeUdid + '&apos;, &apos;USER&apos;, &apos;' + safeUstatus + '&apos;)">👻 Shadowban</button> ';
           } else {
-            actions += '<button class="btn-ops" style="padding:4px 8px; font-size:0.72rem; color:#10b981; background:rgba(16,185,129,0.1); border:1px solid rgba(16,185,129,0.3);" onclick="openModActionModal(&apos;SHADOWBAN_REMOVE&apos;, &apos;' + u.did + '&apos;, &apos;USER&apos;, &apos;' + u.status + '&apos;)">🕊️ Unban</button> ';
+            actions += '<button class="btn-ops" style="padding:4px 8px; font-size:0.72rem; color:#10b981; background:rgba(16,185,129,0.1); border:1px solid rgba(16,185,129,0.3);" onclick="openModActionModal(&apos;SHADOWBAN_REMOVE&apos;, &apos;' + safeUdid + '&apos;, &apos;USER&apos;, &apos;' + safeUstatus + '&apos;)">🕊️ Unban</button> ';
           }
 
           return '<tr>' +
-            '<td><div style="font-weight:700; color:#fff;">' + (u.displayName || u.name || 'Anonymous') + '</div>' +
-            '<div style="font-size:0.78rem; color:#94a3b8;">' + (u.handle ? '@' + u.handle : '') + (u.isVerified ? ' ✅' : '') + '</div></td>' +
-            '<td><span class="code-pill">' + u.did.slice(0, 16) + '...</span></td>' +
+            '<td><div style="font-weight:700; color:#fff;">' + escRiskHtml(u.displayName || u.name || 'Anonymous') + '</div>' +
+            '<div style="font-size:0.78rem; color:#94a3b8;">' + (u.handle ? '@' + escRiskHtml(u.handle) : '') + (u.isVerified ? ' ✅' : '') + '</div></td>' +
+            '<td><span class="code-pill">' + escRiskHtml((u.did || '').slice(0, 16)) + '...</span></td>' +
             '<td>' + statusBadge + '</td>' +
             '<td>' + sbBadge + '</td>' +
             '<td style="font-weight:700; color:#38bdf8;">' + Number(u.balance || 0).toLocaleString() + ' SOV</td>' +
-            '<td style="font-size:0.75rem; color:#94a3b8;">' + regDate + '</td>' +
+            '<td style="font-size:0.75rem; color:#94a3b8;">' + escRiskHtml(regDate) + '</td>' +
             '<td style="text-align:right; white-space:nowrap;">' + actions + '</td>' +
             '</tr>';
         }).join('');
 
         var pag = document.getElementById('userMgmtPagination');
-        if (pag) pag.innerHTML = 'Showing ' + data.users.length + ' of ' + data.total + ' registered users';
+        if (pag) pag.innerHTML = 'Showing ' + Number(data.users.length) + ' of ' + Number(data.total) + ' registered users';
       } catch (e) {
-        if (tbody) tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding: 24px; color: #ef4444;">Error loading users: ' + e.message + '</td></tr>';
+        if (tbody) tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding: 24px; color: #ef4444;">Error loading users: ' + escRiskHtml(e && e.message) + '</td></tr>';
       }
     }
 
@@ -7494,24 +7481,27 @@ export function renderAdminLoginHtml(): string {
             '<span class="ops-pill online">✅ MONETIZED</span>';
 
           var actions = '';
+          var safeCid = escRiskHtml(c.did);
+          var safeCStatus = escRiskHtml(c.status);
+          var safeCMonStatus = escRiskHtml(c.monetizationStatus);
           if (c.status !== 'SUSPENDED') {
-            actions += '<button class="btn-ops" style="padding:4px 8px; font-size:0.72rem; color:#ef4444; background:rgba(239,68,68,0.1); border:1px solid rgba(239,68,68,0.3);" onclick="openModActionModal(&apos;CREATOR_SUSPEND&apos;, &apos;' + c.did + '&apos;, &apos;CREATOR&apos;, &apos;' + c.status + '&apos;)">🚫 Suspend</button> ';
+            actions += '<button class="btn-ops" style="padding:4px 8px; font-size:0.72rem; color:#ef4444; background:rgba(239,68,68,0.1); border:1px solid rgba(239,68,68,0.3);" onclick="openModActionModal(&apos;CREATOR_SUSPEND&apos;, &apos;' + safeCid + '&apos;, &apos;CREATOR&apos;, &apos;' + safeCStatus + '&apos;)">🚫 Suspend</button> ';
           } else {
-            actions += '<button class="btn-ops" style="padding:4px 8px; font-size:0.72rem; color:#10b981; background:rgba(16,185,129,0.1); border:1px solid rgba(16,185,129,0.3);" onclick="openModActionModal(&apos;CREATOR_RESTORE&apos;, &apos;' + c.did + '&apos;, &apos;CREATOR&apos;, &apos;' + c.status + '&apos;)">🕊️ Restore</button> ';
+            actions += '<button class="btn-ops" style="padding:4px 8px; font-size:0.72rem; color:#10b981; background:rgba(16,185,129,0.1); border:1px solid rgba(16,185,129,0.3);" onclick="openModActionModal(&apos;CREATOR_RESTORE&apos;, &apos;' + safeCid + '&apos;, &apos;CREATOR&apos;, &apos;' + safeCStatus + '&apos;)">🕊️ Restore</button> ';
           }
-          actions += '<button class="btn-ops" style="padding:4px 8px; font-size:0.72rem; color:#f59e0b; background:rgba(245,158,11,0.1); border:1px solid rgba(245,158,11,0.3);" onclick="openModActionModal(&apos;MONETIZATION&apos;, &apos;' + c.did + '&apos;, &apos;CREATOR&apos;, &apos;' + c.monetizationStatus + '&apos;)">' + (c.monetizationStatus === 'RESTRICTED' ? '💳 Enable Monetization' : '⚠️ Restrict Monetization') + '</button> ';
+          actions += '<button class="btn-ops" style="padding:4px 8px; font-size:0.72rem; color:#f59e0b; background:rgba(245,158,11,0.1); border:1px solid rgba(245,158,11,0.3);" onclick="openModActionModal(&apos;MONETIZATION&apos;, &apos;' + safeCid + '&apos;, &apos;CREATOR&apos;, &apos;' + safeCMonStatus + '&apos;)">' + (c.monetizationStatus === 'RESTRICTED' ? '💳 Enable Monetization' : '⚠️ Restrict Monetization') + '</button> ';
           if (!c.isShadowBanned) {
-            actions += '<button class="btn-ops" style="padding:4px 8px; font-size:0.72rem; color:#8b5cf6; background:rgba(139,92,246,0.1); border:1px solid rgba(139,92,246,0.3);" onclick="openModActionModal(&apos;SHADOWBAN&apos;, &apos;' + c.did + '&apos;, &apos;CREATOR&apos;, &apos;' + c.status + '&apos;)">👻 Shadowban</button>';
+            actions += '<button class="btn-ops" style="padding:4px 8px; font-size:0.72rem; color:#8b5cf6; background:rgba(139,92,246,0.1); border:1px solid rgba(139,92,246,0.3);" onclick="openModActionModal(&apos;SHADOWBAN&apos;, &apos;' + safeCid + '&apos;, &apos;CREATOR&apos;, &apos;' + safeCStatus + '&apos;)">👻 Shadowban</button>';
           } else {
-            actions += '<button class="btn-ops" style="padding:4px 8px; font-size:0.72rem; color:#10b981; background:rgba(16,185,129,0.1); border:1px solid rgba(16,185,129,0.3);" onclick="openModActionModal(&apos;SHADOWBAN_REMOVE&apos;, &apos;' + c.did + '&apos;, &apos;CREATOR&apos;, &apos;' + c.status + '&apos;)">🕊️ Unban</button>';
+            actions += '<button class="btn-ops" style="padding:4px 8px; font-size:0.72rem; color:#10b981; background:rgba(16,185,129,0.1); border:1px solid rgba(16,185,129,0.3);" onclick="openModActionModal(&apos;SHADOWBAN_REMOVE&apos;, &apos;' + safeCid + '&apos;, &apos;CREATOR&apos;, &apos;' + safeCStatus + '&apos;)">🕊️ Unban</button>';
           }
 
           return '<tr>' +
-            '<td><div style="font-weight:700; color:#fff;">' + (c.displayName || c.name || 'Creator') + '</div>' +
-            '<div style="font-size:0.78rem; color:#94a3b8;">@' + (c.handle || '') + (c.isVerified ? ' ✅' : '') + '</div>' +
-            '<div style="font-size:0.7rem; color:#64748b; font-family:monospace;">' + c.did.slice(0, 16) + '...</div></td>' +
-            '<td><div style="font-weight:600; color:#cbd5e1;">' + (c.channelName || 'Default Channel') + '</div>' +
-            '<div style="font-size:0.75rem; color:#94a3b8;">🎬 ' + (c.videoCount || 0) + ' Published Videos</div></td>' +
+            '<td><div style="font-weight:700; color:#fff;">' + escRiskHtml(c.displayName || c.name || 'Creator') + '</div>' +
+            '<div style="font-size:0.78rem; color:#94a3b8;">@' + escRiskHtml(c.handle || '') + (c.isVerified ? ' ✅' : '') + '</div>' +
+            '<div style="font-size:0.7rem; color:#64748b; font-family:monospace;">' + escRiskHtml((c.did || '').slice(0, 16)) + '...</div></td>' +
+            '<td><div style="font-weight:600; color:#cbd5e1;">' + escRiskHtml(c.channelName || 'Default Channel') + '</div>' +
+            '<div style="font-size:0.75rem; color:#94a3b8;">🎬 ' + Number(c.videoCount || 0) + ' Published Videos</div></td>' +
             '<td>' + statusBadge + '</td>' +
             '<td>' + monBadge + '</td>' +
             '<td><div style="font-weight:700; color:#38bdf8;">' + Number(c.balance || 0).toLocaleString() + ' SOV</div>' +
@@ -7521,7 +7511,7 @@ export function renderAdminLoginHtml(): string {
             '</tr>';
         }).join('');
       } catch (e) {
-        if (tbody) tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding: 24px; color: #ef4444;">Error loading creators: ' + e.message + '</td></tr>';
+        if (tbody) tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding: 24px; color: #ef4444;">Error loading creators: ' + escRiskHtml(e && e.message) + '</td></tr>';
       }
     }
 
@@ -7550,28 +7540,30 @@ export function renderAdminLoginHtml(): string {
           var postDate = p.created_at ? new Date(Number(p.created_at)).toLocaleDateString() : '';
 
           var actions = '';
+          var safePid = escRiskHtml(p.id);
+          var safeModState = escRiskHtml(p.moderation_state);
           if (!p.is_removed && p.moderation_state !== 'REMOVED') {
-            actions += '<button class="btn-ops" style="padding:4px 8px; font-size:0.72rem; color:#ef4444; background:rgba(239,68,68,0.1); border:1px solid rgba(239,68,68,0.3);" onclick="openModActionModal(&apos;CONTENT_REMOVE&apos;, &apos;' + p.id + '&apos;, &apos;CONTENT&apos;, &apos;' + p.moderation_state + '&apos;)">🗑️ Remove</button> ';
+            actions += '<button class="btn-ops" style="padding:4px 8px; font-size:0.72rem; color:#ef4444; background:rgba(239,68,68,0.1); border:1px solid rgba(239,68,68,0.3);" onclick="openModActionModal(&apos;CONTENT_REMOVE&apos;, &apos;' + safePid + '&apos;, &apos;CONTENT&apos;, &apos;' + safeModState + '&apos;)">🗑️ Remove</button> ';
           } else {
-            actions += '<button class="btn-ops" style="padding:4px 8px; font-size:0.72rem; color:#10b981; background:rgba(16,185,129,0.1); border:1px solid rgba(16,185,129,0.3);" onclick="openModActionModal(&apos;CONTENT_RESTORE&apos;, &apos;' + p.id + '&apos;, &apos;CONTENT&apos;, &apos;' + p.moderation_state + '&apos;)">🕊️ Restore</button> ';
+            actions += '<button class="btn-ops" style="padding:4px 8px; font-size:0.72rem; color:#10b981; background:rgba(16,185,129,0.1); border:1px solid rgba(16,185,129,0.3);" onclick="openModActionModal(&apos;CONTENT_RESTORE&apos;, &apos;' + safePid + '&apos;, &apos;CONTENT&apos;, &apos;' + safeModState + '&apos;)">🕊️ Restore</button> ';
           }
           if (p.moderation_state !== 'RESTRICTED' && !p.is_removed) {
-            actions += '<button class="btn-ops" style="padding:4px 8px; font-size:0.72rem; color:#f59e0b; background:rgba(245,158,11,0.1); border:1px solid rgba(245,158,11,0.3);" onclick="openModActionModal(&apos;CONTENT_RESTRICT&apos;, &apos;' + p.id + '&apos;, &apos;CONTENT&apos;, &apos;' + p.moderation_state + '&apos;)">⚠️ Restrict</button>';
+            actions += '<button class="btn-ops" style="padding:4px 8px; font-size:0.72rem; color:#f59e0b; background:rgba(245,158,11,0.1); border:1px solid rgba(245,158,11,0.3);" onclick="openModActionModal(&apos;CONTENT_RESTRICT&apos;, &apos;' + safePid + '&apos;, &apos;CONTENT&apos;, &apos;' + safeModState + '&apos;)">⚠️ Restrict</button>';
           }
 
           return '<tr>' +
-            '<td><span class="code-pill">' + p.id.slice(0, 12) + '...</span></td>' +
-            '<td><span style="font-family:monospace; font-size:0.75rem; color:#94a3b8;">' + (p.author_did || '').slice(0, 16) + '...</span></td>' +
-            '<td><span class="code-pill" style="color:#38bdf8;">' + (p.post_type || 'post').toUpperCase() + '</span></td>' +
-            '<td style="font-size:0.8rem; color:#cbd5e1; max-width:260px;">' + preview + '</td>' +
+            '<td><span class="code-pill">' + escRiskHtml((p.id || '').slice(0, 12)) + '...</span></td>' +
+            '<td><span style="font-family:monospace; font-size:0.75rem; color:#94a3b8;">' + escRiskHtml((p.author_did || '').slice(0, 16)) + '...</span></td>' +
+            '<td><span class="code-pill" style="color:#38bdf8;">' + escRiskHtml((p.post_type || 'post').toUpperCase()) + '</span></td>' +
+            '<td style="font-size:0.8rem; color:#cbd5e1; max-width:260px;">' + escRiskHtml(preview) + '</td>' +
             '<td>' + modBadge + '</td>' +
-            '<td style="font-size:0.75rem; color:#94a3b8;">❤️ ' + (p.likes_count || 0) + ' &bull; 💬 ' + (p.comments_count || 0) + '</td>' +
-            '<td style="font-size:0.75rem; color:#64748b;">' + postDate + '</td>' +
+            '<td style="font-size:0.75rem; color:#94a3b8;">❤️ ' + Number(p.likes_count || 0) + ' &bull; 💬 ' + Number(p.comments_count || 0) + '</td>' +
+            '<td style="font-size:0.75rem; color:#64748b;">' + escRiskHtml(postDate) + '</td>' +
             '<td style="text-align:right; white-space:nowrap;">' + actions + '</td>' +
             '</tr>';
         }).join('');
       } catch (e) {
-        if (tbody) tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding: 24px; color: #ef4444;">Error loading content: ' + e.message + '</td></tr>';
+        if (tbody) tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding: 24px; color: #ef4444;">Error loading content: ' + escRiskHtml(e && e.message) + '</td></tr>';
       }
     }
 
@@ -7596,29 +7588,30 @@ export function renderAdminLoginHtml(): string {
           else if (a.status === 'REDUCED') stBadge = '<span class="ops-pill" style="color:#38bdf8; border-color:rgba(56,189,248,0.3); background:rgba(56,189,248,0.1);">REDUCED</span>';
 
           var dateStr = a.createdAt ? new Date(a.createdAt).toLocaleDateString() : '';
+          var safeAid = escRiskHtml(a.id);
           var actions = '';
           if (a.status === 'PENDING') {
-            actions += '<button class="btn-ops" style="padding:4px 8px; font-size:0.72rem; color:#ef4444; background:rgba(239,68,68,0.1); border:1px solid rgba(239,68,68,0.3);" onclick="reviewAppealDirect(&apos;' + a.id + '&apos;, &apos;UPHELD&apos;)">Uphold</button> ';
-            actions += '<button class="btn-ops" style="padding:4px 8px; font-size:0.72rem; color:#10b981; background:rgba(16,185,129,0.1); border:1px solid rgba(16,185,129,0.3);" onclick="reviewAppealDirect(&apos;' + a.id + '&apos;, &apos;REVERSED&apos;)">Reverse</button> ';
-            actions += '<button class="btn-ops" style="padding:4px 8px; font-size:0.72rem; color:#38bdf8; background:rgba(56,189,248,0.1); border:1px solid rgba(56,189,248,0.3);" onclick="reviewAppealDirect(&apos;' + a.id + '&apos;, &apos;REDUCED&apos;)">Reduce</button>';
+            actions += '<button class="btn-ops" style="padding:4px 8px; font-size:0.72rem; color:#ef4444; background:rgba(239,68,68,0.1); border:1px solid rgba(239,68,68,0.3);" onclick="reviewAppealDirect(&apos;' + safeAid + '&apos;, &apos;UPHELD&apos;)">Uphold</button> ';
+            actions += '<button class="btn-ops" style="padding:4px 8px; font-size:0.72rem; color:#10b981; background:rgba(16,185,129,0.1); border:1px solid rgba(16,185,129,0.3);" onclick="reviewAppealDirect(&apos;' + safeAid + '&apos;, &apos;REVERSED&apos;)">Reverse</button> ';
+            actions += '<button class="btn-ops" style="padding:4px 8px; font-size:0.72rem; color:#38bdf8; background:rgba(56,189,248,0.1); border:1px solid rgba(56,189,248,0.3);" onclick="reviewAppealDirect(&apos;' + safeAid + '&apos;, &apos;REDUCED&apos;)">Reduce</button>';
           } else {
             actions = '<span style="font-size:0.72rem; color:#64748b;">Resolved</span>';
           }
 
           return '<tr>' +
-            '<td><span class="code-pill">' + a.id + '</span></td>' +
-            '<td><span style="font-family:monospace; font-size:0.75rem; color:#38bdf8;">' + a.targetId.slice(0, 16) + '...</span></td>' +
-            '<td><span class="code-pill">' + a.targetType + '</span></td>' +
-            '<td><span style="font-family:monospace; font-size:0.75rem; color:#94a3b8;">' + (a.applicantDid || '').slice(0, 16) + '...</span></td>' +
-            '<td><div style="font-weight:700; color:#fff; font-size:0.8rem;">' + a.reason + '</div>' +
-            '<div style="font-size:0.75rem; color:#94a3b8;">' + (a.explanation || '') + '</div></td>' +
+            '<td><span class="code-pill">' + safeAid + '</span></td>' +
+            '<td><span style="font-family:monospace; font-size:0.75rem; color:#38bdf8;">' + escRiskHtml((a.targetId || '').slice(0, 16)) + '...</span></td>' +
+            '<td><span class="code-pill">' + escRiskHtml(a.targetType) + '</span></td>' +
+            '<td><span style="font-family:monospace; font-size:0.75rem; color:#94a3b8;">' + escRiskHtml((a.applicantDid || '').slice(0, 16)) + '...</span></td>' +
+            '<td><div style="font-weight:700; color:#fff; font-size:0.8rem;">' + escRiskHtml(a.reason) + '</div>' +
+            '<div style="font-size:0.75rem; color:#94a3b8;">' + escRiskHtml(a.explanation || '') + '</div></td>' +
             '<td>' + stBadge + '</td>' +
-            '<td style="font-size:0.75rem; color:#64748b;">' + dateStr + '</td>' +
+            '<td style="font-size:0.75rem; color:#64748b;">' + escRiskHtml(dateStr) + '</td>' +
             '<td style="text-align:right; white-space:nowrap;">' + actions + '</td>' +
             '</tr>';
         }).join('');
       } catch (e) {
-        if (tbody) tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding: 24px; color: #ef4444;">Error loading appeals: ' + e.message + '</td></tr>';
+        if (tbody) tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding: 24px; color: #ef4444;">Error loading appeals: ' + escRiskHtml(e && e.message) + '</td></tr>';
       }
     }
 
@@ -7656,22 +7649,22 @@ export function renderAdminLoginHtml(): string {
 
         tbody.innerHTML = data.logs.map(function(l) {
           var dt = l.timestamp ? new Date(l.timestamp).toLocaleTimeString() : '';
-          var hashShort = (l.hash || '').slice(0, 14) + '...';
+          var hashShort = escRiskHtml((l.hash || '').slice(0, 14)) + '...';
           return '<tr>' +
-            '<td><span class="code-pill">' + l.actionId + '</span></td>' +
-            '<td><span style="font-family:monospace; font-size:0.75rem; color:#38bdf8;">' + (l.targetId || '').slice(0, 16) + '...</span></td>' +
-            '<td><span class="code-pill">' + l.targetType + '</span></td>' +
-            '<td style="font-weight:700; color:#fff;">' + l.actionType + '</td>' +
-            '<td><span style="font-family:monospace; font-size:0.75rem; color:#94a3b8;">' + (l.adminDid || '').slice(0, 16) + '...</span></td>' +
-            '<td><span style="font-size:0.75rem; color:#fca5a5;">' + l.reasonCode + '</span></td>' +
+            '<td><span class="code-pill">' + escRiskHtml(l.actionId) + '</span></td>' +
+            '<td><span style="font-family:monospace; font-size:0.75rem; color:#38bdf8;">' + escRiskHtml((l.targetId || '').slice(0, 16)) + '...</span></td>' +
+            '<td><span class="code-pill">' + escRiskHtml(l.targetType) + '</span></td>' +
+            '<td style="font-weight:700; color:#fff;">' + escRiskHtml(l.actionType) + '</td>' +
+            '<td><span style="font-family:monospace; font-size:0.75rem; color:#94a3b8;">' + escRiskHtml((l.adminDid || '').slice(0, 16)) + '...</span></td>' +
+            '<td><span style="font-size:0.75rem; color:#fca5a5;">' + escRiskHtml(l.reasonCode) + '</span></td>' +
             '<td><span style="font-size:0.75rem; color:#94a3b8;">' + (l.durationMs > 0 ? (l.durationMs / 3600000).toFixed(1) + ' hrs' : 'Permanent / N/A') + '</span></td>' +
-            '<td><span style="font-size:0.72rem; color:#cbd5e1;">' + (l.previousStatus || 'N/A') + ' &rarr; ' + (l.newStatus || 'N/A') + '</span></td>' +
-            '<td><span style="font-size:0.75rem; color:#64748b;">' + dt + '</span></td>' +
-            '<td><span class="code-pill" style="color:#10b981; font-family:monospace;" title="' + l.hash + '">' + hashShort + '</span></td>' +
+            '<td><span style="font-size:0.72rem; color:#cbd5e1;">' + escRiskHtml(l.previousStatus || 'N/A') + ' &rarr; ' + escRiskHtml(l.newStatus || 'N/A') + '</span></td>' +
+            '<td><span style="font-size:0.75rem; color:#64748b;">' + escRiskHtml(dt) + '</span></td>' +
+            '<td><span class="code-pill" style="color:#10b981; font-family:monospace;" title="' + escRiskHtml(l.hash) + '">' + hashShort + '</span></td>' +
             '</tr>';
         }).join('');
       } catch (e) {
-        if (tbody) tbody.innerHTML = '<tr><td colspan="10" style="text-align:center; padding: 24px; color: #ef4444;">Error loading audit ledger: ' + e.message + '</td></tr>';
+        if (tbody) tbody.innerHTML = '<tr><td colspan="10" style="text-align:center; padding: 24px; color: #ef4444;">Error loading audit ledger: ' + escRiskHtml(e && e.message) + '</td></tr>';
       }
     }
 

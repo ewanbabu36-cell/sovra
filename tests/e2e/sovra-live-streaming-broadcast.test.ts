@@ -430,8 +430,8 @@ describe('SOVRA P2P Live Streaming & Swarm Broadcast Engine', () => {
       expect(data.tipTotalSov).toBe(25);
     });
 
-    it('processes a second 100 SOV tip and updates total session tips accurately', async () => {
-      const res = await fetch(`${BASE_URL}/api/live/stream/tip`, {
+    it('rejects overdraft 100 SOV tip (insufficient balance) and processes a second 20 SOV tip within 50 SOV faucet limit', async () => {
+      const overdraftRes = await fetch(`${BASE_URL}/api/live/stream/tip`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -440,6 +440,20 @@ describe('SOVRA P2P Live Streaming & Swarm Broadcast Engine', () => {
         body: JSON.stringify({
           sessionId: liveSessionId,
           amountSov: 100,
+          note: 'Overdraft attempt beyond 50 SOV Genesis grant',
+        }),
+      });
+      expect(overdraftRes.status).toBe(400);
+
+      const res = await fetch(`${BASE_URL}/api/live/stream/tip`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${viewerBob.sessionToken}`,
+        },
+        body: JSON.stringify({
+          sessionId: liveSessionId,
+          amountSov: 20,
           note: 'Super tip for decentralized sovereign technology!',
         }),
       });
@@ -448,9 +462,9 @@ describe('SOVRA P2P Live Streaming & Swarm Broadcast Engine', () => {
       const data = await res.json();
       expect(data.ok).toBe(true);
       expect(data.animation).toBe('FLYING_COINS');
-      expect(data.tip.creatorSplitSov).toBe(95);  // 95% of 100
-      expect(data.tip.seederSplitSov).toBe(5);   // 5% of 100
-      expect(data.tipTotalSov).toBe(125);         // 25 + 100
+      expect(data.tip.creatorSplitSov).toBe(19);  // 95% of 20
+      expect(data.tip.seederSplitSov).toBe(1);    // 5% of 20
+      expect(data.tipTotalSov).toBe(45);          // 25 + 20
     });
 
     it('verifies tipping generated real-time chat announcements and events', async () => {
@@ -458,7 +472,7 @@ describe('SOVRA P2P Live Streaming & Swarm Broadcast Engine', () => {
       expect(res.status).toBe(200);
       const data = await res.json();
       expect(data.ok).toBe(true);
-      expect(data.tipTotalSov).toBe(125);
+      expect(data.tipTotalSov).toBe(45);
       expect(data.tips.length).toBeGreaterThanOrEqual(2);
 
       // Verify chat has tip announcements
@@ -603,6 +617,7 @@ describe('SOVRA P2P Live Streaming & Swarm Broadcast Engine', () => {
         headers: {
           'Content-Type': 'application/sdp',
           Accept: 'application/sdp',
+          Authorization: `Bearer ${broadcaster.sessionToken}`,
         },
         body: testSdpOffer,
       });
@@ -642,6 +657,7 @@ describe('SOVRA P2P Live Streaming & Swarm Broadcast Engine', () => {
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
+          Authorization: `Bearer ${broadcaster.sessionToken}`,
         },
         body: JSON.stringify({ sdp: testSdpOffer }),
       });
@@ -656,6 +672,9 @@ describe('SOVRA P2P Live Streaming & Swarm Broadcast Engine', () => {
     it('cleans up WHIP ingestion on DELETE request', async () => {
       const res = await fetch(`${BASE_URL}/api/live/stream/whip?sessionId=${whipSessionId}`, {
         method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${broadcaster.sessionToken}`,
+        },
       });
 
       expect(res.status).toBe(200);

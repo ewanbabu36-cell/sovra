@@ -8,6 +8,7 @@
 
 import type http from 'node:http';
 import { getWebRtcConfiguration } from '../webrtc-config.ts';
+import { sendSecureJson, isStrictAuthRequired, hasAuthCredentials } from './route-security.ts';
 import type { AuthenticatedPrincipal } from '../../packages/identity/dist/index.js';
 
 export interface WebRtcRouteContext {
@@ -28,13 +29,16 @@ export function handleWebRtcRoutes(ctx: WebRtcRouteContext): boolean {
   // GET /api/webrtc/config or GET /api/webrtc/ice-servers
   if ((url.pathname === '/api/webrtc/config' || url.pathname === '/api/webrtc/ice-servers') && req.method === 'GET') {
     const principal = resolvePrincipal(req);
+    if (!principal && (isStrictAuthRequired(req) || hasAuthCredentials(req))) {
+      sendSecureJson(res, 401, { ok: false, error: 'Unauthorized: Authentication required for WebRTC ICE configuration' }, req);
+      return true;
+    }
     const iceServers = getIceServers(principal?.did);
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({
+    sendSecureJson(res, 200, {
       ok: true,
       iceServers,
       configuration: { ...getWebRtcConfiguration(principal?.did), iceServers },
-    }));
+    }, req);
     return true;
   }
 
@@ -42,15 +46,14 @@ export function handleWebRtcRoutes(ctx: WebRtcRouteContext): boolean {
   if (url.pathname === '/api/webrtc/status' && req.method === 'GET') {
     const principal = resolvePrincipal(req);
     const iceServers = getIceServers(principal?.did);
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({
+    sendSecureJson(res, 200, {
       ok: true,
       status: 'active',
       traversal: 'STUN_TURN_RELAY',
       iceServersCount: iceServers.length,
       protocol: 'WebRTC 1.0 / RFC 8445 ICE',
       symmetricNatTraversed: true,
-    }));
+    }, req);
     return true;
   }
 
@@ -58,8 +61,7 @@ export function handleWebRtcRoutes(ctx: WebRtcRouteContext): boolean {
   if ((url.pathname === '/api/p2p/swarm-status' || url.pathname === '/api/webrtc/swarm') && req.method === 'GET') {
     const principal = resolvePrincipal(req);
     const iceServers = getIceServers(principal?.did);
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({
+    sendSecureJson(res, 200, {
       ok: true,
       protocol: 'BitSwap 1.2.0 + WebRTC DataChannel',
       connectedPeers: 1,
@@ -69,7 +71,7 @@ export function handleWebRtcRoutes(ctx: WebRtcRouteContext): boolean {
       iceServersCount: iceServers.length,
       mode: 'P2P_BITSWAP_HLS',
       timestamp: Date.now(),
-    }));
+    }, req);
     return true;
   }
 

@@ -3,10 +3,12 @@ package privval
 import (
 	"bufio"
 	"crypto/ed25519"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -20,11 +22,26 @@ type RemotePrivValidator struct {
 	reader     *bufio.Reader
 	pubKey     ed25519.PublicKey
 	hsmType    string
+	authToken  string
+	tlsConfig  *tls.Config
 }
 
-func NewRemotePrivValidator(socketAddr string) (*RemotePrivValidator, error) {
+func NewRemotePrivValidator(socketAddr string, authToken ...string) (*RemotePrivValidator, error) {
+	return NewRemotePrivValidatorTLS(socketAddr, nil, authToken...)
+}
+
+func NewRemotePrivValidatorTLS(socketAddr string, tlsConfig *tls.Config, authToken ...string) (*RemotePrivValidator, error) {
+	tok := strings.TrimSpace(os.Getenv("SOVRA_PRIVVAL_AUTH_TOKEN"))
+	if len(authToken) > 0 && strings.TrimSpace(authToken[0]) != "" {
+		tok = strings.TrimSpace(authToken[0])
+	}
+	if IsPrivvalTLSRequired() && tlsConfig == nil && !strings.HasPrefix(socketAddr, "tls://") && !IsLoopbackSocketAddr(socketAddr) {
+		return nil, fmt.Errorf("security error: TLS is required for remote privval address %s (use tls:// or mTLS config)", socketAddr)
+	}
 	rpv := &RemotePrivValidator{
 		socketAddr: socketAddr,
+		authToken:  tok,
+		tlsConfig:  tlsConfig,
 	}
 
 	if err := rpv.reconnect(); err != nil {
@@ -60,14 +77,33 @@ func (r *RemotePrivValidator) reconnect() error {
 
 	network := "tcp"
 	addr := r.socketAddr
+	useTLS := r.tlsConfig != nil
 	if strings.HasPrefix(addr, "unix://") {
 		network = "unix"
 		addr = strings.TrimPrefix(addr, "unix://")
+	} else if strings.HasPrefix(addr, "tls://") {
+		useTLS = true
+		addr = strings.TrimPrefix(addr, "tls://")
 	} else if strings.HasPrefix(addr, "tcp://") {
 		addr = strings.TrimPrefix(addr, "tcp://")
 	}
 
-	conn, err := net.DialTimeout(network, addr, 5*time.Second)
+	var conn net.Conn
+	var err error
+	if useTLS {
+		tlsCfg := r.tlsConfig
+		if tlsCfg == nil {
+			host, _, _ := net.SplitHostPort(addr)
+			tlsCfg, err = LoadClientTLSFromEnv(host)
+			if err != nil {
+				return err
+			}
+		}
+		dialer := &net.Dialer{Timeout: 5 * time.Second}
+		conn, err = tls.DialWithDialer(dialer, network, addr, tlsCfg)
+	} else {
+		conn, err = net.DialTimeout(network, addr, 5*time.Second)
+	}
 	if err != nil {
 		return err
 	}
@@ -79,6 +115,10 @@ func (r *RemotePrivValidator) reconnect() error {
 func (r *RemotePrivValidator) sendRequest(req SocketRequest) (*SocketResponse, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+
+	if req.AuthToken == "" && r.authToken != "" {
+		req.AuthToken = r.authToken
+	}
 
 	reqBz, err := json.Marshal(req)
 	if err != nil {

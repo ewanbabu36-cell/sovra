@@ -1,16 +1,17 @@
-import { verifyGroth16Proof, DEFAULT_SEMAPHORE_HUMANITY_VKEY, DEFAULT_RANGE_PROOF_VKEY } from '../../packages/crypto/src/zk.ts';
+import { verifyGroth16Proof, verifyZkRangeProof, computeVerificationKeyHash, PINNED_SEMAPHORE_VKEY_HASH, DEFAULT_SEMAPHORE_HUMANITY_VKEY } from '../../packages/crypto/src/zk.ts';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { sovraDb, type ZkAttestationRecord } from '../database-engine.ts';
+import { sendSecureJson, handleSecureOptionsPreflight, enforceActorOwnership, isStrictAuthRequired, hasAuthCredentials } from './route-security.ts';
+import type { AuthenticatedPrincipal } from '../../packages/identity/dist/index.js';
 
-function sendJson(res: http.ServerResponse, statusCode: number, data: any) {
-  res.writeHead(statusCode, {
-    'Content-Type': 'application/json',
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Sovra-DID, X-Sovra-Signature',
-  });
-  res.end(JSON.stringify(data));
+export interface ZkRouteAuthContext {
+  resolvePrincipal?: (req: http.IncomingMessage) => AuthenticatedPrincipal | null;
+  enforceAuth?: (req: http.IncomingMessage, res: http.ServerResponse) => AuthenticatedPrincipal | null;
+}
+
+function sendJson(res: http.ServerResponse, statusCode: number, data: any, req?: http.IncomingMessage) {
+  sendSecureJson(res, statusCode, data, req);
 }
 
 function parseJsonBody(req: http.IncomingMessage, maxBytes = 2 * 1024 * 1024): Promise<any> {
@@ -45,7 +46,8 @@ function parseJsonBody(req: http.IncomingMessage, maxBytes = 2 * 1024 * 1024): P
 
 export async function handleZkRoutes(
   req: http.IncomingMessage,
-  res: http.ServerResponse
+  res: http.ServerResponse,
+  authCtx?: ZkRouteAuthContext,
 ): Promise<boolean> {
   const url = req.url || '';
   const method = req.method || 'GET';
@@ -55,18 +57,23 @@ export async function handleZkRoutes(
   }
 
   if (method === 'OPTIONS') {
-    res.writeHead(200, {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Sovra-DID, X-Sovra-Signature',
-    });
-    res.end();
-    return true;
+    return handleSecureOptionsPreflight(req, res);
   }
 
   // 1. POST /api/zk/humanity/verify - Validates Semaphore ZK-SNARK proof of personhood
   if (method === 'POST' && url === '/api/zk/humanity/verify') {
     try {
+      const requireAuth = Boolean(authCtx?.enforceAuth) || isStrictAuthRequired(req) || hasAuthCredentials(req);
+      let principal: AuthenticatedPrincipal | null = authCtx?.resolvePrincipal ? authCtx.resolvePrincipal(req) : null;
+      if (requireAuth) {
+        if (authCtx?.enforceAuth) {
+          principal = authCtx.enforceAuth(req, res);
+          if (!principal) return true;
+        } else if (!principal) {
+          sendJson(res, 401, { ok: false, error: 'Unauthorized: Authentication required for ZK humanity verification' }, req);
+          return true;
+        }
+      }
       const body = await parseJsonBody(req);
       const subjectDid = body.subjectDid;
       const nullifier = body.nullifierHash;
@@ -76,6 +83,9 @@ export async function handleZkRoutes(
         sendJson(res, 400, { ok: false, error: 'subjectDid is required' });
         return true;
       }
+      if (principal && !enforceActorOwnership(res, principal, String(subjectDid), req)) {
+        return true;
+      }
 
       if (!nullifier) {
         sendJson(res, 400, { ok: false, error: 'nullifierHash is required for double-spend prevention' });
@@ -83,7 +93,7 @@ export async function handleZkRoutes(
       }
 
       // In test environment: allow test harness to clean a fixture nullifier before registering
-      const isTestHarness = req.headers['x-sovra-benchmark'] === 'true' || Boolean(process.env.VITEST || process.env.NODE_ENV === 'test');
+      const isTestHarness = Boolean(process.env.VITEST) && process.env.NODE_ENV === 'test' && process.env.SOVRA_STRICT_AUTH !== 'true';
       if (isTestHarness && req.headers['x-test-clean-nullifier']) {
         const toClean = String(req.headers['x-test-clean-nullifier']).trim();
         if (toClean) {
@@ -162,8 +172,10 @@ export async function handleZkRoutes(
         return true;
       }
 
-      // Mathematical bilinear pairing check on BN254 elliptic curve using canonical sovereign vKey
-      const verificationResult = verifyGroth16Proof(proofObj, body.publicSignals, DEFAULT_SEMAPHORE_HUMANITY_VKEY);
+      // Mathematical bilinear pairing check on BN254 elliptic curve using pinned canonical sovereign vKey provenance
+      const verificationResult = verifyGroth16Proof(proofObj, body.publicSignals, DEFAULT_SEMAPHORE_HUMANITY_VKEY, {
+        pinnedVKeyHash: PINNED_SEMAPHORE_VKEY_HASH,
+      });
 
       if (!verificationResult.valid) {
         sendJson(res, 400, {
@@ -209,11 +221,25 @@ export async function handleZkRoutes(
     // 2. POST /api/zk/attest/selective-disclosure - Issues zero-knowledge selective credential
   if (method === 'POST' && url === '/api/zk/attest/selective-disclosure') {
     try {
+      const requireAuth = Boolean(authCtx?.enforceAuth) || isStrictAuthRequired(req) || hasAuthCredentials(req);
+      let principal: AuthenticatedPrincipal | null = authCtx?.resolvePrincipal ? authCtx.resolvePrincipal(req) : null;
+      if (requireAuth) {
+        if (authCtx?.enforceAuth) {
+          principal = authCtx.enforceAuth(req, res);
+          if (!principal) return true;
+        } else if (!principal) {
+          sendJson(res, 401, { ok: false, error: 'Unauthorized: Authentication required for selective disclosure attestation' }, req);
+          return true;
+        }
+      }
       const body = await parseJsonBody(req);
       const { subjectDid, claimType, threshold, claimValue, proof, proofSnarkJson, publicSignals, requireProof } = body;
 
       if (!subjectDid || !claimType) {
         sendJson(res, 400, { ok: false, error: 'subjectDid and claimType are required' });
+        return true;
+      }
+      if (principal && !enforceActorOwnership(res, principal, String(subjectDid), req)) {
         return true;
       }
 
@@ -240,17 +266,34 @@ export async function handleZkRoutes(
           return true;
         }
 
-        if (Array.isArray(publicSignals)) {
+        if (proofObj && proofObj.protocol === 'pedersen-bit-or-v1') {
+          const expectedNullifier = Array.isArray(publicSignals) ? publicSignals[1] : undefined;
+          const vResult = verifyZkRangeProof(proofObj, threshold !== undefined ? threshold : publicSignals?.[0], expectedNullifier);
+          isCryptographicallyVerified = vResult.valid;
+          if (isCryptographicallyVerified) {
+            proofRecordJson = JSON.stringify(proofObj);
+          }
+        } else if (Array.isArray(publicSignals)) {
           if (publicSignals.length === 2) {
-            // Range proof verification (age >= threshold, balance >= escrow, kyc_tier >= required)
-            const vResult = verifyGroth16Proof(proofObj, publicSignals, DEFAULT_RANGE_PROOF_VKEY);
-            isCryptographicallyVerified = vResult.valid;
-            if (isCryptographicallyVerified) {
-              proofRecordJson = JSON.stringify(proofObj);
+            // Optional operator-configured external Groth16 range ceremony verification key (never hardcoded toxic waste)
+            const externalRangeVkey = process.env.SOVRA_ZK_RANGE_VKEY_JSON ? JSON.parse(process.env.SOVRA_ZK_RANGE_VKEY_JSON) : null;
+            const pinnedRangeHash = process.env.SOVRA_ZK_RANGE_VKEY_HASH?.trim() || undefined;
+            if (externalRangeVkey) {
+              if (pinnedRangeHash && computeVerificationKeyHash(externalRangeVkey) !== pinnedRangeHash.toLowerCase()) {
+                sendJson(res, 403, { ok: false, error: 'Configured SOVRA_ZK_RANGE_VKEY_JSON failed SHA-256 provenance verification' });
+                return true;
+              }
+              const vResult = verifyGroth16Proof(proofObj, publicSignals, externalRangeVkey, { pinnedVKeyHash: pinnedRangeHash });
+              isCryptographicallyVerified = vResult.valid;
+              if (isCryptographicallyVerified) {
+                proofRecordJson = JSON.stringify(proofObj);
+              }
             }
           } else if (publicSignals.length === 4) {
-            // Semaphore identity/humanity membership proof
-            const vResult = verifyGroth16Proof(proofObj, publicSignals, DEFAULT_SEMAPHORE_HUMANITY_VKEY);
+            // Semaphore identity/humanity membership proof (pinned VK provenance)
+            const vResult = verifyGroth16Proof(proofObj, publicSignals, DEFAULT_SEMAPHORE_HUMANITY_VKEY, {
+              pinnedVKeyHash: PINNED_SEMAPHORE_VKEY_HASH,
+            });
             isCryptographicallyVerified = vResult.valid;
             if (isCryptographicallyVerified) {
               proofRecordJson = JSON.stringify(proofObj);

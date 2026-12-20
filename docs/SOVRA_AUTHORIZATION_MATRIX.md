@@ -1,0 +1,46 @@
+# SOVRA — Authorization & Access Control Matrix (Phase 2)
+
+> **Scope:** Endpoint-level access control matrix covering admin RBAC, user authentication, ownership (BOLA/IDOR) checks, and bypass vectors verified in source code and live `NODE_ENV=production` execution.
+
+---
+
+## 1. Admin & Privileged Operations Matrix
+
+| Endpoint | File & Line | Expected Control | Observed Actual Control | Gap / Bypass |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST /api/admin/login` | [admin-console.routes.ts](file:///D:/Sovra/scripts/routes/admin-console.routes.ts#L339-L380) | Timing-safe admin key + IP lockout + Auth rate limit | Timing-safe compare + `did:unknown` lockout; **omits `ipAddress` & bypasses `authRateLimiter`** | Attacker rotates `did` param indefinitely without triggering `AdminSecurityEngine` lockout (`7/7` HTTP `401` verified live). |
+| `POST /api/admin/features/{create,update,delete}` | [dev-server.ts](file:///D:/Sovra/scripts/dev-server.ts#L4231-L4309) | Admin RBAC | `createCheckAdminRbac(adminSecurity)(req)` enforced | **Compliant** (Regex false positive disproved by direct read). |
+| `POST /api/admin/dapps/moderate` | [dev-server.ts](file:///D:/Sovra/scripts/dev-server.ts#L4312-L4333) | Admin `moderation:action` | `createCheckAdminRbac(adminSecurity)(req, 'moderation:action')` enforced | **Compliant**. |
+| `POST /api/admin/user/{update-role,adjust-balance,toggle-badge}` | [admin_features.routes.ts](file:///D:/Sovra/scripts/routes/admin_features.routes.ts#L27-L200) | Admin RBAC | `checkAdminRbac` enforced (`rbac:write`, `ledger:transfer`, `users:write`) | **Compliant** when `checkAdminRbac` wired. |
+| `GET /api/admin/users/*`, `creators/*`, `content/*`, `moderation/*` | [admin_features.routes.ts](file:///D:/Sovra/scripts/routes/admin_features.routes.ts#L370-L980) | Admin RBAC per role | `requirePerm(...)` enforced; `ANALYST` permissions misaligned (`M-03`) | `ANALYST` role blocked (`403`) on read telemetry views (`M-03`). |
+| `GET /metrics` | [operator.routes.ts](file:///D:/Sovra/scripts/routes/operator.routes.ts#L146) | `METRICS_BEARER_TOKEN` / Admin RBAC | **Shadows `admin_features.routes.ts:1009`; NO auth check** | **CONFIRMED P1:** Live `NODE_ENV=production` returns `200 OK` metrics unauthenticated. |
+
+---
+
+## 2. User, Financial & Social Endpoints Matrix (Defective / Bypassed Controls)
+
+| Endpoint | File & Line | Expected Control | Observed Actual Control | Gap / Bypass |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST /api/{youtube,watch,reels,feed,creator}/tip` | [video.routes.ts](file:///D:/Sovra/scripts/routes/video.routes.ts#L1063-L1091) | Authenticated sender (`principal.did === fromDid`) | **NONE if `fromDid` supplied OR `X-Sovra-Benchmark: true`** | **CONFIRMED P0:** Live `200 OK` drained `123 SOV` from `@alice_repro` & `1 SOV` from Host Node! |
+| `POST /api/user/register` | [auth.routes.ts](file:///D:/Sovra/scripts/routes/auth.routes.ts#L119-L237) | Public signup, fixed `0` starting balance | **Trusts client `balanceSov` up to 100M cap** | **CONFIRMED P0:** Live `200 OK` minted `50,000` unbacked SOV on registration. |
+| `POST /api/auth/universal-touch`, `passkey/quick-register` | [auth.routes.ts](file:///D:/Sovra/scripts/routes/auth.routes.ts#L496-L612) | Valid PoW + rate limit + `0` initial grant | Bypasses PoW/IP throttle & mints `5.0` SOV unbacked | **CONFIRMED P0:** Infinite Sybil minting / onboarding bypass. |
+| `POST /api/auth/webauthn/register-verify` | [auth.routes.ts](file:///D:/Sovra/scripts/routes/auth.routes.ts#L424-L492) | Active authenticated session matching target DID | **Falls back to unauth `parsed.identifier`, registers passkey & issues `sessionToken`** | **CONFIRMED P0:** Pre-auth WebAuthn passkey account takeover + broken `origin`/`rpIdHash`/`UV`/`signCount` checks. |
+| `POST /api/auth/pin/reset-biometric` | [auth.routes.ts](file:///D:/Sovra/scripts/routes/auth.routes.ts#L851-L879) | Authenticated session + fresh verified WebAuthn UV assertion | **Zero auth & zero signature checks** (masked at runtime by `sovraDb.findUser` undefined `400`) | **CONFIRMED P0 Code Defect:** Fixing `findUser` without auth creates immediate pre-auth PIN takeover. |
+| `POST /api/auth/recovery/{initiate,approve,finalize,consume}` | [auth.routes.ts](file:///D:/Sovra/scripts/routes/auth.routes.ts#L978-L1305) | Pre-registered guardians + mandatory Ed25519 guardian sig | **Unauthenticated attacker sets fake guardians when none saved & approves without sig** (`L1145`) | **CONFIRMED P0:** Pre-auth social recovery identity & public-key takeover (`VULN-P0-09`). |
+| `POST /api/user/restore-mnemonic` | [auth.routes.ts](file:///D:/Sovra/scripts/routes/auth.routes.ts#L1859-L1939) | Restore registered user only (`0` unbacked mint) | **Mints `500.0 SOV` free for any novel 12-word phrase** (`L1903`) | **CONFIRMED P0:** Unlimited unbacked SOV creation (`VULN-P0-10`). |
+| `POST /api/dapps/{publish,launch,rpc}` & `GET /api/dapps/:id/bundle` | [dapp.routes.ts](file:///D:/Sovra/scripts/routes/dapp.routes.ts#L91-L228) | Auth + consent + positive `wallet:pay` + CSP `sandbox` | **Completely unauthenticated; accepts `amount < 0`; raw HTML without CSP sandbox** | **CONFIRMED P0:** Live `200 OK` negative mint (`+1000 SOV`) & victim drain (`250 SOV`) + HTML/XSS injection. |
+| `GET /api/wallet/offline/vouchers` | [offline-pay.routes.ts](file:///D:/Sovra/scripts/routes/offline-pay.routes.ts#L272-L300) | Auth + caller == target DID | **Allows `callerDid == null` AND raw header `x-sovra-did: did:sovra:admin`** | **CONFIRMED P1:** Live `200 OK` unauth voucher disclosure & admin header spoof. |
+| `POST /api/trading/fiat/deposit`, `GET /api/trading/{wallet,orders,ledger}` | [trading.routes.ts](file:///D:/Sovra/scripts/routes/trading.routes.ts#L87-L98,L140,L328-L408) | Auth + ownership; no sandbox deposit in prod | **Unauthenticated `?did=` BOLA read + unauthenticated fiat deposit minting** | **CONFIRMED P1:** Live `200 OK` minted `₹12,345` fake fiat & leaked Alice wallet state. |
+| `POST /api/wallet/claim-seeder-yield` | [wallet.routes.ts](file:///D:/Sovra/scripts/routes/wallet.routes.ts#L2154) | Auth + actor ownership | **Missing `enforceAuth`, falls back to `'did:sovra:laptop_host'`** | **CONFIRMED P1:** Live `200 OK` unauthenticated call executes against Host Node. |
+| `POST /api/studio/quadratic/{create,pledge,release-milestone,refund}` | [quadratic.routes.ts](file:///D:/Sovra/scripts/routes/quadratic.routes.ts#L67-L221) | Auth + creator/backer ownership | **`create` & `refund` unauth; `pledge` & `release-milestone` allow `callerDid==null` & `x-sovra-did: did:sovra:admin`** | **CONFIRMED P1:** Live `201` spoof create + `200 OK` milestone release (`50 SOV`) via header spoof. |
+| `POST /api/wallet/swap`, `auto-settle` | [wallet.routes.ts](file:///D:/Sovra/scripts/routes/wallet.routes.ts#L283-L478,L1526-L1612) | Auth (`401` enforced) + atomic balance debit + slippage check | Auth **is** enforced (`401` unauth verified live), but **pool reserves mutate without input token/SOV debit** | **CONFIRMED P1:** AMM pool manipulation by authenticated users. |
+| `POST /api/zk/humanity/verify` | [zk.routes.ts](file:///D:/Sovra/scripts/routes/zk.routes.ts#L74-L86); [enterprise-protocol.routes.ts](file:///D:/Sovra/scripts/routes/enterprise-protocol.routes.ts#L1680) | Test cleanup restricted to Vitest test env | **`x-sovra-benchmark: true` + `x-test-clean-nullifier` runs in `NODE_ENV=production`** | **CONFIRMED P1:** Nullifier anti-replay wipe triggerable via HTTP header in production. |
+| `POST /api/push/{register,subscribe,dispatch,blind-dispatch}` | [push.routes.ts](file:///D:/Sovra/scripts/routes/push.routes.ts#L853-L1195) | Auth + device owner binding | **Completely unauthenticated** | **CONFIRMED P1:** Push hijacking & outbound SSRF/webhook abuse trigger. |
+| `POST /api/agents/{deploy,trigger-cycle}`, `notes/{submit,rate}`, `depin/*`, `live/{whip,cohost,auction}`, `chat/channel/create`, `communities/*`, `calls/*`, `wellbeing/*` | Multiple route files | Auth + ownership (`principal.did`) | **Missing `enforceAuth` or trusts unauth body `ownerDid`/`authorDid`/`creatorDid` / fallback DIDs** | **CONFIRMED P1:** Unauthenticated state mutation, consensus/rating spoofing, & stream hijack. |
+| `GET/POST /api/wallet/balance`, `/transfer`, `/transactions` (`services/api`) | [routes/index.ts](file:///D:/Sovra/services/api/src/routes/index.ts#L59-L76); [wallet.controller.ts](file:///D:/Sovra/services/api/src/controllers/wallet.controller.ts#L73,L113) | Auth + DB-backed zero-init balance | Auth enforced (`401` unauth), but **replica-local in-memory `Map` starts every DID with `500.0 SOV`** | **CONFIRMED P1:** Decoupled multi-replica wallet split-brain & free 500 SOV balance per replica. |
+
+---
+
+## 3. Client UI Role-Gating Boundary vs Server RBAC
+
+Client UI scripts ([scripts.view.ts](file:///D:/Sovra/scripts/views/scripts.view.ts#L11537-L11566)) hide `#tab-admin` and diagnostics panels using `myProfile.role` / `myProfile.isAdmin`. While this provides clean UX separation, true authorization MUST remain server-enforced via `checkAdminRbac` (`AdminSecurityEngine`) on every `/api/admin/*` route and `enforceAuth` + `enforceActorOwnership` on every consumer route — never trusting `x-sovra-did`, `fromDid`, or `x-sovra-benchmark` headers.

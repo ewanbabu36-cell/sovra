@@ -199,6 +199,7 @@ describe('Phase 16 — Zero-Trust Codebase Sanitization & Financial Quarantine',
         amountSov: '10',
         payoutTarget: 'UPI',
         targetAddress: 'alice@upi',
+        idempotencyKey: crypto.randomUUID(),
       });
 
       const { req, res, getResponse } = createMockReqRes('POST', '/api/wallet/fiat/withdraw');
@@ -394,40 +395,68 @@ describe('Phase 16 — Zero-Trust Codebase Sanitization & Financial Quarantine',
   });
 
   describe('8. P1 Audit Remediation: Truthful Prometheus Metrics (Zero Fabricated Constants)', () => {
-    it('serves truthful database records and rejects static constants 42, 128, 892.5', async () => {
-      const { req, res, getResponse } = createMockReqRes('GET', '/api/metrics');
-      await handleEnterpriseProtocolRoutes(req, res);
-      const resp = getResponse();
-      expect(resp.statusCode).toBe(200);
-      const body = resp.body;
+    it('blocks unauthenticated scraping (401) and serves truthful database records with valid bearer token', async () => {
+      const prevMetricsToken = process.env.METRICS_BEARER_TOKEN;
+      process.env.METRICS_BEARER_TOKEN = 'phase16_test_metrics_bearer_secret_2026';
+      try {
+        const unauth = createMockReqRes('GET', '/api/metrics');
+        await handleEnterpriseProtocolRoutes(unauth.req, unauth.res);
+        expect(unauth.getResponse().statusCode).toBe(401);
 
-      // Must not contain fake static constants
-      expect(body).not.toContain('sovra_p2p_active_peers_total 42');
-      expect(body).not.toContain('sovra_pqc_signatures_verified_total 128');
-      expect(body).not.toContain('sovra_spaces_active_total 5');
-      expect(body).not.toContain('sovra_creator_tips_settled_sov 892.5');
+        const { req, res, getResponse } = createMockReqRes('GET', '/api/metrics', {
+          authorization: 'Bearer phase16_test_metrics_bearer_secret_2026',
+        });
+        await handleEnterpriseProtocolRoutes(req, res);
+        const resp = getResponse();
+        expect(resp.statusCode).toBe(200);
+        const body = resp.body;
 
-      // Must report truthful metrics
-      expect(body).toContain('sovra_p2p_active_peers_total 0');
-      expect(body).toContain('sovra_pqc_signatures_verified_total 0');
-      expect(body).toContain('sovra_spaces_active_total 0');
-      expect(body).toContain('sovra_db_records_total');
+        // Must not contain fake static constants
+        expect(body).not.toContain('sovra_p2p_active_peers_total 42');
+        expect(body).not.toContain('sovra_pqc_signatures_verified_total 128');
+        expect(body).not.toContain('sovra_spaces_active_total 5');
+        expect(body).not.toContain('sovra_creator_tips_settled_sov 892.5');
+
+        // Must report truthful metrics
+        expect(body).toContain('sovra_p2p_active_peers_total 0');
+        expect(body).toContain('sovra_pqc_signatures_verified_total 0');
+        expect(body).toContain('sovra_spaces_active_total 0');
+        expect(body).toContain('sovra_db_records_total');
+      } finally {
+        if (prevMetricsToken === undefined) delete process.env.METRICS_BEARER_TOKEN;
+        else process.env.METRICS_BEARER_TOKEN = prevMetricsToken;
+      }
     });
   });
 
-  describe('9. P0 Audit Remediation: Quarantined PQC / KEM Endpoints', () => {
-    it('does NOT advertise certified NIST FIPS 204 or quantum-safe claims', async () => {
-      const payload = JSON.stringify({ message: 'Quarantine Test' });
+  describe('9. Post-Quantum Cryptography (NIST FIPS 203/204 Hybrid Signatures)', () => {
+    it('serves real Ed25519 + ML-DSA-65 hybrid signatures and rejects tampered payloads', async () => {
+      const payload = JSON.stringify({ message: 'PQC Standards Verification' });
       const { req, res, getResponse } = createMockReqRes('POST', '/api/crypto/pqc/sign-hybrid', {}, payload);
 
       await handleEnterpriseProtocolRoutes(req, res);
       const resp = getResponse();
       expect(resp.statusCode).toBe(200);
-      expect(resp.json().ok).toBe(true);
-      expect(resp.json().standard).toBe('EXPERIMENTAL_PROTOTYPE_QUARANTINED');
-      expect(resp.json().fipsCertified).toBe(false);
-      expect(resp.json().productionReady).toBe(false);
-      expect(resp.json().quarantineNotice).toBeDefined();
+      const signed = resp.json();
+      expect(signed.ok).toBe(true);
+      expect(signed.standard).toBe('NIST_FIPS_203_204');
+      expect(signed.algorithm).toBe('ed25519+ml-dsa-65');
+      expect(signed.signatureHex).toMatch(/^sovra-pqc-sig:v1:/);
+
+      const { req: vReq, res: vRes, getResponse: getVResp } = createMockReqRes(
+        'POST',
+        '/api/crypto/pqc/verify',
+        {},
+        JSON.stringify({
+          message: 'Tampered PQC Payload',
+          signatureHex: signed.signatureHex,
+          ed25519Pk: signed.ed25519Pk,
+          mlDsaPk: signed.mlDsaPk,
+        }),
+      );
+      await handleEnterpriseProtocolRoutes(vReq, vRes);
+      expect(getVResp().statusCode).toBe(200);
+      expect(getVResp().json().valid).toBe(false);
     });
   });
 });

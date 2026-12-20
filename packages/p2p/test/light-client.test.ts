@@ -1,10 +1,17 @@
 import { describe, it, expect } from 'vitest';
 import { SovraDeviceKey } from '@sovra/identity';
 import {
+  generateEd25519KeyPair,
+  signEd25519,
+  sha256,
+  bytesToHex,
+} from '@sovra/crypto';
+import {
   SovraLightClient,
   CircuitRelayV2,
   NatManager,
   StunProbeResult,
+  PeerConnectionError,
 } from '../src/index.js';
 
 describe('Milestone 2: Mobile Light Client & NAT Traversal Engine', () => {
@@ -145,11 +152,59 @@ describe('Milestone 2: Mobile Light Client & NAT Traversal Engine', () => {
       expect(metrics.activeState).toBe('sleeping');
     });
 
-    it('handles blind push wake-up notification and returns to deep sleep', async () => {
+    it('handles blind push wake-up notification with verified Ed25519 block header & Merkle inclusion proof and fails closed without transport/proof', async () => {
       const deviceKey = createTestDeviceKey();
+
+      // 1. Fail closed when no syncTransportFn is configured (zero 128-byte simulation)
+      const unconfigured = new SovraLightClient({
+        deviceKey,
+        preferredRelayMultiaddrs: ['/ip4/127.0.0.1/tcp/4001/p2p/relay1'],
+      });
+      const unconfRes = await unconfigured.handleWakeup({
+        channelId: 'chan-123',
+        eventHint: 'new_signed_post',
+        timestamp: Date.now() - 5000,
+      });
+      expect(unconfRes.ok).toBe(false);
+      if (!unconfRes.ok) {
+        expect(unconfRes.error).toBeInstanceOf(PeerConnectionError);
+        expect(unconfRes.error.message).toContain('syncTransportFn');
+      }
+
+      // 2. Valid validator Ed25519 header + 2-leaf SHA-256 Merkle inclusion proof succeeds
+      const valKp = generateEd25519KeyPair();
+      const valPubHex = bytesToHex(valKp.publicKey);
+      const leafBytes = sha256(new TextEncoder().encode('chan-123:event-0'));
+      const sibBytes = sha256(new TextEncoder().encode('chan-123:event-1'));
+      const pair = new Uint8Array(64);
+      pair.set(leafBytes, 0);
+      pair.set(sibBytes, 32);
+      const rootHex = bytesToHex(sha256(pair));
+      const height = 1001;
+      const hdrTs = Date.now();
+      const hdrMsg = new TextEncoder().encode(`sovra:light-header:${height}:${rootHex}:${hdrTs}`);
+      const sigHex = bytesToHex(signEd25519(valKp.privateKey, hdrMsg));
+
       const client = new SovraLightClient({
         deviceKey,
         preferredRelayMultiaddrs: ['/ip4/127.0.0.1/tcp/4001/p2p/relay1'],
+        trustedValidatorPublicKeysHex: [valPubHex],
+        syncTransportFn: async () => ({
+          events: [],
+          bytesTransferred: 256,
+          header: {
+            height,
+            stateRootHex: rootHex,
+            timestamp: hdrTs,
+            validatorPubkeyHex: valPubHex,
+            signatureHex: sigHex,
+          },
+          merkleProof: {
+            leafHex: bytesToHex(leafBytes),
+            siblings: [{ hashHex: bytesToHex(sibBytes), position: 'right' }],
+            rootHex,
+          },
+        }),
       });
 
       const wakeupRes = await client.handleWakeup({
@@ -159,8 +214,37 @@ describe('Milestone 2: Mobile Light Client & NAT Traversal Engine', () => {
       });
 
       expect(wakeupRes.ok).toBe(true);
+      if (wakeupRes.ok) {
+        expect(wakeupRes.value.verifiedStateRoot).toBe(rootHex);
+        expect(wakeupRes.value.verifiedHeader?.height).toBe(height);
+      }
       expect(client.state).toBe('sleeping');
       expect(client.getMetrics().totalSyncs).toBe(1);
+
+      // 3. Reject tampered Merkle sibling proof against trusted signed header
+      const tamperedClient = new SovraLightClient({
+        deviceKey,
+        preferredRelayMultiaddrs: ['/ip4/127.0.0.1/tcp/4001/p2p/relay1'],
+        trustedValidatorPublicKeysHex: [valPubHex],
+        syncTransportFn: async () => ({
+          events: [],
+          bytesTransferred: 256,
+          header: {
+            height,
+            stateRootHex: rootHex,
+            timestamp: hdrTs,
+            validatorPubkeyHex: valPubHex,
+            signatureHex: sigHex,
+          },
+          merkleProof: {
+            leafHex: bytesToHex(leafBytes),
+            siblings: [{ hashHex: 'ff'.repeat(32), position: 'right' }],
+            rootHex,
+          },
+        }),
+      });
+      const tamperedRes = await tamperedClient.syncSession();
+      expect(tamperedRes.ok).toBe(false);
     });
   });
 });

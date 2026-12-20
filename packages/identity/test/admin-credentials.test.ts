@@ -102,6 +102,35 @@ describe('Admin Credentials & Fail-Closed Production Security (@sovra/identity)'
         expect(failAgain.error).toBe('Invalid administrative credential');
       }
     });
+
+    it('locks out attacker IP even when cycling across distinct admin DIDs', () => {
+      const engine = new AdminSecurityEngine(validKey, {
+        maxFailedAttempts: 3,
+        lockoutDurationSeconds: 60,
+      });
+      const attackerIp = '203.0.113.99';
+
+      for (let i = 0; i < 3; i++) {
+        const res = engine.createAdminSession({
+          did: `did:sovra:cycled_admin_${i}`,
+          role: 'SUPER_ADMIN',
+          adminKey: 'wrong-key',
+          ipAddress: attackerIp,
+        });
+        expect(res.ok).toBe(false);
+      }
+
+      const lockedByIp = engine.createAdminSession({
+        did: 'did:sovra:brand_new_did',
+        role: 'SUPER_ADMIN',
+        adminKey: validKey,
+        ipAddress: attackerIp,
+      });
+      expect(lockedByIp.ok).toBe(false);
+      if (!lockedByIp.ok) {
+        expect(lockedByIp.error).toContain('temporarily locked');
+      }
+    });
   });
 
   describe('Key Rotation & Session Revocation', () => {

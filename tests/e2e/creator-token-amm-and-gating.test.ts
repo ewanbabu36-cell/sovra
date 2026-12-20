@@ -36,6 +36,11 @@ describe('CosmWasm Creator Token AMM Swap & Token-Gated Content Engine Suite', (
     const regCreatorData = await regCreator.json();
     creatorToken = regCreatorData.sessionToken;
     creatorDid = regCreatorData.user.did;
+    await fetch(`${BASE_URL}/api/wallet/faucet/claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${creatorToken}` },
+      body: JSON.stringify({ did: creatorDid, amount: 50 }),
+    });
 
     const regFan = await fetch(`${BASE_URL}/api/user/register`, {
       method: 'POST',
@@ -45,6 +50,11 @@ describe('CosmWasm Creator Token AMM Swap & Token-Gated Content Engine Suite', (
     expect(regFan.status).toBe(200);
     const regFanData = await regFan.json();
     fanToken = regFanData.sessionToken;
+    await fetch(`${BASE_URL}/api/wallet/faucet/claim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${fanToken}` },
+      body: JSON.stringify({ did: regFanData.user.did, amount: 50 }),
+    });
 
     const res = await fetch(`${BASE_URL}/api/studio/token/launch`, {
       method: 'POST',
@@ -73,11 +83,16 @@ describe('CosmWasm Creator Token AMM Swap & Token-Gated Content Engine Suite', (
   // 2. Multi-Asset Wallet Drawer Portfolio Endpoint
   describe('Multi-Asset Web3 Wallet Drawer API', () => {
     it('returns native SOV and deployed CW20 creator tokens in GET /api/wallet/assets', async () => {
-      const res = await fetch(`${BASE_URL}/api/wallet/assets?address=${encodeURIComponent(creatorAddress)}&did=${encodeURIComponent(creatorDid)}`);
+      const unauthRes = await fetch(`${BASE_URL}/api/wallet/assets?address=${encodeURIComponent(creatorAddress)}&did=${encodeURIComponent(creatorDid)}`);
+      expect(unauthRes.status).toBe(401);
+      const res = await fetch(`${BASE_URL}/api/wallet/assets?address=${encodeURIComponent(creatorAddress)}&did=${encodeURIComponent(creatorDid)}`, {
+        headers: { Authorization: `Bearer ${creatorToken}` },
+      });
       expect(res.status).toBe(200);
       const data = await res.json();
       expect(data.ok).toBe(true);
-      expect(data.address).toBe(creatorAddress);
+      expect(data.address).toMatch(/^sovra1[0-9a-f]{38}$/);
+      expect(data.address).not.toBe(creatorAddress); // Auth principal derives authoritative address; spoofed query address ignored
       expect(Array.isArray(data.assets)).toBe(true);
       expect(data.assets.length).toBeGreaterThanOrEqual(2);
 
@@ -102,7 +117,29 @@ describe('CosmWasm Creator Token AMM Swap & Token-Gated Content Engine Suite', (
     let initialReserveToken = 0n;
     let tokensAcquired = '0';
 
-    it('executes BuyTokens swap (Native SOV -> CW20 Token) with 1% creator royalty via POST /api/wallet/swap', async () => {
+    it('executes BuyTokens swap (Native SOV -> CW20 Token) with 1% creator royalty and blocks 0-SOV accounts via POST /api/wallet/swap', async () => {
+      // Zero-balance user must be rejected 400 (prevents unbacked SOV pool manipulation)
+      const regZero = await fetch(`${BASE_URL}/api/user/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ handle: `@zero_amm_${Date.now()}`, name: 'Zero Balance User', device: 'Mobile' }),
+      });
+      const zeroData = await regZero.json();
+      const zeroSwapRes = await fetch(`${BASE_URL}/api/wallet/swap`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${zeroData.sessionToken}`,
+        },
+        body: JSON.stringify({
+          tokenAddress: tokenContractAddress,
+          creatorAddress,
+          direction: 'buy',
+          amount: '1000000',
+        }),
+      });
+      expect(zeroSwapRes.status).toBe(400);
+
       const sovInput = '1000000'; // 1.0 SOV
       const res = await fetch(`${BASE_URL}/api/wallet/swap`, {
         method: 'POST',
@@ -260,7 +297,7 @@ describe('CosmWasm Creator Token AMM Swap & Token-Gated Content Engine Suite', (
     it('creates custom VIP tiers via POST /api/studio/tiers/create', async () => {
       const res = await fetch(`${BASE_URL}/api/studio/tiers/create`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${creatorToken}` },
         body: JSON.stringify({
           creatorDid,
           tokenAddress: tokenContractAddress,

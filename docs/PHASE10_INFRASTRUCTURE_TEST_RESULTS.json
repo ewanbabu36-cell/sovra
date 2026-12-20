@@ -1,0 +1,96 @@
+{
+  "executedAtIso": "2026-12-17T09:01:31.274Z",
+  "environment": "Live WSL2 Ubuntu-24.04 PostgreSQL 16.16 (TLS + scram-sha-256) + Redis 7.0.15 (TLS + ACL + AOF)",
+  "passed": 11,
+  "failed": 0,
+  "checks": [
+    {
+      "id": "PG-01",
+      "subsystem": "postgresql",
+      "name": "TLS sslmode=verify-full + pg_stat_ssl check",
+      "status": "PASS",
+      "durationMs": 106,
+      "details": "ssl=true, proto=TLSv1.3, cipher=TLS_AES_256_GCM_SHA384, role=sovra_admin"
+    },
+    {
+      "id": "PG-02",
+      "subsystem": "postgresql",
+      "name": "Negative tests: plaintext sslmode=disable & untrusted CA rejected",
+      "status": "PASS",
+      "durationMs": 41,
+      "details": "plaintext_rejected=true, untrusted_ca_rejected=true, hostname_mismatch_rejected=true"
+    },
+    {
+      "id": "PG-03",
+      "subsystem": "postgresql",
+      "name": "Schema DDL + idempotent schema_migrations (v1 & v2 RLS)",
+      "status": "PASS",
+      "durationMs": 28,
+      "details": "migrations=[1:expand_seeder_and_vesting_columns, 2:enable_tenant_row_level_security_policies]"
+    },
+    {
+      "id": "PG-04",
+      "subsystem": "postgresql",
+      "name": "Role privilege separation (sovra_app cannot DDL) & RLS tenant isolation",
+      "status": "PASS",
+      "durationMs": 57,
+      "details": "ddl_denied_42501=true, rls_isolated_to_tenantA=true"
+    },
+    {
+      "id": "PG-05",
+      "subsystem": "postgresql",
+      "name": "20-way concurrent opposing ACID transfers, self-transfer reject, idempotent replay & conflict",
+      "status": "PASS",
+      "durationMs": 287,
+      "details": "sum=2000, alice=975, bob=1025, deadlocks=0"
+    },
+    {
+      "id": "PG-06",
+      "subsystem": "postgresql",
+      "name": "SQL injection immunity on parameterized queries",
+      "status": "PASS",
+      "durationMs": 7,
+      "details": "users_intact_count=352"
+    },
+    {
+      "id": "PG-07",
+      "subsystem": "postgresql",
+      "name": "Explain index query plan & pg_dump/pg_restore + pg_ctl restart recovery",
+      "status": "PASS",
+      "durationMs": 2,
+      "details": "EXPLAIN verified (pg_ctl/pg_restore skipped outside WSL_HOST_LIFECYCLE=true)"
+    },
+    {
+      "id": "REDIS-01",
+      "subsystem": "redis",
+      "name": "rediss:// TLS + ACL auth + negative plaintext/untrusted/forbidden ACL tests",
+      "status": "PASS",
+      "durationMs": 25,
+      "details": "rediss_ok=true, bad_auth_rejected=true, plaintext_rejected=true, acl_noperm_flushall=true"
+    },
+    {
+      "id": "REDIS-02",
+      "subsystem": "redis",
+      "name": "Concurrent multi-replica nonce replay race (SET NX PX), TTL expiry & distributed rate limiting",
+      "status": "PASS",
+      "durationMs": 1375,
+      "details": "nonce_race_1_of_10=true, ttl_expiry_ok=true, multi_replica_ratelimit_enforced=true"
+    },
+    {
+      "id": "REDIS-03",
+      "subsystem": "redis",
+      "name": "Live AOF persistence & Redis restart recovery",
+      "status": "PASS",
+      "durationMs": 2,
+      "details": "redis_set_get_verified=true"
+    },
+    {
+      "id": "API-01",
+      "subsystem": "api_gateway",
+      "name": "DecoupledApiServer in NODE_ENV=production boots against live PG 16 TLS + Redis 7 TLS",
+      "status": "PASS",
+      "durationMs": 61,
+      "details": "port=54669, status=503, pgHealthy=true, redisHealthy=true"
+    }
+  ]
+}

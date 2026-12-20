@@ -78,12 +78,37 @@ export const SOVRA_DEFAULT_TURN_SERVERS: SovraIceServer[] =
 /**
  * Generates RFC 5766 REST API ephemeral TURN credentials using HMAC-SHA1
  */
+let _ephemeralDevTurnSecret = '';
+
+function resolveTurnSecret(explicitSecret?: string): string {
+  const configured = (
+    explicitSecret ||
+    process.env.SOVRA_TURN_SECRET ||
+    process.env.WEBRTC_TURN_SECRET ||
+    ''
+  ).trim();
+  const isPlaceholder =
+    !configured ||
+    configured === 'sovra-prod-turn-secret-change-before-apply' ||
+    configured.startsWith('replace_with_');
+  if (!isPlaceholder) {
+    return configured;
+  }
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('[FATAL] SOVRA_TURN_SECRET or WEBRTC_TURN_SECRET must be configured with a non-placeholder secret in production.');
+  }
+  if (!_ephemeralDevTurnSecret) {
+    _ephemeralDevTurnSecret = crypto.randomBytes(32).toString('hex');
+  }
+  return _ephemeralDevTurnSecret;
+}
+
 export function generateTurnCredentials(
   userDid?: string,
   secret?: string,
   ttlSeconds = 86400
 ): SovraTurnCredentials {
-  const turnSecret = secret || process.env.SOVRA_TURN_SECRET || process.env.WEBRTC_TURN_SECRET || 'sovra-prod-turn-secret-change-before-apply';
+  const turnSecret = resolveTurnSecret(secret);
   const expiresAt = Math.floor(Date.now() / 1000) + ttlSeconds;
   const username = `${expiresAt}:${userDid || 'sovra-peer'}`;
   const credential = crypto.createHmac('sha1', turnSecret).update(username).digest('base64');

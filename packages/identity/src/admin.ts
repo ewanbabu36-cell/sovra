@@ -200,12 +200,15 @@ export class AdminSecurityEngine {
     }
 
     const now = Math.floor(Date.now() / 1000);
-    const lockoutKey = `${params.did}:${params.ipAddress || 'unknown'}`;
-    const attempt = this.failedAttempts.get(lockoutKey);
+    const didKey = `did:${params.did}`;
+    const ipKey = params.ipAddress && params.ipAddress.trim() ? `ip:${params.ipAddress.trim()}` : '';
+    const didAttempt = this.failedAttempts.get(didKey);
+    const ipAttempt = ipKey ? this.failedAttempts.get(ipKey) : undefined;
+    const activeLockedUntil = Math.max(didAttempt?.lockedUntil ?? 0, ipAttempt?.lockedUntil ?? 0);
 
-    // Enforce brute-force protection
-    if (attempt && attempt.lockedUntil > now) {
-      const waitTime = attempt.lockedUntil - now;
+    // Enforce brute-force protection across BOTH DID and Client IP (stops DID-cycling attacks)
+    if (activeLockedUntil > now) {
+      const waitTime = activeLockedUntil - now;
       this.logAudit({
         actorDid: params.did,
         role: params.role,
@@ -227,31 +230,43 @@ export class AdminSecurityEngine {
     // Timing-safe secret verification
     const isValidKey = timingSafeStringEqual(params.adminKey, this.masterAdminKeyHex);
     if (!isValidKey) {
-      const currentFailures = (attempt?.count ?? 0) + 1;
-      const lockedUntil =
-        currentFailures >= this.maxFailedAttempts ? now + this.lockoutDurationSeconds : 0;
+      const nextDidFailures = (didAttempt?.count ?? 0) + 1;
+      const didLockedUntil =
+        nextDidFailures >= this.maxFailedAttempts ? now + this.lockoutDurationSeconds : 0;
+      this.failedAttempts.set(didKey, { count: nextDidFailures, lockedUntil: didLockedUntil });
 
-      this.failedAttempts.set(lockoutKey, { count: currentFailures, lockedUntil });
+      let ipLockedUntil = 0;
+      let nextIpFailures = 0;
+      if (ipKey) {
+        nextIpFailures = (ipAttempt?.count ?? 0) + 1;
+        ipLockedUntil =
+          nextIpFailures >= this.maxFailedAttempts ? now + this.lockoutDurationSeconds : 0;
+        this.failedAttempts.set(ipKey, { count: nextIpFailures, lockedUntil: ipLockedUntil });
+      }
+
+      const combinedFailures = Math.max(nextDidFailures, nextIpFailures);
+      const anyLocked = didLockedUntil > 0 || ipLockedUntil > 0;
 
       this.logAudit({
         actorDid: params.did,
         role: params.role,
         action: 'ADMIN_LOGIN_FAILED',
         ipAddress: params.ipAddress,
-        details: `Invalid administrative credential provided (failure ${currentFailures}/${this.maxFailedAttempts})`,
+        details: `Invalid administrative credential provided (failure ${combinedFailures}/${this.maxFailedAttempts})`,
         success: false,
       });
 
       return {
         ok: false,
-        error: lockedUntil > 0
+        error: anyLocked
           ? 'Too many failed administrative attempts. Account temporarily locked.'
           : 'Invalid administrative credential',
       };
     }
 
     // Successful authentication: clear failure history
-    this.failedAttempts.delete(lockoutKey);
+    this.failedAttempts.delete(didKey);
+    if (ipKey) this.failedAttempts.delete(ipKey);
 
     const sessionToken = `adm_${crypto.randomBytes(24).toString('hex')}`;
     const principal = createAuthenticatedPrincipal({

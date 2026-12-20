@@ -1,0 +1,69 @@
+{
+  "generatedAt": "2026-12-17T09:03:39.809Z",
+  "status": "FINAL_POST_REMEDIATION_VERIFIED_STAGING_RC",
+  "headCommitSha": "e91d5dc6a08d5d72b34dfe775d4ab3ea188342c6",
+  "sbomPath": "docs/PHASE10_SBOM.json",
+  "openApiPath": "docs/api/openapi.json",
+  "artifacts": [
+    {
+      "path": "apps/sovra-app/dist/bundle.js",
+      "exists": true,
+      "sizeBytes": 265721,
+      "sha256": "00e63aa92d2b96569cb1e9bfffe4f1dabb41c41c2d47997e17b5db0ad6f25789"
+    },
+    {
+      "path": "apps/sovra-app/dist/sovra.css",
+      "exists": true,
+      "sizeBytes": 369930,
+      "sha256": "a3406328a4582290cf965b0761912f98b624add45a447994e2530fa0a62e0a47"
+    },
+    {
+      "path": "apps/sovra-mobile/dist/bundle.js",
+      "exists": true,
+      "sizeBytes": 807569,
+      "sha256": "b83daa9141a57f00813a9d109432d5360e589ad16777443520041c525bdcc9b2"
+    },
+    {
+      "path": "chain/cmd/sovrad/static/index.html",
+      "exists": true,
+      "sizeBytes": 9280,
+      "sha256": "820004c10f43c9de263d6460b2facc97e3979736a55601feec71389ca5fd547d"
+    },
+    {
+      "path": "chain/cmd/sovrad/static/sovra-sw.js",
+      "exists": true,
+      "sizeBytes": 5197,
+      "sha256": "14cf5d3d4fd92fc96ff9dfc6379dde222751701c3e502748a745628ba3e6ac47"
+    },
+    {
+      "path": "chain/cmd/sovrad/static/sovra.bundle.js",
+      "exists": true,
+      "sizeBytes": 265721,
+      "sha256": "00e63aa92d2b96569cb1e9bfffe4f1dabb41c41c2d47997e17b5db0ad6f25789"
+    },
+    {
+      "path": "chain/cmd/sovrad/static/sovra.css",
+      "exists": true,
+      "sizeBytes": 369930,
+      "sha256": "a3406328a4582290cf965b0761912f98b624add45a447994e2530fa0a62e0a47"
+    },
+    {
+      "path": "chain/sovrad.exe",
+      "exists": true,
+      "sizeBytes": 30921728,
+      "sha256": "4fa822821b5fae74ebc39d59cd199f68983221df298543e623478d7413370739"
+    },
+    {
+      "path": "docs/api/openapi.json",
+      "exists": true,
+      "sizeBytes": 1373055,
+      "sha256": "3b3631121c8b7014f0cee51202795330b53f423475f8498e9abdb4fe6f63ce5c"
+    },
+    {
+      "path": "docs/PHASE10_SBOM.json",
+      "exists": true,
+      "sizeBytes": 102311,
+      "sha256": "b2863de4dfcc7acddfe6c51ae710da9c0552509bd7a33827424a7d8f43583471"
+    }
+  ]
+}

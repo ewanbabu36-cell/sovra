@@ -131,7 +131,12 @@ export class SovraBackupManager {
           liveDb.pragma('wal_checkpoint(TRUNCATE)');
         } catch (_) {}
 
-        const sanitizedDest = sqliteDestPath.replace(/\\/g, '/').replace(/'/g, "''");
+        const resolvedDest = path.resolve(sqliteDestPath);
+        const resolvedBackupDir = path.resolve(backupDir);
+        if (!resolvedDest.startsWith(resolvedBackupDir + path.sep) || /[\0;'"`\r\n]/.test(resolvedDest)) {
+          throw new Error('SECURITY_VIOLATION: Invalid SQLite backup destination path');
+        }
+        const sanitizedDest = resolvedDest.replace(/\\/g, '/');
         liveDb.exec(`VACUUM INTO '${sanitizedDest}'`);
 
         // Record schema version and counts
@@ -199,14 +204,33 @@ export class SovraBackupManager {
         totalSizeBytes += idSize;
       }
 
-      // 4. OPTIONAL MEDIA BACKUP
+      // 4. OPTIONAL MEDIA BACKUP WITH SHA-256 INTEGRITY MANIFEST
       if (options?.includeMedia) {
         const mediaDirs = ['avatars', 'covers', 'posts', 'reels', 'attachments'];
+        const walkAndHash = (dirPath: string, relPrefix: string) => {
+          const ents = fs.readdirSync(dirPath, { withFileTypes: true });
+          for (const ent of ents) {
+            const abs = path.join(dirPath, ent.name);
+            const rel = `${relPrefix}/${ent.name}`;
+            if (ent.isDirectory()) {
+              walkAndHash(abs, rel);
+            } else if (ent.isFile()) {
+              const sz = fs.statSync(abs).size;
+              manifestFiles.push({
+                fileName: rel,
+                sizeBytes: sz,
+                sha256: calculateFileSha256(abs),
+              });
+              totalSizeBytes += sz;
+            }
+          }
+        };
         for (const mDir of mediaDirs) {
           const srcMDir = path.join(storageDir, mDir);
           if (fs.existsSync(srcMDir)) {
             const destMDir = path.join(backupDir, 'media', mDir);
             copyDirectoryRecursive(srcMDir, destMDir);
+            walkAndHash(destMDir, `media/${mDir}`);
           }
         }
       }
@@ -343,8 +367,18 @@ export class SovraBackupManager {
 
     let restoredCount = 0;
     try {
-      // 2. Restore each manifest file
+      // 1b. Unlink any stale SQLite WAL/SHM/journal sidecar files in targetDir BEFORE restoring SQLite
+      // so old uncheckpointed frames cannot overwrite the clean restored snapshot on first open.
+      for (const sidecar of ['sovra-social.sqlite-wal', 'sovra-social.sqlite-shm', 'sovra-social.sqlite-journal']) {
+        const sidecarPath = path.join(targetDir, sidecar);
+        if (fs.existsSync(sidecarPath)) {
+          fs.unlinkSync(sidecarPath);
+        }
+      }
+
+      // 2. Restore each root manifest file (media/* files are restored directly via copyDirectoryRecursive below)
       for (const f of manifest.files) {
+        if (f.fileName.startsWith('media/')) continue;
         const srcFile = path.join(backupDir, f.fileName);
         const destFile = path.join(targetDir, f.fileName);
         fs.copyFileSync(srcFile, destFile);
@@ -354,7 +388,7 @@ export class SovraBackupManager {
       // 3. Restore media if present
       const mediaSrc = path.join(backupDir, 'media');
       if (fs.existsSync(mediaSrc)) {
-        copyDirectoryRecursive(mediaSrc, targetDir);
+        restoredCount += copyDirectoryRecursive(mediaSrc, targetDir);
       }
 
       // 4. Post-restore integrity check on restored database
@@ -404,7 +438,9 @@ export class SovraBackupManager {
       for (const ent of entries) {
         if (ent.isDirectory() && ent.name.startsWith('sovra_backup_')) {
           const bDir = path.join(root, ent.name);
-          const manifestPath = path.join(bDir, 'backup-manifest.json');
+          const primaryManifest = path.join(bDir, 'manifest.json');
+          const legacyManifest = path.join(bDir, 'backup-manifest.json');
+          const manifestPath = fs.existsSync(primaryManifest) ? primaryManifest : legacyManifest;
           let manifest: BackupManifest | undefined;
           if (fs.existsSync(manifestPath)) {
             try {

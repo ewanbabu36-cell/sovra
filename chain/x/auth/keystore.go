@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -168,7 +169,7 @@ func DecryptKey(ks *KeystoreJSON, passphrase string) (ed25519.PrivateKey, ed2551
 	macHash.Write(ciphertext)
 	computedMAC := hex.EncodeToString(macHash.Sum(nil))
 
-	if computedMAC != ks.Crypto.MAC {
+	if subtle.ConstantTimeCompare([]byte(computedMAC), []byte(ks.Crypto.MAC)) != 1 {
 		return nil, nil, ErrInvalidPassphrase
 	}
 

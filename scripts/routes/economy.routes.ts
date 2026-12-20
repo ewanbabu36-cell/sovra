@@ -20,6 +20,10 @@ export const HANDLE_REG_FEE_SOV = 10;
 export const STORAGE_RENT_PER_GB_MONTH_SOV = 0.5;
 export const DEFAULT_FEE_BURN_SHARE = 0.5;
 
+import {
+  sendSecureJson,
+} from './route-security.ts';
+
 export interface EconomyRouteContext {
   req: http.IncomingMessage;
   res: http.ServerResponse;
@@ -29,14 +33,8 @@ export interface EconomyRouteContext {
   enforceAuth: (req: http.IncomingMessage, res: http.ServerResponse, bodyObj?: Record<string, any>) => AuthenticatedPrincipal | null;
 }
 
-function sendJson(res: http.ServerResponse, statusCode: number, data: any) {
-  res.writeHead(statusCode, {
-    'Content-Type': 'application/json',
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Sovra-DID, X-Sovra-Signature',
-  });
-  res.end(JSON.stringify(data));
+function sendJson(res: http.ServerResponse, statusCode: number, data: any, req?: http.IncomingMessage) {
+  sendSecureJson(res, statusCode, data, req);
 }
 
 function round6(val: number): number {
@@ -55,6 +53,25 @@ export function resolveVeSovTier(lockDaysInput: number): { lockDays: number; loc
 function ensureEconomyState() {
   const dbAny = sovraDb as any;
   if (!dbAny.db) dbAny.db = {};
+  const sqliteEng = dbAny.getSqliteEngine?.();
+  if (sqliteEng && !dbAny.db._economyHydratedFromSqlite) {
+    try {
+      if (sqliteEng.hasEconomyState?.()) {
+        const eco = sqliteEng.loadEconomyState();
+        dbAny.db.staking_delegations = eco.staking_delegations;
+        dbAny.db.unbonding_queue = eco.unbonding_queue;
+        dbAny.db.seeder_bonds = eco.seeder_bonds;
+        dbAny.db.patron_stakes = eco.patron_stakes;
+        dbAny.db.vesting_schedules = eco.vesting_schedules;
+        dbAny.db.claimable_staking_rewards = eco.claimable_staking_rewards;
+        dbAny.db.pol_locks = eco.pol_locks;
+        dbAny.db.paid_handles = eco.paid_handles;
+        dbAny.db.storage_rent_logs = eco.storage_rent_logs;
+        if (eco.economy_totals) dbAny.db.economy_totals = eco.economy_totals;
+      }
+      dbAny.db._economyHydratedFromSqlite = true;
+    } catch {}
+  }
   if (!Array.isArray(dbAny.db.staking_delegations)) dbAny.db.staking_delegations = [];
   if (!Array.isArray(dbAny.db.unbonding_queue)) dbAny.db.unbonding_queue = [];
   if (!Array.isArray(dbAny.db.seeder_bonds)) dbAny.db.seeder_bonds = [];
@@ -93,13 +110,23 @@ function adjustUserBalanceSov(did: string, deltaSov: number): number {
   const sqlite = (sovraDb as any).getSqliteEngine?.()?.getRawDb?.() || (sovraDb as any).getSqliteEngine?.()?.db;
   const roundedDelta = round6(deltaSov);
   if (sqlite) {
+    sqlite.exec('BEGIN IMMEDIATE');
     try {
       const row = sqlite.prepare('SELECT balance_sov FROM users WHERE did = ?').get(did) as any;
       if (row) {
-        sqlite.prepare('UPDATE users SET balance_sov = MAX(0, balance_sov + ?), updated_at = ? WHERE did = ?')
-          .run(roundedDelta, Date.now(), did);
+        const cur = Number(row.balance_sov || 0);
+        if (roundedDelta < 0 && cur < Math.abs(roundedDelta)) {
+          throw new Error('Insufficient SOV balance');
+        }
+        const next = Math.max(0, round6(cur + roundedDelta));
+        sqlite.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?')
+          .run(next, Date.now(), did);
       }
-    } catch {}
+      sqlite.exec('COMMIT');
+    } catch (err) {
+      try { sqlite.exec('ROLLBACK'); } catch {}
+      throw err;
+    }
   }
   const dbAny = sovraDb as any;
   const u = dbAny.db?.users?.find((x: any) => x.did === did);
@@ -110,6 +137,61 @@ function adjustUserBalanceSov(did: string, deltaSov: number): number {
   }
   dbAny.save?.();
   return getUserBalanceSov(did);
+}
+
+function tryDebitSpendableSovAtomic(did: string, debitSov: number, vestingLockedSov: number): { ok: boolean; balanceSov: number; error?: string } {
+  const roundedDebit = round6(debitSov);
+  if (!Number.isFinite(roundedDebit) || roundedDebit <= 0) {
+    return { ok: false, balanceSov: getUserBalanceSov(did), error: 'Debit amount must be strictly positive' };
+  }
+  const sqlite = (sovraDb as any).getSqliteEngine?.()?.getRawDb?.() || (sovraDb as any).getSqliteEngine?.()?.db;
+  const dbAny = sovraDb as any;
+  const memUser = dbAny.db?.users?.find((x: any) => x.did === did);
+
+  if (sqlite) {
+    sqlite.exec('BEGIN IMMEDIATE');
+    try {
+      const row = sqlite.prepare('SELECT balance_sov FROM users WHERE did = ?').get(did) as any;
+      const cur = row ? Number(row.balance_sov || 0) : Number(memUser?.balanceSov ?? memUser?.balance_sov ?? 0);
+      const spendable = Math.max(0, round6(cur - vestingLockedSov));
+      if (spendable < roundedDebit) {
+        sqlite.exec('ROLLBACK');
+        return { ok: false, balanceSov: cur, error: `Insufficient spendable SOV (after vesting locks): have ${spendable}, need ${roundedDebit}` };
+      }
+      const next = Math.max(0, round6(cur - roundedDebit));
+      if (row) {
+        const upd = sqlite.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ? AND balance_sov >= ?')
+          .run(next, Date.now(), did, roundedDebit);
+        if (upd.changes !== 1) {
+          sqlite.exec('ROLLBACK');
+          return { ok: false, balanceSov: cur, error: 'Insufficient spendable SOV due to concurrent debit' };
+        }
+      }
+      sqlite.exec('COMMIT');
+      if (memUser) {
+        memUser.balanceSov = next;
+        memUser.balance_sov = next;
+      }
+      dbAny.save?.();
+      return { ok: true, balanceSov: next };
+    } catch (err: any) {
+      try { sqlite.exec('ROLLBACK'); } catch {}
+      return { ok: false, balanceSov: getUserBalanceSov(did), error: err?.message || 'Atomic debit failed' };
+    }
+  }
+
+  const cur = Number(memUser?.balanceSov ?? memUser?.balance_sov ?? 0);
+  const spendable = Math.max(0, round6(cur - vestingLockedSov));
+  if (spendable < roundedDebit) {
+    return { ok: false, balanceSov: cur, error: `Insufficient spendable SOV (after vesting locks): have ${spendable}, need ${roundedDebit}` };
+  }
+  const next = Math.max(0, round6(cur - roundedDebit));
+  if (memUser) {
+    memUser.balanceSov = next;
+    memUser.balance_sov = next;
+  }
+  dbAny.save?.();
+  return { ok: true, balanceSov: next };
 }
 
 export function calculateVestingLockedSov(sched: { originalAmountSov: number; cliffAt: number; endAt: number }, nowMs: number): number {
@@ -316,6 +398,7 @@ export function executeBoostBurnSink(payerDid: string, amountSovRaw: number, pos
       targetPost.boostSov = round6(Number(targetPost.boostSov || 0) + amountSov);
       targetPost.boostUntil = Math.max(Number(targetPost.boostUntil || 0), Date.now()) + 7 * 86400_000;
       boostedPostId = postId;
+      dbAny.invalidateFeedCache?.();
       dbAny.save?.();
     }
   }
@@ -479,10 +562,10 @@ export async function handleEconomyRoutes(ctx: EconomyRouteContext): Promise<boo
     } catch {}
 
     const baseVals = rpcValidators.length > 0 ? rpcValidators : [
-      { moniker: 'validator-0', address: 'sovra12a806ca82d506a025d580d40600abc77a69e10e7', voting_power: 25 },
-      { moniker: 'validator-1', address: 'sovra1664a83c922035ce28bb723e4e92aed1e60e26ea1', voting_power: 25 },
-      { moniker: 'validator-2', address: 'sovra1cb55be9a3d2afab1c9bcbffb88367bec797d11cb', voting_power: 25 },
-      { moniker: 'validator-3', address: 'sovra1d96f6140a4c4ae797d9e3a5badf467eb756d3d20', voting_power: 25 },
+      { moniker: 'validator-0', address: 'sovra1568f42ca14f9ce53fdc2c149db2a9e58c7a16698', voting_power: 25 },
+      { moniker: 'validator-1', address: 'sovra1b22dfbba1042dce0088f46c5579a2494f1c28790', voting_power: 25 },
+      { moniker: 'validator-2', address: 'sovra1e4ccdad4b54c6adbc90993d5a458a7decfb362e5', voting_power: 25 },
+      { moniker: 'validator-3', address: 'sovra13c800d85af675cc13098236158c08bcc5c346aad', voting_power: 25 },
     ];
 
     const dbAny = ensureEconomyState();
@@ -541,13 +624,11 @@ export async function handleEconomyRoutes(ctx: EconomyRouteContext): Promise<boo
       return true;
     }
 
-    const spendable = getSpendableBalanceSov(delegatorDid);
-    if (spendable < amountSov) {
-      sendJson(res, 400, { ok: false, error: `Insufficient spendable SOV (after vesting locks): have ${spendable}, need ${amountSov}` });
+    const debit = tryDebitSpendableSovAtomic(delegatorDid, amountSov, getVestingLockedForDid(delegatorDid));
+    if (!debit.ok) {
+      sendJson(res, 400, { ok: false, error: debit.error || 'Insufficient spendable SOV' });
       return true;
     }
-
-    adjustUserBalanceSov(delegatorDid, -amountSov);
     const dbAny = ensureEconomyState();
     const nowMs = Date.now();
     const existing = dbAny.db.staking_delegations.find((d: any) => d.delegatorDid === delegatorDid && d.validatorAddress === validatorAddress);
@@ -631,27 +712,32 @@ export async function handleEconomyRoutes(ctx: EconomyRouteContext): Promise<boo
     return true;
   }
 
-  // 6. POST /api/blockchain/staking/mature - Release matured unbonding entries
+  // 6. POST /api/blockchain/staking/mature - Release matured unbonding entries (authenticated, server clock only)
   if (p === '/api/blockchain/staking/mature' && req.method === 'POST') {
     const { body, ok } = await readBoundedBody(req, res, 16 * 1024);
     if (!ok) return true;
     const parsed = JSON.parse(body || '{}');
-    const principal = resolvePrincipal(req, parsed);
-    const nowMs = Number(parsed.asOfTimestampMs || Date.now());
+    const principal = enforceAuth(req, res, parsed);
+    if (!principal) return true;
+
+    const nowMs = Date.now();
     const dbAny = ensureEconomyState();
     const remaining: any[] = [];
     const released: any[] = [];
 
     for (const u of dbAny.db.unbonding_queue) {
-      const ownerMatch = !principal || u.ownerDid === principal.did;
+      const ownerMatch = u.ownerDid === principal.did;
       if (ownerMatch && nowMs >= Number(u.completionTime)) {
-        adjustUserBalanceSov(u.ownerDid, Number(u.amountSov));
         released.push(u);
       } else {
         remaining.push(u);
       }
     }
+    // Mutate unbonding_queue BEFORE crediting balances to prevent re-entrant double-release
     dbAny.db.unbonding_queue = remaining;
+    for (const u of released) {
+      adjustUserBalanceSov(u.ownerDid, Number(u.amountSov));
+    }
     dbAny.save?.();
     sendJson(res, 200, { ok: true, releasedCount: released.length, released, pendingCount: remaining.length });
     return true;
@@ -705,11 +791,11 @@ export async function handleEconomyRoutes(ctx: EconomyRouteContext): Promise<boo
       });
       return true;
     }
-    if (getSpendableBalanceSov(principal.did) < amountSov) {
-      sendJson(res, 400, { ok: false, error: 'Insufficient spendable SOV for seeder collateral bond' });
+    const debit = tryDebitSpendableSovAtomic(principal.did, amountSov, getVestingLockedForDid(principal.did));
+    if (!debit.ok) {
+      sendJson(res, 400, { ok: false, error: debit.error || 'Insufficient spendable SOV for seeder collateral bond' });
       return true;
     }
-    adjustUserBalanceSov(principal.did, -amountSov);
     if (existing) {
       existing.bondedSov = totalAfter;
       existing.storageCapacityGb = Math.max(Number(existing.storageCapacityGb || 0), storageCapacityGb);
@@ -758,6 +844,13 @@ export async function handleEconomyRoutes(ctx: EconomyRouteContext): Promise<boo
       sendJson(res, 403, { ok: false, slashedSov: slashAmt, burnTxId: burn.burnTxId, error: 'PoR challenge failed: 10% seeder collateral permanently burned' });
       return true;
     }
+    const epochId = String(parsed.epochId || `utc_h_${Math.floor(Date.now() / 3_600_000)}`).trim();
+    if (!Array.isArray(rec.claimedEpochs)) rec.claimedEpochs = [];
+    if (rec.claimedEpochs.includes(epochId)) {
+      sendJson(res, 409, { ok: false, error: `Epoch '${epochId}' reward already claimed for seeder ${principal.did}` });
+      return true;
+    }
+    rec.claimedEpochs.push(epochId);
     const rewardSov = Math.min(25, Math.max(0.01, round6(Number(parsed.rewardSov || 1))));
     const newBal = adjustUserBalanceSov(principal.did, rewardSov);
     rec.earnedSov = round6(Number(rec.earnedSov || 0) + rewardSov);
@@ -768,7 +861,7 @@ export async function handleEconomyRoutes(ctx: EconomyRouteContext): Promise<boo
       applyRollingRewardVestingSov(principal.did, lockedRewardSov, 30, 'Seeder Emission Linear Lock (30d)');
     }
     dbAny.save?.();
-    sendJson(res, 200, { ok: true, rewardedSov: rewardSov, liquidRewardSov, lockedRewardSov, newBalanceSov: newBal, bond: rec });
+    sendJson(res, 200, { ok: true, epochId, rewardedSov: rewardSov, liquidRewardSov, lockedRewardSov, newBalanceSov: newBal, bond: rec });
     return true;
   }
 
@@ -795,11 +888,11 @@ export async function handleEconomyRoutes(ctx: EconomyRouteContext): Promise<boo
       sendJson(res, 400, { ok: false, error: 'Valid creatorDid (distinct from fan), positive amountSov, and lockDays required' });
       return true;
     }
-    if (getSpendableBalanceSov(principal.did) < amountSov) {
-      sendJson(res, 400, { ok: false, error: 'Insufficient spendable SOV for patron stake' });
+    const debit = tryDebitSpendableSovAtomic(principal.did, amountSov, getVestingLockedForDid(principal.did));
+    if (!debit.ok) {
+      sendJson(res, 400, { ok: false, error: debit.error || 'Insufficient spendable SOV for patron stake' });
       return true;
     }
-    adjustUserBalanceSov(principal.did, -amountSov);
     const dbAny = ensureEconomyState();
     const nowMs = Date.now();
     const existing = dbAny.db.patron_stakes.find((s: any) => s.fanDid === principal.did && s.creatorDid === creatorDid);

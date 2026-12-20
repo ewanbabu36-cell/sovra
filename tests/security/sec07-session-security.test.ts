@@ -146,13 +146,25 @@ describe('SEC-07: Secure Session Architecture & CSRF Defense', () => {
     expect([401, 403]).toContain(res.statusCode);
   });
 
-  it('allows same-site mutating requests with CSRF token header', async () => {
-    const res = await makeRequest(
+  it('allows same-site mutating requests with valid double-submit CSRF token and rejects bogus header', async () => {
+    const bogusRes = await makeRequest(
       'POST',
       '/api/feed/create',
       {
         Cookie: sessionCookie,
-        'X-CSRF-Token': 'valid_csrf_token',
+        'X-CSRF-Token': 'bogus_without_matching_cookie',
+      },
+      { caption: 'Forged CSRF header without cookie' }
+    );
+    expect([401, 403]).toContain(bogusRes.statusCode);
+
+    const csrfToken = 'csrf_double_submit_token_0123456789abcdef';
+    const res = await makeRequest(
+      'POST',
+      '/api/feed/create',
+      {
+        Cookie: `${sessionCookie}; sovra_csrf=${csrfToken}`,
+        'X-CSRF-Token': csrfToken,
       },
       { caption: 'Legitimate Post from Authenticated User' }
     );

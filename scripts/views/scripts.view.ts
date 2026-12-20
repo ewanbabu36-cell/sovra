@@ -4096,7 +4096,7 @@ export function renderClientScripts(ctx: AppScriptContext): string {
             }
           })
           .catch(function(err) {
-            bodyEl.innerHTML = '<div style="text-align: center; color: #ef4444; padding: 24px;">Failed to load profile: ' + err.message + '</div>';
+            bodyEl.innerHTML = '<div style="text-align: center; color: #ef4444; padding: 24px;">Failed to load profile: ' + escapeHtmlClient(err && err.message) + '</div>';
           });
         }
       });
@@ -4414,10 +4414,10 @@ export function renderClientScripts(ctx: AppScriptContext): string {
                   card.className = 'spatial-option-card';
                   card.style.cursor = 'pointer';
                   card.innerHTML = '<div style="display: flex; align-items: center; gap: 10px; width: 100%;">' +
-                    '<img src="' + (u.avatarDataUrl || u.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80') + '" style="width: 40px; height: 40px; border-radius: 50%; object-fit: cover; border: 1px solid #38bdf8;" />' +
+                    '<img src="' + safeMediaUrlClient(u.avatarDataUrl || u.avatar, 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80') + '" style="width: 40px; height: 40px; border-radius: 50%; object-fit: cover; border: 1px solid #38bdf8;" />' +
                     '<div style="flex: 1; min-width: 0;">' +
-                      '<div style="font-size: 0.86rem; font-weight: 600; color: #f8fafc; overflow: hidden; text-overflow: ellipsis;">' + (u.displayName || u.name || 'Peer') + '</div>' +
-                      '<div style="font-size: 0.72rem; color: #38bdf8; font-family: monospace;">' + (u.handle || '@peer') + '</div>' +
+                      '<div style="font-size: 0.86rem; font-weight: 600; color: #f8fafc; overflow: hidden; text-overflow: ellipsis;">' + escapeHtmlClient(u.displayName || u.name || 'Peer') + '</div>' +
+                      '<div style="font-size: 0.72rem; color: #38bdf8; font-family: monospace;">' + escapeHtmlClient(u.handle || '@peer') + '</div>' +
                     '</div>' +
                     '<div style="color: #64748b;">›</div>' +
                   '</div>';
@@ -4428,7 +4428,7 @@ export function renderClientScripts(ctx: AppScriptContext): string {
                 });
               })
               .catch(function(err) {
-                listContainer.innerHTML = '<div style="text-align: center; color: #ef4444; padding: 20px;">' + err.message + '</div>';
+                listContainer.innerHTML = '<div style="text-align: center; color: #ef4444; padding: 20px;">' + escapeHtmlClient(err && err.message) + '</div>';
               });
           };
 
@@ -4517,7 +4517,7 @@ export function renderClientScripts(ctx: AppScriptContext): string {
             if (sourceBadge) {
               const badgeEl = document.createElement('div');
               badgeEl.style.cssText = 'display: flex; align-items: center; justify-content: space-between; font-size: 0.7rem; color: #34d399; margin-bottom: 8px; padding: 4px 8px; background: rgba(52, 211, 153, 0.08); border: 1px solid rgba(52, 211, 153, 0.25); border-radius: 6px;';
-              badgeEl.innerHTML = '<span>' + sourceBadge + '</span><span style="font-family: monospace;">0ms edge latency</span>';
+              badgeEl.innerHTML = '<span>' + escapeHtmlClient(sourceBadge) + '</span><span style="font-family: monospace;">0ms edge latency</span>';
               resultsBox.appendChild(badgeEl);
             }
 
@@ -4525,14 +4525,14 @@ export function renderClientScripts(ctx: AppScriptContext): string {
             if (data.users && data.users.length > 0) {
               hasResults = true;
               const sec = document.createElement('div');
-              sec.innerHTML = '<div style="font-size: 0.75rem; font-weight: 700; color: #38bdf8; text-transform: uppercase; margin: 6px 0 4px;">People (' + data.users.length + ')</div>';
+              sec.innerHTML = '<div style="font-size: 0.75rem; font-weight: 700; color: #38bdf8; text-transform: uppercase; margin: 6px 0 4px;">People (' + Number(data.users.length) + ')</div>';
               data.users.forEach(function(u) {
                 const card = document.createElement('div');
                 card.className = 'spatial-option-card';
                 card.style.cursor = 'pointer';
                 card.innerHTML = '<div style="display: flex; align-items: center; gap: 10px; width: 100%;">' +
-                  '<img src="' + (u.avatarDataUrl || u.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80') + '" style="width: 36px; height: 36px; border-radius: 50%; object-fit: cover; border: 1px solid #38bdf8;" />' +
-                  '<div style="flex: 1;"><div style="font-size: 0.86rem; font-weight: 600; color: #f8fafc;">' + (u.displayName || u.name || 'Peer') + '</div><div style="font-size: 0.72rem; color: #38bdf8; font-family: monospace;">' + (u.handle || '@peer') + '</div></div>' +
+                  '<img src="' + safeMediaUrlClient(u.avatarDataUrl || u.avatar, 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80') + '" style="width: 36px; height: 36px; border-radius: 50%; object-fit: cover; border: 1px solid #38bdf8;" />' +
+                  '<div style="flex: 1;"><div style="font-size: 0.86rem; font-weight: 600; color: #f8fafc;">' + escapeHtmlClient(u.displayName || u.name || 'Peer') + '</div><div style="font-size: 0.72rem; color: #38bdf8; font-family: monospace;">' + escapeHtmlClient(u.handle || '@peer') + '</div></div>' +
                 '</div>';
                 card.onclick = function() { window.openSpatialProfileSurface(card, u.did); };
                 sec.appendChild(card);
@@ -4544,11 +4544,11 @@ export function renderClientScripts(ctx: AppScriptContext): string {
             if (data.channels && data.channels.length > 0) {
               hasResults = true;
               const sec = document.createElement('div');
-              sec.innerHTML = '<div style="font-size: 0.75rem; font-weight: 700; color: #eab308; text-transform: uppercase; margin: 8px 0 4px;">Channels (' + data.channels.length + ')</div>';
+              sec.innerHTML = '<div style="font-size: 0.75rem; font-weight: 700; color: #eab308; text-transform: uppercase; margin: 8px 0 4px;">Channels (' + Number(data.channels.length) + ')</div>';
               data.channels.forEach(function(c) {
                 const card = document.createElement('div');
                 card.className = 'spatial-option-card';
-                card.innerHTML = '<div style="flex: 1;"><div style="font-size: 0.86rem; font-weight: 600; color: #f8fafc;">' + c.name + '</div><div style="font-size: 0.72rem; color: #94a3b8;">' + (c.handle || 'Channel') + '</div></div>';
+                card.innerHTML = '<div style="flex: 1;"><div style="font-size: 0.86rem; font-weight: 600; color: #f8fafc;">' + escapeHtmlClient(c.name) + '</div><div style="font-size: 0.72rem; color: #94a3b8;">' + escapeHtmlClient(c.handle || 'Channel') + '</div></div>';
                 sec.appendChild(card);
               });
               resultsBox.appendChild(sec);
@@ -4558,11 +4558,11 @@ export function renderClientScripts(ctx: AppScriptContext): string {
             if (data.pages && data.pages.length > 0) {
               hasResults = true;
               const sec = document.createElement('div');
-              sec.innerHTML = '<div style="font-size: 0.75rem; font-weight: 700; color: #10b981; text-transform: uppercase; margin: 8px 0 4px;">Pages (' + data.pages.length + ')</div>';
+              sec.innerHTML = '<div style="font-size: 0.75rem; font-weight: 700; color: #10b981; text-transform: uppercase; margin: 8px 0 4px;">Pages (' + Number(data.pages.length) + ')</div>';
               data.pages.forEach(function(p) {
                 const card = document.createElement('div');
                 card.className = 'spatial-option-card';
-                card.innerHTML = '<div style="flex: 1;"><div style="font-size: 0.86rem; font-weight: 600; color: #f8fafc;">' + p.name + '</div><div style="font-size: 0.72rem; color: #94a3b8;">' + (p.category || 'Page') + '</div></div>';
+                card.innerHTML = '<div style="flex: 1;"><div style="font-size: 0.86rem; font-weight: 600; color: #f8fafc;">' + escapeHtmlClient(p.name) + '</div><div style="font-size: 0.72rem; color: #94a3b8;">' + escapeHtmlClient(p.category || 'Page') + '</div></div>';
                 sec.appendChild(card);
               });
               resultsBox.appendChild(sec);
@@ -4572,11 +4572,11 @@ export function renderClientScripts(ctx: AppScriptContext): string {
             if (data.groups && data.groups.length > 0) {
               hasResults = true;
               const sec = document.createElement('div');
-              sec.innerHTML = '<div style="font-size: 0.75rem; font-weight: 700; color: #a855f7; text-transform: uppercase; margin: 8px 0 4px;">Groups (' + data.groups.length + ')</div>';
+              sec.innerHTML = '<div style="font-size: 0.75rem; font-weight: 700; color: #a855f7; text-transform: uppercase; margin: 8px 0 4px;">Groups (' + Number(data.groups.length) + ')</div>';
               data.groups.forEach(function(g) {
                 const card = document.createElement('div');
                 card.className = 'spatial-option-card';
-                card.innerHTML = '<div style="flex: 1;"><div style="font-size: 0.86rem; font-weight: 600; color: #f8fafc;">' + g.name + '</div><div style="font-size: 0.72rem; color: #94a3b8;">' + (g.memberCount || 1) + ' members</div></div>';
+                card.innerHTML = '<div style="flex: 1;"><div style="font-size: 0.86rem; font-weight: 600; color: #f8fafc;">' + escapeHtmlClient(g.name) + '</div><div style="font-size: 0.72rem; color: #94a3b8;">' + Number(g.memberCount || 1) + ' members</div></div>';
                 sec.appendChild(card);
               });
               resultsBox.appendChild(sec);
@@ -4586,11 +4586,11 @@ export function renderClientScripts(ctx: AppScriptContext): string {
             if (data.posts && data.posts.length > 0) {
               hasResults = true;
               const sec = document.createElement('div');
-              sec.innerHTML = '<div style="font-size: 0.75rem; font-weight: 700; color: #f43f5e; text-transform: uppercase; margin: 8px 0 4px;">Posts (' + data.posts.length + ')</div>';
+              sec.innerHTML = '<div style="font-size: 0.75rem; font-weight: 700; color: #f43f5e; text-transform: uppercase; margin: 8px 0 4px;">Posts (' + Number(data.posts.length) + ')</div>';
               data.posts.forEach(function(po) {
                 const card = document.createElement('div');
                 card.className = 'spatial-option-card';
-                card.innerHTML = '<div style="flex: 1;"><div style="font-size: 0.84rem; color: #f8fafc;">' + (po.caption || po.text || 'Dispatch') + '</div><div style="font-size: 0.72rem; color: #64748b; margin-top: 2px;">by ' + (po.authorHandle || po.authorName || 'Peer') + '</div></div>';
+                card.innerHTML = '<div style="flex: 1;"><div style="font-size: 0.84rem; color: #f8fafc;">' + escapeHtmlClient(po.caption || po.text || 'Dispatch') + '</div><div style="font-size: 0.72rem; color: #64748b; margin-top: 2px;">by ' + escapeHtmlClient(po.authorHandle || po.authorName || 'Peer') + '</div></div>';
                 sec.appendChild(card);
               });
               resultsBox.appendChild(sec);
@@ -4600,12 +4600,12 @@ export function renderClientScripts(ctx: AppScriptContext): string {
             if (data.topics && data.topics.length > 0) {
               hasResults = true;
               const sec = document.createElement('div');
-              sec.innerHTML = '<div style="font-size: 0.75rem; font-weight: 700; color: #06b6d4; text-transform: uppercase; margin: 8px 0 4px;">Topics (' + data.topics.length + ')</div>';
+              sec.innerHTML = '<div style="font-size: 0.75rem; font-weight: 700; color: #06b6d4; text-transform: uppercase; margin: 8px 0 4px;">Topics (' + Number(data.topics.length) + ')</div>';
               data.topics.forEach(function(tp) {
                 const card = document.createElement('div');
                 card.className = 'spatial-option-card';
                 card.style.cursor = 'pointer';
-                card.innerHTML = '<div style="flex: 1;"><div style="font-size: 0.86rem; font-weight: 600; color: #06b6d4;">#' + (tp.tag || tp) + '</div><div style="font-size: 0.72rem; color: #94a3b8;">' + (tp.count || 1) + ' dispatches</div></div>';
+                card.innerHTML = '<div style="flex: 1;"><div style="font-size: 0.86rem; font-weight: 600; color: #06b6d4;">#' + escapeHtmlClient(tp.tag || tp) + '</div><div style="font-size: 0.72rem; color: #94a3b8;">' + Number(tp.count || 1) + ' dispatches</div></div>';
                 card.onclick = function() { window.openSpatialTopicSurface(tp.tag || tp, card); };
                 sec.appendChild(card);
               });
@@ -4659,13 +4659,13 @@ export function renderClientScripts(ctx: AppScriptContext): string {
                 }
                 const hasResults = renderResultsPayload(merged, '🛡️ Federated Discovery Active (Local Edge + Mesh Indexers)');
                 if (!hasResults && !renderedLocal) {
-                  resultsBox.innerHTML = '<div style="text-align: center; color: #64748b; font-size: 0.85rem; padding: 32px 16px;">No results found for "' + query + '".</div>';
+                  resultsBox.innerHTML = '<div style="text-align: center; color: #64748b; font-size: 0.85rem; padding: 32px 16px;">No results found for "' + escapeHtmlClient(query) + '".</div>';
                 }
               })
               .catch(function(err) {
                 if (spinner) spinner.style.display = 'none';
                 if (!renderedLocal) {
-                  resultsBox.innerHTML = '<div style="text-align: center; color: #94a3b8; padding: 24px;">Offline Mode: No local edge results for "' + query + '".</div>';
+                  resultsBox.innerHTML = '<div style="text-align: center; color: #94a3b8; padding: 24px;">Offline Mode: No local edge results for "' + escapeHtmlClient(query) + '".</div>';
                 }
               });
           };
@@ -4707,7 +4707,7 @@ export function renderClientScripts(ctx: AppScriptContext): string {
                         item.style.display = 'flex';
                         item.style.alignItems = 'center';
                         item.style.justifyContent = 'space-between';
-                        item.innerHTML = '<span>' + s.title + ' <span style="font-size: 0.72rem; color: #94a3b8;">' + (s.subtitle || '') + '</span></span><span style="font-size: 0.7rem; color: #38bdf8; text-transform: uppercase;">' + s.type + '</span>';
+                        item.innerHTML = '<span>' + escapeHtmlClient(s.title) + ' <span style="font-size: 0.72rem; color: #94a3b8;">' + escapeHtmlClient(s.subtitle || '') + '</span></span><span style="font-size: 0.7rem; color: #38bdf8; text-transform: uppercase;">' + escapeHtmlClient(s.type) + '</span>';
                         item.onmouseover = function() { item.style.background = 'rgba(56, 189, 248, 0.15)'; };
                         item.onmouseout = function() { item.style.background = 'transparent'; };
                         item.onclick = function() {
@@ -4775,7 +4775,7 @@ export function renderClientScripts(ctx: AppScriptContext): string {
               .then(function(data) {
                 const posts = data.posts || [];
                 if (posts.length === 0) {
-                  postsContainer.innerHTML = '<div style="text-align: center; color: #64748b; font-size: 0.85rem; padding: 32px 16px;">No dispatches found for #' + cleanTag + '.</div>';
+                  postsContainer.innerHTML = '<div style="text-align: center; color: #64748b; font-size: 0.85rem; padding: 32px 16px;">No dispatches found for #' + escapeHtmlClient(cleanTag) + '.</div>';
                   return;
                 }
                 postsContainer.innerHTML = '';
@@ -4785,17 +4785,17 @@ export function renderClientScripts(ctx: AppScriptContext): string {
                   card.style.cursor = 'pointer';
                   card.innerHTML = '<div style="display: flex; flex-direction: column; gap: 6px; width: 100%;">' +
                     '<div style="display: flex; align-items: center; justify-content: space-between;">' +
-                      '<span style="font-size: 0.82rem; font-weight: 600; color: #38bdf8;">' + (p.authorHandle || p.authorName || 'Peer') + '</span>' +
-                      '<span style="font-size: 0.7rem; color: #64748b;">' + new Date(p.createdAt || Date.now()).toLocaleDateString() + '</span>' +
+                      '<span style="font-size: 0.82rem; font-weight: 600; color: #38bdf8;">' + escapeHtmlClient(p.authorHandle || p.authorName || 'Peer') + '</span>' +
+                      '<span style="font-size: 0.7rem; color: #64748b;">' + escapeHtmlClient(new Date(p.createdAt || Date.now()).toLocaleDateString()) + '</span>' +
                     '</div>' +
-                    '<div style="font-size: 0.86rem; color: #f8fafc; line-height: 1.4;">' + (p.caption || '') + '</div>' +
-                    '<div style="font-size: 0.74rem; color: #94a3b8;">❤️ ' + (p.likesCount || 0) + ' · 💬 ' + (p.commentsCount || 0) + '</div>' +
+                    '<div style="font-size: 0.86rem; color: #f8fafc; line-height: 1.4;">' + escapeHtmlClient(p.caption || '') + '</div>' +
+                    '<div style="font-size: 0.74rem; color: #94a3b8;">❤️ ' + Number(p.likesCount || 0) + ' · 💬 ' + Number(p.commentsCount || 0) + '</div>' +
                   '</div>';
                   postsContainer.appendChild(card);
                 });
               })
               .catch(function(err) {
-                postsContainer.innerHTML = '<div style="text-align: center; color: #ef4444; padding: 20px;">' + err.message + '</div>';
+                postsContainer.innerHTML = '<div style="text-align: center; color: #ef4444; padding: 20px;">' + escapeHtmlClient(err && err.message) + '</div>';
               });
           };
 
@@ -7705,20 +7705,23 @@ export function renderClientScripts(ctx: AppScriptContext): string {
               let attHtml = '';
               if (m.attachment) {
                 const att = m.attachment;
-                const safeUrl = att.url || (att.cid ? '/api/chat/attachment/' + encodeURIComponent(att.cid) : (att.dataUrl || '#'));
+                const rawUrl = att.url || (att.cid ? '/api/chat/attachment/' + encodeURIComponent(att.cid) : (att.dataUrl || '#'));
+                const safeUrl = safeMediaUrlClient(rawUrl, '#');
+                const safeName = escapeHtmlClient(att.name || 'Attachment');
                 if (att.type && att.type.startsWith('image/')) {
-                  attHtml = '<div style="margin-top: 6px;"><img src="' + safeUrl + '" style="max-width: 100%; max-height: 180px; border-radius: 8px; cursor: pointer; border: 1px solid rgba(255,255,255,0.1);" onclick="window.open(this.src, &quot;_blank&quot;)" alt="' + (att.name || 'Image') + '" /></div>';
+                  attHtml = '<div style="margin-top: 6px;"><img src="' + safeUrl + '" style="max-width: 100%; max-height: 180px; border-radius: 8px; cursor: pointer; border: 1px solid rgba(255,255,255,0.1);" onclick="window.open(this.src, &quot;_blank&quot;)" alt="' + escapeHtmlClient(att.name || 'Image') + '" /></div>';
                 } else {
-                  attHtml = '<div style="margin-top: 6px;"><a href="' + safeUrl + '" download="' + (att.name || 'file') + '" style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; background: rgba(0,0,0,0.25); border-radius: 6px; color: #38bdf8; text-decoration: none; font-size: 0.74rem;">📎 <span>' + (att.name || 'Attachment') + '</span> ⬇️</a></div>';
+                  attHtml = '<div style="margin-top: 6px;"><a href="' + safeUrl + '" download="' + escapeHtmlClient(att.name || 'file') + '" style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; background: rgba(0,0,0,0.25); border-radius: 6px; color: #38bdf8; text-decoration: none; font-size: 0.74rem;">📎 <span>' + safeName + '</span> ⬇️</a></div>';
                 }
               }
 
+              const safeJsonAttr = JSON.stringify(m).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026').replace(/'/g, '\\u0027').replace(/"/g, '&quot;');
               html += '<div style="display: flex; justify-content: ' + (isMine ? 'flex-end' : 'flex-start') + ';">' +
-                '<div style="max-width: 78%; background: ' + (isMine ? '#0284c7' : 'rgba(30, 41, 59, 0.85)') + '; border: 1px solid ' + (isMine ? '#0369a1' : 'rgba(255,255,255,0.08)') + '; border-radius: 12px; padding: 8px 12px; color: #f8fafc; font-size: 0.86rem; cursor: pointer;" onclick="window.openSpatialMessageActionsSurface(' + JSON.stringify(m).replace(/"/g, '&quot;') + ', this, event)">' +
-                  (m.text ? '<div style="word-break: break-word;">' + m.text + '</div>' : '') +
+                '<div style="max-width: 78%; background: ' + (isMine ? '#0284c7' : 'rgba(30, 41, 59, 0.85)') + '; border: 1px solid ' + (isMine ? '#0369a1' : 'rgba(255,255,255,0.08)') + '; border-radius: 12px; padding: 8px 12px; color: #f8fafc; font-size: 0.86rem; cursor: pointer;" onclick="window.openSpatialMessageActionsSurface(' + safeJsonAttr + ', this, event)">' +
+                  (m.text ? '<div style="word-break: break-word;">' + escapeHtmlClient(m.text) + '</div>' : '') +
                   attHtml +
                   '<div style="display: flex; justify-content: flex-end; align-items: center; gap: 4px; margin-top: 4px; font-size: 0.68rem; color: ' + (isMine ? 'rgba(255,255,255,0.7)' : '#94a3b8') + ';">' +
-                    '<span>' + timeStr + '</span>' +
+                    '<span>' + escapeHtmlClient(timeStr) + '</span>' +
                     (isMine ? '<span style="color: ' + (m.status === 'read' ? '#38bdf8' : 'inherit') + ';">' + ticks + '</span>' : '') +
                   '</div>' +
                 '</div>' +
@@ -11488,7 +11491,7 @@ export function renderClientScripts(ctx: AppScriptContext): string {
       const avatarEl = document.getElementById('currentUserAvatar');
       if (avatarEl) {
         if (myProfile.avatarDataUrl) {
-          avatarEl.innerHTML = '<img src="' + myProfile.avatarDataUrl + '" style="width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block;" />';
+          avatarEl.innerHTML = '<img src="' + safeMediaUrlClient(myProfile.avatarDataUrl, '') + '" style="width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block;" />';
         } else {
           avatarEl.innerText = myProfile.avatar || 'S';
           avatarEl.style.background = myProfile.avatarBg || '#6366f1';
@@ -11497,7 +11500,7 @@ export function renderClientScripts(ctx: AppScriptContext): string {
       const nativeAvatar = document.getElementById('sovraNativeAvatarIcon');
       if (nativeAvatar) {
         if (myProfile.avatarDataUrl) {
-          nativeAvatar.innerHTML = '<img src="' + myProfile.avatarDataUrl + '" style="width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block;" />';
+          nativeAvatar.innerHTML = '<img src="' + safeMediaUrlClient(myProfile.avatarDataUrl, '') + '" style="width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block;" />';
         } else {
           nativeAvatar.innerText = myProfile.avatar || '👤';
         }
@@ -11506,7 +11509,7 @@ export function renderClientScripts(ctx: AppScriptContext): string {
       const railAvatar = document.getElementById('railUserAvatar');
       if (railAvatar) {
         if (myProfile.avatarDataUrl) {
-          railAvatar.innerHTML = '<img src="' + myProfile.avatarDataUrl + '" style="width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block;" />';
+          railAvatar.innerHTML = '<img src="' + safeMediaUrlClient(myProfile.avatarDataUrl, '') + '" style="width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block;" />';
         } else {
           railAvatar.innerText = myProfile.avatar || 'S';
           railAvatar.style.background = myProfile.avatarBg || '#6366f1';
@@ -11525,7 +11528,7 @@ export function renderClientScripts(ctx: AppScriptContext): string {
       const drawerAvatar = document.getElementById('drawerAvatarIcon');
       if (drawerAvatar) {
         if (myProfile.avatarDataUrl) {
-          drawerAvatar.innerHTML = '<img src="' + myProfile.avatarDataUrl + '" style="width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block;" />';
+          drawerAvatar.innerHTML = '<img src="' + safeMediaUrlClient(myProfile.avatarDataUrl, '') + '" style="width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block;" />';
         } else {
           const ltr = (myProfile.name ? myProfile.name.charAt(0).toUpperCase() : (myProfile.avatar || '👤'));
           drawerAvatar.innerText = ltr;
@@ -11987,7 +11990,7 @@ export function renderClientScripts(ctx: AppScriptContext): string {
         if (!res.ok || !data.ok || !data.user) {
           if (errBox) {
             if (res.status === 404 || (data.error && data.error.includes('not found'))) {
-              errBox.innerHTML = 'Account <strong>' + identifier + '</strong> not found. <button type="button" id="btnAutoRegisterFallback" style="margin-top: 6px; width: 100%; padding: 6px 12px; background: #3b82f6; color: #fff; border: none; border-radius: 8px; cursor: pointer; font-weight: 700; font-size: 0.8rem;">✨ 1-Click Auto-Create & Log In</button>';
+              errBox.innerHTML = 'Account <strong>' + escapeHtmlClient(identifier) + '</strong> not found. <button type="button" id="btnAutoRegisterFallback" style="margin-top: 6px; width: 100%; padding: 6px 12px; background: #3b82f6; color: #fff; border: none; border-radius: 8px; cursor: pointer; font-weight: 700; font-size: 0.8rem;">✨ 1-Click Auto-Create & Log In</button>';
               var fallbackBtn = document.getElementById('btnAutoRegisterFallback');
               if (fallbackBtn) fallbackBtn.onclick = function() { autoRegisterAndLogin(identifier, pinVal); };
             } else {
@@ -18152,6 +18155,25 @@ export function renderClientScripts(ctx: AppScriptContext): string {
       return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
     }
 
+    function safeMediaUrlClient(url, fallback) {
+      var u = String(url || '').trim();
+      if (!u) return fallback || '';
+      var lower = u.toLowerCase();
+      if (
+        lower.indexOf('https://') === 0 ||
+        lower.indexOf('http://') === 0 ||
+        lower.indexOf('data:image/png;base64,') === 0 ||
+        lower.indexOf('data:image/jpeg;base64,') === 0 ||
+        lower.indexOf('data:image/jpg;base64,') === 0 ||
+        lower.indexOf('data:image/webp;base64,') === 0 ||
+        lower.indexOf('data:image/gif;base64,') === 0 ||
+        (u.charAt(0) === '/' && u.charAt(1) !== '/')
+      ) {
+        return escapeHtmlClient(u);
+      }
+      return fallback || '';
+    }
+
     // --- Module 5: SOVRA Calls Engine ---
     let _callTimerInterval = null;
     let _callDurationSec = 24;
@@ -21829,7 +21851,7 @@ export function renderClientScripts(ctx: AppScriptContext): string {
     let allChannelsData = ${safeJsonForScript(sovraDb.getAllChannels())};
     let allOrgsData = ${safeJsonForScript(sovraDb.getAllOrganizations ? sovraDb.getAllOrganizations() : [])};
     currentProfileGridTab = currentProfileGridTab || 'posts';
-    walletBalanceSov = (typeof myProfile !== 'undefined' && myProfile && typeof myProfile.balanceSov === 'number') ? myProfile.balanceSov : (walletBalanceSov || 500.0);
+    walletBalanceSov = (typeof myProfile !== 'undefined' && myProfile && typeof myProfile.balanceSov === 'number') ? myProfile.balanceSov : (walletBalanceSov || 0.0);
 
     // Unified Physics Particle Emitter (Spring Hearts, Floating Dopamine, Radial Micro-Particles)
     function spawnParticleBurst(x, y, container, badgeText) {
@@ -22826,7 +22848,7 @@ export function renderClientScripts(ctx: AppScriptContext): string {
           avatarBg: '#475569',
           isGuest: true,
           sessionToken: 'stk_guest_' + guestSeed,
-          balanceSov: 50,
+          balanceSov: 0,
           role: 'Guest Explorer'
         };
         try {
@@ -32520,7 +32542,7 @@ export function renderClientScripts(ctx: AppScriptContext): string {
 
     // --- AIRTEL-INSPIRED GLANCEABLE HERO CARD CLIENT LOGIC ---
     var _balancePrivacyMasked = false;
-    var _cachedRealBalance = (typeof walletBalanceSov === 'number' ? walletBalanceSov.toFixed(2) : (typeof myProfile !== 'undefined' && myProfile && typeof myProfile.balanceSov === 'number' ? myProfile.balanceSov.toFixed(2) : '450.50')) + ' SOV';
+    var _cachedRealBalance = (typeof walletBalanceSov === 'number' ? walletBalanceSov.toFixed(2) : (typeof myProfile !== 'undefined' && myProfile && typeof myProfile.balanceSov === 'number' ? myProfile.balanceSov.toFixed(2) : '0.00')) + ' SOV';
 
     function toggleBalancePrivacy() {
       _balancePrivacyMasked = !_balancePrivacyMasked;
@@ -32532,13 +32554,21 @@ export function renderClientScripts(ctx: AppScriptContext): string {
     window.toggleBalancePrivacy = toggleBalancePrivacy;
 
     function updateBalanceDisplay() {
+      var elList = document.querySelectorAll('.hero-sov-balance-text, #heroActiveSovBalance, #heroActiveSovBalanceProfile');
+      var iconList = document.querySelectorAll('.hero-privacy-eye-btn, #heroBalancePrivacyBtn');
       if (typeof walletBalanceSov === 'number') {
         _cachedRealBalance = walletBalanceSov.toFixed(2) + ' SOV';
       } else if (typeof myProfile !== 'undefined' && myProfile && typeof myProfile.balanceSov === 'number') {
         _cachedRealBalance = myProfile.balanceSov.toFixed(2) + ' SOV';
+      } else if (elList && elList.length) {
+        for (var i = 0; i < elList.length; i++) {
+          var candidateText = elList[i] && elList[i].textContent ? String(elList[i].textContent).trim() : '';
+          if (candidateText && candidateText.indexOf('••••') === -1) {
+            _cachedRealBalance = candidateText;
+            break;
+          }
+        }
       }
-      var elList = document.querySelectorAll('.hero-sov-balance-text, #heroActiveSovBalance, #heroActiveSovBalanceProfile');
-      var iconList = document.querySelectorAll('.hero-privacy-eye-btn, #heroBalancePrivacyBtn');
       elList.forEach(function(el) {
         if (!el) return;
         if (_balancePrivacyMasked) {
@@ -32800,7 +32830,7 @@ export function renderClientScripts(ctx: AppScriptContext): string {
         var myHandle = (typeof myProfile !== 'undefined' && myProfile && myProfile.handle) ? myProfile.handle : '@sovereign_citizen';
         var myDid = (typeof myProfile !== 'undefined' && myProfile && myProfile.did) ? myProfile.did : 'did:sovra:citizen';
         var myAvatar = (typeof myProfile !== 'undefined' && myProfile && myProfile.avatar) ? myProfile.avatar : '👤';
-        var myBal = (typeof walletBalanceSov === 'number' ? walletBalanceSov.toFixed(2) : (typeof myProfile !== 'undefined' && myProfile && typeof myProfile.balanceSov === 'number' ? myProfile.balanceSov.toFixed(2) : '500.00')) + ' SOV';
+        var myBal = (typeof walletBalanceSov === 'number' ? walletBalanceSov.toFixed(2) : (typeof myProfile !== 'undefined' && myProfile && typeof myProfile.balanceSov === 'number' ? myProfile.balanceSov.toFixed(2) : '0.00')) + ' SOV';
 
         var nameEl = document.getElementById('personaCitizenName');
         var handleEl = document.getElementById('personaCitizenHandle');
@@ -32930,7 +32960,7 @@ export function renderClientScripts(ctx: AppScriptContext): string {
       var myName = (typeof myProfile !== 'undefined' && myProfile && (myProfile.displayName || myProfile.name)) ? (myProfile.displayName || myProfile.name) : 'Sovereign Citizen';
       var myHandle = (typeof myProfile !== 'undefined' && myProfile && myProfile.handle) ? myProfile.handle : '@sovereign_citizen';
       var myDid = (typeof myProfile !== 'undefined' && myProfile && myProfile.did) ? myProfile.did : 'did:sovra:citizen';
-      var myBal = (typeof walletBalanceSov === 'number' ? walletBalanceSov.toFixed(2) : '500.00') + ' SOV';
+      var myBal = (typeof walletBalanceSov === 'number' ? walletBalanceSov.toFixed(2) : '0.00') + ' SOV';
       switchToPersona({
         type: 'CITIZEN',
         id: myDid,
@@ -57178,8 +57208,9 @@ _scheduleTargetContext: 'workspace',
     let _cachedWalletAssets = [];
 
     function fetchWalletAssets() {
-      const myAddress = (window.SovraCryptoVault ? window.SovraCryptoVault.getAddress() : null) || (myProfile && (myProfile.address || myProfile.l1Address)) || 'sovra12a806ca82d506a025d580d40600abc77a69e10e7';
+      const myAddress = (window.SovraCryptoVault ? window.SovraCryptoVault.getAddress() : null) || (myProfile && (myProfile.address || myProfile.l1Address)) || '';
       const myDid = (window.SovraCryptoVault ? window.SovraCryptoVault.getDid() : null) || (myProfile ? myProfile.did : '');
+      if (!myAddress && !myDid) return;
 
       fetch('/api/wallet/assets?address=' + encodeURIComponent(myAddress) + '&did=' + encodeURIComponent(myDid))
         .then(res => res.json())

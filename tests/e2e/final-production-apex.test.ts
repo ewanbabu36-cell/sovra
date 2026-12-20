@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { sovraDb } from '../../scripts/database-engine.ts';
+import { generateEd25519KeyPair, signEd25519, bytesToHex } from '../../packages/crypto/dist/index.js';
 
 const BASE_URL = 'http://127.0.0.1:3001';
 
@@ -32,7 +33,7 @@ function makeRequest(
     const req = http.request(url, {
       method: options.method || 'GET',
       headers: reqHeaders,
-      timeout: 15000,
+      timeout: 30000,
     }, (res) => {
       let chunks: Buffer[] = [];
       res.on('data', chunk => chunks.push(chunk));
@@ -86,25 +87,34 @@ describe('SOVRA FINAL LAUNCH APEX: COMPLETE ALL REMAINING WORKS PROTOCOL', () =>
   // =========================================================================
   describe('Phase 1: Seeder & Creator 1-Click Payout Claim Engine', () => {
     const ts = Date.now();
-    const testSenderDid = 'did:sovra:tipper_apex_' + ts;
-    const testCreatorDid = 'did:sovra:creator_apex_' + ts;
+    let testSenderDid = '';
+    let testCreatorDid = '';
+    let senderToken = '';
+    let creatorToken = '';
 
-    beforeAll(() => {
-      sovraDb.registerUser({
-        did: testSenderDid,
-        handle: `@tipper_${ts}`,
-        displayName: 'Generous Supporter',
+    beforeAll(async () => {
+      const sRes = await makeRequest('/api/user/register', {
+        method: 'POST',
+        body: { handle: `@tipper_${ts}`, displayName: 'Generous Supporter' },
       });
-      sovraDb.registerUser({
-        did: testCreatorDid,
-        handle: `@creator_${ts}`,
-        displayName: 'Apex Creator',
+      expect(sRes.status).toBe(200);
+      testSenderDid = sRes.data.user.did;
+      senderToken = sRes.data.sessionToken;
+      sovraDb.getSqliteEngine()?.getRawDb()?.prepare('UPDATE users SET balance_sov = 100.0 WHERE did = ?').run(testSenderDid);
+
+      const cRes = await makeRequest('/api/user/register', {
+        method: 'POST',
+        body: { handle: `@creator_${ts}`, displayName: 'Apex Creator' },
       });
+      expect(cRes.status).toBe(200);
+      testCreatorDid = cRes.data.user.did;
+      creatorToken = cRes.data.sessionToken;
     });
 
     it('should generate unclaimed creator & seeder tip revenue', async () => {
       const tipRes = await makeRequest('/api/creator/tip', {
         method: 'POST',
+        headers: { Authorization: `Bearer ${senderToken}` },
         body: {
           fromDid: testSenderDid,
           creatorDid: testCreatorDid,
@@ -131,8 +141,15 @@ describe('SOVRA FINAL LAUNCH APEX: COMPLETE ALL REMAINING WORKS PROTOCOL', () =>
     });
 
     it('should atomically claim all unclaimed earnings into wallet via POST /api/creator/claim-payout', async () => {
+      const unauthClaim = await makeRequest('/api/creator/claim-payout', {
+        method: 'POST',
+        body: { creatorDid: testCreatorDid },
+      });
+      expect(unauthClaim.status).toBe(401);
+
       const claimRes = await makeRequest('/api/creator/claim-payout', {
         method: 'POST',
+        headers: { Authorization: `Bearer ${creatorToken}` },
         body: {
           creatorDid: testCreatorDid,
         }
@@ -150,6 +167,7 @@ describe('SOVRA FINAL LAUNCH APEX: COMPLETE ALL REMAINING WORKS PROTOCOL', () =>
     it('should reject secondary claim when unclaimed balance is depleted', async () => {
       const secondClaim = await makeRequest('/api/creator/claim-payout', {
         method: 'POST',
+        headers: { Authorization: `Bearer ${creatorToken}` },
         body: {
           creatorDid: testCreatorDid,
         }
@@ -245,8 +263,50 @@ describe('SOVRA FINAL LAUNCH APEX: COMPLETE ALL REMAINING WORKS PROTOCOL', () =>
   // =========================================================================
   describe('Phase 4: Cryptographic 2-of-3 Social Guardian Recovery', () => {
     let recoverySessionId = '';
-    const lostUserDid = 'did:sovra:lost_phone_user_' + Date.now();
-    const designatedGuardians = ['@alice_crypto', '@bob_validator', '@carol_recovery'];
+    const ts4 = Date.now();
+    let lostUserDid = '';
+    const g1Kp = generateEd25519KeyPair();
+    const g2Kp = generateEd25519KeyPair();
+    const g3Kp = generateEd25519KeyPair();
+    let g1Did = '';
+    let g2Did = '';
+    let g3Did = '';
+    let designatedGuardians: string[] = [];
+    let lostUserToken = '';
+
+    beforeAll(async () => {
+      const lostRes = await makeRequest('/api/user/register', {
+        method: 'POST',
+        body: { handle: `@lost_apex_${ts4}`, displayName: 'Lost Apex User' },
+      });
+      expect(lostRes.status).toBe(200);
+      lostUserDid = lostRes.data.user.did;
+      lostUserToken = lostRes.data.sessionToken;
+
+      const g1Res = await makeRequest('/api/user/register', {
+        method: 'POST',
+        body: { handle: `@alice_g_${ts4}`, displayName: 'Alice Guardian', publicKey: bytesToHex(g1Kp.publicKey) },
+      });
+      const g2Res = await makeRequest('/api/user/register', {
+        method: 'POST',
+        body: { handle: `@bob_g_${ts4}`, displayName: 'Bob Guardian', publicKey: bytesToHex(g2Kp.publicKey) },
+      });
+      const g3Res = await makeRequest('/api/user/register', {
+        method: 'POST',
+        body: { handle: `@carol_g_${ts4}`, displayName: 'Carol Guardian', publicKey: bytesToHex(g3Kp.publicKey) },
+      });
+      g1Did = g1Res.data.user.did;
+      g2Did = g2Res.data.user.did;
+      g3Did = g3Res.data.user.did;
+      designatedGuardians = [g1Did, g2Did, g3Did];
+
+      const gRegRes = await makeRequest('/api/auth/guardians/register', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${lostUserToken}` },
+        body: { guardians: designatedGuardians },
+      });
+      expect(gRegRes.status).toBe(200);
+    });
 
     it('should initiate a recovery session via POST /api/auth/recovery/initiate', async () => {
       const initRes = await makeRequest('/api/auth/recovery/initiate', {
@@ -277,7 +337,7 @@ describe('SOVRA FINAL LAUNCH APEX: COMPLETE ALL REMAINING WORKS PROTOCOL', () =>
       expect(statusRes.data.status).toBe('PENDING');
     });
 
-    it('should reject approval from an unauthorized guardian entity', async () => {
+    it('should reject approval from an unauthorized guardian entity or invalid signature', async () => {
       const unauthorizedRes = await makeRequest('/api/auth/recovery/approve', {
         method: 'POST',
         body: {
@@ -290,15 +350,26 @@ describe('SOVRA FINAL LAUNCH APEX: COMPLETE ALL REMAINING WORKS PROTOCOL', () =>
       expect(unauthorizedRes.status).toBe(403);
       expect(unauthorizedRes.data.ok).toBe(false);
       expect(unauthorizedRes.data.error).toContain('not authorized');
+
+      const forgedRes = await makeRequest('/api/auth/recovery/approve', {
+        method: 'POST',
+        body: {
+          recoveryId: recoverySessionId,
+          guardianId: g1Did,
+          signature: '0x' + crypto.randomBytes(64).toString('hex'),
+        }
+      });
+      expect(forgedRes.status).toBe(401);
     });
 
     it('should record first guardian approval (1 of 2 quorum)', async () => {
+      const msg1 = new TextEncoder().encode(`sovra:recovery:approve:${recoverySessionId}:${g1Did}:${lostUserDid}`);
       const app1 = await makeRequest('/api/auth/recovery/approve', {
         method: 'POST',
         body: {
           recoveryId: recoverySessionId,
-          guardianId: '@alice_crypto',
-          signature: '0x' + crypto.randomBytes(32).toString('hex'),
+          guardianId: g1Did,
+          signature: bytesToHex(signEd25519(g1Kp.privateKey, msg1)),
         }
       });
 
@@ -323,12 +394,13 @@ describe('SOVRA FINAL LAUNCH APEX: COMPLETE ALL REMAINING WORKS PROTOCOL', () =>
     });
 
     it('should record second guardian approval and meet 2-of-3 quorum threshold', async () => {
+      const msg2 = new TextEncoder().encode(`sovra:recovery:approve:${recoverySessionId}:${g2Did}:${lostUserDid}`);
       const app2 = await makeRequest('/api/auth/recovery/approve', {
         method: 'POST',
         body: {
           recoveryId: recoverySessionId,
-          guardianId: '@bob_validator',
-          signature: '0x' + crypto.randomBytes(32).toString('hex'),
+          guardianId: g2Did,
+          signature: bytesToHex(signEd25519(g2Kp.privateKey, msg2)),
         }
       });
 
@@ -359,7 +431,7 @@ describe('SOVRA FINAL LAUNCH APEX: COMPLETE ALL REMAINING WORKS PROTOCOL', () =>
         method: 'POST',
         body: {
           recoveryId: recoverySessionId,
-          guardianId: '@carol_recovery',
+          guardianId: g3Did,
         }
       });
 
@@ -373,9 +445,43 @@ describe('SOVRA FINAL LAUNCH APEX: COMPLETE ALL REMAINING WORKS PROTOCOL', () =>
   // =========================================================================
   describe('Phase 5: High-Concurrency Chaos & Protocol Integrity', () => {
     it('should sustain 25 parallel social recovery quorum sessions concurrently without collision', async () => {
+      const baseTs = Date.now();
       const concurrentRuns = Array.from({ length: 25 }, async (_, i) => {
-        const userDid = `did:sovra:stress_user_${Date.now()}_${i}`;
-        const guardians = [`@guard_a_${i}`, `@guard_b_${i}`, `@guard_c_${i}`];
+        const gk1 = generateEd25519KeyPair();
+        const gk2 = generateEd25519KeyPair();
+        const gk3 = generateEd25519KeyPair();
+
+        const [uRegRes, g1Res, g2Res, g3Res] = await Promise.all([
+          makeRequest('/api/user/register', {
+            method: 'POST',
+            body: { handle: `@stress_u_${baseTs}_${i}`, displayName: `Stress ${i}` },
+          }),
+          makeRequest('/api/user/register', {
+            method: 'POST',
+            body: { handle: `@ga_${baseTs}_${i}`, displayName: `GA ${i}`, publicKey: bytesToHex(gk1.publicKey) },
+          }),
+          makeRequest('/api/user/register', {
+            method: 'POST',
+            body: { handle: `@gb_${baseTs}_${i}`, displayName: `GB ${i}`, publicKey: bytesToHex(gk2.publicKey) },
+          }),
+          makeRequest('/api/user/register', {
+            method: 'POST',
+            body: { handle: `@gc_${baseTs}_${i}`, displayName: `GC ${i}`, publicKey: bytesToHex(gk3.publicKey) },
+          }),
+        ]);
+        const userDid = uRegRes.data.user.did;
+        const userToken = uRegRes.data.sessionToken;
+        const gA = g1Res.data.user.did;
+        const gB = g2Res.data.user.did;
+        const gC = g3Res.data.user.did;
+        const guardians = [gA, gB, gC];
+
+        const regGuards = await makeRequest('/api/auth/guardians/register', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${userToken}` },
+          body: { guardians },
+        });
+        expect(regGuards.status).toBe(200);
 
         const init = await makeRequest('/api/auth/recovery/initiate', {
           method: 'POST',
@@ -384,15 +490,17 @@ describe('SOVRA FINAL LAUNCH APEX: COMPLETE ALL REMAINING WORKS PROTOCOL', () =>
         expect(init.status).toBe(200);
         const rId = init.data.recoveryId;
 
+        const m1 = new TextEncoder().encode(`sovra:recovery:approve:${rId}:${gA}:${userDid}`);
         const a1 = await makeRequest('/api/auth/recovery/approve', {
           method: 'POST',
-          body: { recoveryId: rId, guardianId: guardians[0] }
+          body: { recoveryId: rId, guardianId: gA, signature: bytesToHex(signEd25519(gk1.privateKey, m1)) }
         });
         expect(a1.status).toBe(200);
 
+        const m2 = new TextEncoder().encode(`sovra:recovery:approve:${rId}:${gB}:${userDid}`);
         const a2 = await makeRequest('/api/auth/recovery/approve', {
           method: 'POST',
-          body: { recoveryId: rId, guardianId: guardians[1] }
+          body: { recoveryId: rId, guardianId: gB, signature: bytesToHex(signEd25519(gk2.privateKey, m2)) }
         });
         expect(a2.status).toBe(200);
 
@@ -406,27 +514,31 @@ describe('SOVRA FINAL LAUNCH APEX: COMPLETE ALL REMAINING WORKS PROTOCOL', () =>
       });
 
       await Promise.all(concurrentRuns);
-    }, 30000);
+    }, 45000);
 
     it('should sustain 25 parallel creator tip and payout cycles with zero state divergence', async () => {
       const ts = Date.now();
+      const sqlite = sovraDb.getSqliteEngine()?.getRawDb();
       const concurrentTips = Array.from({ length: 25 }, async (_, i) => {
-        const backerDid = `did:sovra:backer_stress_${ts}_${i}`;
-        const creatorDid = `did:sovra:creator_stress_${ts}_${i}`;
-
-        sovraDb.registerUser({
-          did: backerDid,
-          handle: `@backer_${ts}_${i}`,
-          displayName: `Backer ${i}`,
-        });
-        sovraDb.registerUser({
-          did: creatorDid,
-          handle: `@creator_${ts}_${i}`,
-          displayName: `Creator ${i}`,
-        });
+        const [backerRes, creatorRes] = await Promise.all([
+          makeRequest('/api/user/register', {
+            method: 'POST',
+            body: { handle: `@backer_${ts}_${i}`, displayName: `Backer ${i}` },
+          }),
+          makeRequest('/api/user/register', {
+            method: 'POST',
+            body: { handle: `@creator_${ts}_${i}`, displayName: `Creator ${i}` },
+          }),
+        ]);
+        const backerDid = backerRes.data.user.did;
+        const backerToken = backerRes.data.sessionToken;
+        const creatorDid = creatorRes.data.user.did;
+        const creatorToken = creatorRes.data.sessionToken;
+        sqlite?.prepare('UPDATE users SET balance_sov = 100.0 WHERE did = ?').run(backerDid);
 
         const tip = await makeRequest('/api/creator/tip', {
           method: 'POST',
+          headers: { Authorization: `Bearer ${backerToken}` },
           body: {
             fromDid: backerDid,
             creatorDid,
@@ -440,6 +552,7 @@ describe('SOVRA FINAL LAUNCH APEX: COMPLETE ALL REMAINING WORKS PROTOCOL', () =>
 
         const claim = await makeRequest('/api/creator/claim-payout', {
           method: 'POST',
+          headers: { Authorization: `Bearer ${creatorToken}` },
           body: { creatorDid }
         });
         expect(claim.status).toBe(200);

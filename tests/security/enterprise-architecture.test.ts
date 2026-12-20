@@ -495,12 +495,12 @@ describe('Enterprise Architecture Pillars E2E Verification', () => {
     delete process.env.RAZORPAYX_ACCOUNT_NUMBER;
 
     // Tier 0 user MUST be rejected with 403 KYC_TIER_REQUIRED
-    const wdTier0 = createMockReqRes('POST', '/api/wallet/fiat/withdraw', {}, JSON.stringify({ amountSov: 100, targetAddress: 'u@upi' }));
+    const wdTier0 = createMockReqRes('POST', '/api/wallet/fiat/withdraw', {}, JSON.stringify({ amountSov: 100, targetAddress: 'u@upi', idempotencyKey: crypto.randomUUID() }));
     await handleWalletRoutes({
       req: wdTier0.req,
       res: wdTier0.res,
       url: new URL('http://localhost:3001/api/wallet/fiat/withdraw'),
-      readBoundedBody: async () => ({ body: JSON.stringify({ amountSov: 100, targetAddress: 'u@upi' }), ok: true }),
+      readBoundedBody: async () => ({ body: JSON.stringify({ amountSov: 100, targetAddress: 'u@upi', idempotencyKey: crypto.randomUUID() }), ok: true }),
       resolvePrincipal: () => ({ did: userDid, handle: `@fiat_${tag}`, role: 'USER' } as any),
       enforceAuth: () => ({ did: userDid, handle: `@fiat_${tag}`, role: 'USER' } as any),
     });
@@ -538,7 +538,7 @@ describe('Enterprise Architecture Pillars E2E Verification', () => {
       req: wdMissingKey.req,
       res: wdMissingKey.res,
       url: new URL('http://localhost:3001/api/wallet/fiat/withdraw'),
-      readBoundedBody: async () => ({ body: JSON.stringify({ amountSov: 100, targetAddress: 'fa_123' }), ok: true }),
+      readBoundedBody: async () => ({ body: JSON.stringify({ amountSov: 100, targetAddress: 'fa_123', idempotencyKey: crypto.randomUUID() }), ok: true }),
       resolvePrincipal: () => ({ did: userDid, handle: `@fiat_${tag}`, role: 'USER' } as any),
       enforceAuth: () => ({ did: userDid, handle: `@fiat_${tag}`, role: 'USER' } as any),
     });
@@ -557,7 +557,7 @@ describe('Enterprise Architecture Pillars E2E Verification', () => {
       req: wdLive.req,
       res: wdLive.res,
       url: new URL('http://localhost:3001/api/wallet/fiat/withdraw'),
-      readBoundedBody: async () => ({ body: JSON.stringify({ amountSov: 200, payoutTarget: 'IMPS', targetAddress: 'fa_real_1' }), ok: true }),
+      readBoundedBody: async () => ({ body: JSON.stringify({ amountSov: 200, payoutTarget: 'IMPS', targetAddress: 'fa_real_1', idempotencyKey: crypto.randomUUID() }), ok: true }),
       resolvePrincipal: () => ({ did: userDid, handle: `@fiat_${tag}`, role: 'USER' } as any),
       enforceAuth: () => ({ did: userDid, handle: `@fiat_${tag}`, role: 'USER' } as any),
       fetchFn: async () => new Response(JSON.stringify({ id: `pout_${tag}`, status: 'processing' }), { status: 200 }),
@@ -574,7 +574,7 @@ describe('Enterprise Architecture Pillars E2E Verification', () => {
       req: wdCap.req,
       res: wdCap.res,
       url: new URL('http://localhost:3001/api/wallet/fiat/withdraw'),
-      readBoundedBody: async () => ({ body: JSON.stringify({ amountSov: 4900, targetAddress: 'fa_real_1' }), ok: true }),
+      readBoundedBody: async () => ({ body: JSON.stringify({ amountSov: 4900, targetAddress: 'fa_real_1', idempotencyKey: crypto.randomUUID() }), ok: true }),
       resolvePrincipal: () => ({ did: userDid, handle: `@fiat_${tag}`, role: 'USER' } as any),
       enforceAuth: () => ({ did: userDid, handle: `@fiat_${tag}`, role: 'USER' } as any),
     });
@@ -683,8 +683,14 @@ describe('Enterprise Architecture Pillars E2E Verification', () => {
     expect(succeeded).toBe(100);
     expect(pgPool.users.get('did:sov:cc_sender')!.balance_sov + pgPool.users.get('did:sov:cc_recip')!.balance_sov).toBe(1000);
 
+    const unauthMetricsReq = createMockReqRes('GET', '/api/metrics');
+    await handleEnterpriseProtocolRoutes(unauthMetricsReq.req, unauthMetricsReq.res);
+    expect(unauthMetricsReq.getResponse().statusCode).toBe(401);
+
     const mReq = createMockReqRes('GET', '/api/metrics');
-    await handleEnterpriseProtocolRoutes(mReq.req, mReq.res);
+    await handleEnterpriseProtocolRoutes(mReq.req, mReq.res, {
+      resolvePrincipal: () => ({ did: 'did:sovra:ops_admin', role: 'ADMIN' }),
+    });
     expect(mReq.getResponse().statusCode).toBe(200);
     expect(mReq.getResponse().text).toContain('sovra_settlement_pending_intents');
     expect(mReq.getResponse().text).toContain('sovra_risk_net_pnl_sov');

@@ -71,12 +71,15 @@ func ParsePeerAddress(raw string) (*PeerAddress, error) {
 
 // P2PConfig defines peer-to-peer networking options
 type P2PConfig struct {
-	ListenAddr      string   `json:"laddr"`            // e.g. "tcp://0.0.0.0:26656"
-	ExternalAddr    string   `json:"external_address"` // e.g. "127.0.0.1:26656"
-	PEX             bool     `json:"pex"`              // peer exchange enabled
-	Seeds           []string `json:"seeds"`            // seed node addresses: ["<node_id>@<ip>:<port>"]
-	PersistentPeers []string `json:"persistent_peers"` // persistent peers to dial
-	MaxPeers        int      `json:"max_peers"`        // max active connections
+	ListenAddr      string             `json:"laddr"`            // e.g. "tcp://0.0.0.0:26656"
+	ExternalAddr    string             `json:"external_address"` // e.g. "127.0.0.1:26656"
+	PEX             bool               `json:"pex"`              // peer exchange enabled
+	Seeds           []string           `json:"seeds"`            // seed node addresses: ["<node_id>@<ip>:<port>"]
+	PersistentPeers []string           `json:"persistent_peers"` // persistent peers to dial
+	MaxPeers        int                `json:"max_peers"`        // max active connections
+	NodePrivKey     ed25519.PrivateKey `json:"-"`                // Ed25519 node key used for mutual TLS 1.3 authentication
+	EnableTLS       bool               `json:"enable_tls,omitempty"`
+	RequireTLS      bool               `json:"require_tls,omitempty"`
 }
 
 func DefaultP2PConfig(port int) P2PConfig {

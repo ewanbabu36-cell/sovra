@@ -1783,10 +1783,12 @@ export async function sendP2PTokenTransfer(params: {
   recipientDid: string;
   amount: string;
   tokenSymbol?: string;
-}): Promise<{ ok: boolean; txHash?: string; error?: string }> {
+}): Promise<{ ok: boolean; txHash?: string | null; txId?: string; state?: string; error?: string }> {
   const tokenSymbol = params.tokenSymbol || 'SOV';
-  let txHash: string | undefined;
-  let isOfflineVoucher = false;
+  let txHash: string | null | undefined;
+  let txId: string | undefined;
+  let state: string | undefined;
+  let isPendingSettlement = false;
 
   try {
     const res = await apiFetch('/api/wallet/transfer', {
@@ -1801,12 +1803,15 @@ export async function sendP2PTokenTransfer(params: {
     });
     if (res.ok) {
       const data = await res.json();
-      if (data.txHash) txHash = data.txHash;
+      txHash = data.txHash ?? null;
+      txId = data.txId;
+      state = data.state;
+      isPendingSettlement = !data.l1Settled || data.state === 'RECONCILIATION_REQUIRED';
     } else {
       throw new Error(`Server transfer rejected with status ${res.status}`);
     }
   } catch (err: any) {
-    console.warn('[API] sendP2PTokenTransfer network error, generating signed offline DTN voucher:', err);
+    console.warn('[API] sendP2PTokenTransfer network error, attempting signed offline DTN voucher:', err);
     try {
       const vchResult = await mobileMesh.createAndQueuePaymentVoucher({
         payeeDid: params.recipientDid,
@@ -1814,35 +1819,40 @@ export async function sendP2PTokenTransfer(params: {
         tokenSymbol,
       });
       const rawId = vchResult?.voucher?.voucherId || '';
+      if (!rawId) {
+        return { ok: false, error: err?.message || 'Transfer rejected and offline voucher generation failed' };
+      }
       txHash = rawId.startsWith('0x') ? rawId : ('0x' + rawId.replace(/[^a-f0-9]/gi, '').padEnd(64, '0').slice(0, 64));
-      isOfflineVoucher = true;
-    } catch (vchErr) {
+      txId = rawId;
+      state = 'OFFLINE_VOUCHER_QUEUED';
+      isPendingSettlement = true;
+    } catch (vchErr: any) {
       console.error('[API] Failed to generate signed voucher:', vchErr);
-      const randomHex = Array.from(crypto.getRandomValues(new Uint8Array(32)))
-        .map(b => b.toString(16).padStart(2, '0'))
-        .join('');
-      txHash = '0x' + randomHex;
+      return { ok: false, error: vchErr?.message || err?.message || 'Transfer failed on both online node and offline mesh voucher queue' };
     }
   }
 
-  if (!txHash) {
-    const randomHex = Array.from(crypto.getRandomValues(new Uint8Array(32)))
-      .map(b => b.toString(16).padStart(2, '0'))
-      .join('');
-    txHash = '0x' + randomHex;
+  const ledgerRef = txHash || txId;
+  if (!ledgerRef) {
+    return { ok: false, error: 'Node did not return a settlement txHash or intent txId' };
   }
 
   await localDb.saveWalletTx({
-    txHash,
+    txHash: ledgerRef,
     type: 'transfer',
     amount: params.amount,
     tokenSymbol,
     timestamp: Date.now(),
     peerDid: params.recipientDid,
-    status: isOfflineVoucher ? 'pending' : 'confirmed',
+    status: isPendingSettlement ? 'pending' : 'confirmed',
   });
 
-  return { ok: true, txHash };
+  return {
+    ok: true,
+    ...(txHash !== undefined ? { txHash } : {}),
+    ...(txId !== undefined ? { txId } : {}),
+    ...(state !== undefined ? { state } : {}),
+  };
 }
 
 export async function createMeshChannel(params: {
@@ -2394,62 +2404,22 @@ export interface SovereignValidator {
 }
 
 export async function fetchValidators(): Promise<SovereignValidator[]> {
-  try {
-    const res = await apiFetch('/api/blockchain/validators', {
-      method: 'GET',
-      headers: getHeaders(),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data.validators) && data.validators.length > 0) {
-        return data.validators;
+  for (const endpoint of ['/api/blockchain/validators', '/api/explorer/validators']) {
+    try {
+      const res = await apiFetch(endpoint, {
+        method: 'GET',
+        headers: getHeaders(),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.validators)) {
+          return data.validators;
+        }
       }
-    }
-  } catch {}
+    } catch {}
+  }
 
-  // Decentralized Sovereign Genesis Validator Set
-  return [
-    {
-      id: 'val_1',
-      name: 'Genesis Core Validator 01',
-      address: 'sovravaloper1q4p7z82k3m9lx5v0t2c4',
-      votingPower: '4,250,000 SOV',
-      commission: '3.0%',
-      apr: 14.2,
-      status: 'active',
-      uptimePercent: 99.98,
-    },
-    {
-      id: 'val_2',
-      name: 'Community Mesh Node Tokyo',
-      address: 'sovravaloper1y9m3x5k7z82q4p0t2c6',
-      votingPower: '2,890,000 SOV',
-      commission: '2.5%',
-      apr: 14.8,
-      status: 'active',
-      uptimePercent: 99.94,
-    },
-    {
-      id: 'val_3',
-      name: 'Zero-Knowledge Guard Europe',
-      address: 'sovravaloper1t0c2v5k7q4p7z82m9lx',
-      votingPower: '1,950,000 SOV',
-      commission: '4.0%',
-      apr: 13.9,
-      status: 'active',
-      uptimePercent: 99.91,
-    },
-    {
-      id: 'val_4',
-      name: 'P2P Whisper Relay Mumbai',
-      address: 'sovravaloper1k7z82q4p0t2c6y9m3x5',
-      votingPower: '1,120,000 SOV',
-      commission: '2.0%',
-      apr: 15.1,
-      status: 'active',
-      uptimePercent: 99.89,
-    },
-  ];
+  return [];
 }
 
 export async function delegateTokensToValidator(params: {

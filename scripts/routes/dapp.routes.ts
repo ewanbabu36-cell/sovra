@@ -1,15 +1,78 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { sovraDb, type MiniDAppRecord } from '../database-engine.ts';
+import {
+  sendSecureJson,
+  handleSecureOptionsPreflight,
+  enforceActorOwnership,
+} from './route-security.ts';
+import type { AuthenticatedPrincipal } from '../../packages/identity/dist/index.js';
 
-function sendJson(res: http.ServerResponse, statusCode: number, data: any) {
-  res.writeHead(statusCode, {
-    'Content-Type': 'application/json',
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Sovra-DID, X-Sovra-Signature',
-  });
-  res.end(JSON.stringify(data));
+export interface DAppRouteContext {
+  resolvePrincipal?: (req: http.IncomingMessage, parsedBody?: Record<string, any>) => AuthenticatedPrincipal | null;
+  enforceAuth?: (req: http.IncomingMessage, res: http.ServerResponse, parsedBody?: Record<string, any>) => AuthenticatedPrincipal | null;
+}
+
+function extractSessionTokenFallback(req: http.IncomingMessage): string | null {
+  const auth = req.headers.authorization;
+  if (typeof auth === 'string' && auth.toLowerCase().startsWith('bearer ')) {
+    const tok = auth.slice(7).trim();
+    if (tok && tok !== 'undefined' && tok !== 'null') return tok;
+  }
+  const headerTok = req.headers['x-sovra-session-token'];
+  if (typeof headerTok === 'string' && headerTok.trim() && headerTok !== 'undefined' && headerTok !== 'null') {
+    return headerTok.trim();
+  }
+  const cookieHeader = req.headers.cookie;
+  if (typeof cookieHeader === 'string') {
+    for (const part of cookieHeader.split(';')) {
+      const [k, ...rest] = part.trim().split('=');
+      if (k === 'sovra_session_token' || k === 'sovra_session') {
+        const val = decodeURIComponent(rest.join('=')).trim();
+        if (val && val !== 'undefined' && val !== 'null') return val;
+      }
+    }
+  }
+  return null;
+}
+
+function authenticateDAppRequest(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  parsedBody?: Record<string, any>,
+  ctx?: DAppRouteContext,
+): AuthenticatedPrincipal | null {
+  if (ctx?.enforceAuth) {
+    return ctx.enforceAuth(req, res, parsedBody);
+  }
+  if (ctx?.resolvePrincipal) {
+    const p = ctx.resolvePrincipal(req, parsedBody);
+    if (!p) {
+      sendJson(res, 401, { ok: false, error: 'Unauthorized: Authentication required' }, req);
+      return null;
+    }
+    return p;
+  }
+  const token = extractSessionTokenFallback(req);
+  if (!token) {
+    sendJson(res, 401, { ok: false, error: 'Unauthorized: Authentication required' }, req);
+    return null;
+  }
+  const user = sovraDb.findUserBySessionToken(token);
+  if (!user) {
+    sendJson(res, 401, { ok: false, error: 'Unauthorized: Invalid or expired session token' }, req);
+    return null;
+  }
+  return {
+    did: user.did,
+    handle: user.handle,
+    displayName: user.displayName,
+    role: (user as any).role || 'USER',
+  } as AuthenticatedPrincipal;
+}
+
+function sendJson(res: http.ServerResponse, statusCode: number, data: any, req?: http.IncomingMessage) {
+  sendSecureJson(res, statusCode, data, req);
 }
 
 function parseJsonBody(req: http.IncomingMessage, maxBytes = 2 * 1024 * 1024): Promise<any> {
@@ -52,7 +115,8 @@ const activeLaunchTokens = new Map<string, {
 
 export async function handleDAppRoutes(
   req: http.IncomingMessage,
-  res: http.ServerResponse
+  res: http.ServerResponse,
+  ctx?: DAppRouteContext,
 ): Promise<boolean> {
   const url = req.url || '';
   const method = req.method || 'GET';
@@ -62,13 +126,7 @@ export async function handleDAppRoutes(
   }
 
   if (method === 'OPTIONS') {
-    res.writeHead(200, {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Sovra-DID, X-Sovra-Signature',
-    });
-    res.end();
-    return true;
+    return handleSecureOptionsPreflight(req, res);
   }
 
   // 1. GET /api/dapps/explore - Browse categorized mini-dapps
@@ -102,8 +160,13 @@ export async function handleDAppRoutes(
   if (method === 'POST' && url === '/api/dapps/publish') {
     try {
       const body = await parseJsonBody(req);
-      if (!body.name || !body.bundleCid || !body.authorDid) {
-        sendJson(res, 400, { ok: false, error: 'Missing name, bundleCid, or authorDid' });
+      const principal = authenticateDAppRequest(req, res, body, ctx);
+      if (!principal) return true;
+      if (!enforceActorOwnership(res, principal, body.authorDid, req)) {
+        return true;
+      }
+      if (!body.name || !body.bundleCid) {
+        sendJson(res, 400, { ok: false, error: 'Missing name or bundleCid' }, req);
         return true;
       }
 
@@ -111,7 +174,7 @@ export async function handleDAppRoutes(
       const dappRecord: MiniDAppRecord = {
         id,
         name: body.name,
-        authorDid: body.authorDid,
+        authorDid: principal.did,
         version: body.version || '1.0.0',
         bundleCid: body.bundleCid,
         iconUrl: body.iconUrl || '📱',
@@ -120,7 +183,7 @@ export async function handleDAppRoutes(
         installsCount: 0,
         rating: 5.0,
         description: body.description || '',
-        entryHtml: body.entryHtml || `<!DOCTYPE html><html><body><h3>${body.name}</h3><p>Decentralized DApp loaded from CID: ${body.bundleCid}</p></body></html>`,
+        entryHtml: body.entryHtml || `<!DOCTYPE html><html><body><h3>${String(body.name || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;')}</h3><p>Decentralized DApp loaded from CID: ${String(body.bundleCid || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;')}</p></body></html>`,
         createdAt: Date.now(),
       };
 
@@ -137,8 +200,13 @@ export async function handleDAppRoutes(
   if (method === 'POST' && url === '/api/dapps/launch') {
     try {
       const body = await parseJsonBody(req);
+      const principal = authenticateDAppRequest(req, res, body, ctx);
+      if (!principal) return true;
+      if (!enforceActorOwnership(res, principal, body.userDid, req)) {
+        return true;
+      }
       const dappId = body.dappId;
-      const userDid = body.userDid || 'did:sovra:anonymous';
+      const userDid = principal.did;
       const dapp = sovraDb.getMiniDAppById(dappId);
 
       if (!dapp) {
@@ -187,10 +255,14 @@ export async function handleDAppRoutes(
       return true;
     }
 
-    const html = dapp.entryHtml || `<!DOCTYPE html><html><body><h2>${dapp.name}</h2></body></html>`;
+    const escName = String(dapp.name || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+    const html = dapp.entryHtml || `<!DOCTYPE html><html><body><h2>${escName}</h2></body></html>`;
     res.writeHead(200, {
       'Content-Type': 'text/html; charset=utf-8',
       'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+      'Cache-Control': 'no-store',
+      'Content-Security-Policy': "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https: data:; font-src data:; connect-src 'none'; form-action 'none'; frame-ancestors 'self'",
     });
     res.end(html);
     return true;
@@ -204,26 +276,45 @@ export async function handleDAppRoutes(
 
       const session = activeLaunchTokens.get(launchToken);
       if (!session || Date.now() > session.expiresAt) {
-        sendJson(res, 401, { ok: false, error: 'Invalid or expired launch token' });
+        sendJson(res, 401, { ok: false, error: 'Invalid or expired launch token' }, req);
         return true;
+      }
+
+      if (ctx?.resolvePrincipal) {
+        const caller = ctx.resolvePrincipal(req, body);
+        if (caller && caller.did !== session.userDid) {
+          sendJson(res, 403, { ok: false, error: 'Forbidden: Launch token belongs to a different user' }, req);
+          return true;
+        }
       }
 
       if (rpcMethod === 'wallet:pay') {
         if (!session.permissions.includes('wallet:pay')) {
-          sendJson(res, 403, { ok: false, error: 'DApp does not have permission: wallet:pay' });
+          sendJson(res, 403, { ok: false, error: 'DApp does not have permission: wallet:pay' }, req);
           return true;
         }
-        const amount = Number(params?.amount || 0);
-        const memo = params?.memo || 'Mini-DApp Payment';
+        const amount = Number(params?.amount);
+        if (!Number.isFinite(amount) || amount <= 0 || amount > 100_000) {
+          sendJson(res, 400, { ok: false, error: 'Invalid payment amount: must be positive finite SOV <= 100,000' }, req);
+          return true;
+        }
+        const memo = String(params?.memo || 'Mini-DApp Payment').slice(0, 140);
         const user = sovraDb.getUserByDid(session.userDid);
+        const currentBal = user
+          ? (typeof user.balanceSov === 'number'
+              ? user.balanceSov
+              : (typeof user.balance_sov === 'number' ? user.balance_sov : 0))
+          : 0;
 
-        if (!user || (user.balance_sov || 0) < amount) {
-          sendJson(res, 400, { ok: false, error: 'Insufficient SOV balance' });
+        if (!user || currentBal < amount) {
+          sendJson(res, 400, { ok: false, error: 'Insufficient SOV balance' }, req);
           return true;
         }
 
-        user.balance_sov = Math.round(((user.balance_sov || 0) - amount) * 1000) / 1000;
-        sovraDb.save();
+        const updatedBalance = Math.round((currentBal - amount) * 1000) / 1000;
+        user.balance_sov = updatedBalance;
+        user.balanceSov = updatedBalance;
+        sovraDb.save(true);
 
         sendJson(res, 200, {
           ok: true,
@@ -231,10 +322,10 @@ export async function handleDAppRoutes(
             status: 'CONFIRMED',
             txId: `tx_dapp_${crypto.randomBytes(6).toString('hex')}`,
             amount,
-            remainingBalance: user.balance_sov,
+            remainingBalance: updatedBalance,
             memo,
           },
-        });
+        }, req);
         return true;
       }
 

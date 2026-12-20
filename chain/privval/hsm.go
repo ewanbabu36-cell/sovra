@@ -1,11 +1,17 @@
 package privval
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -31,13 +37,33 @@ const (
 
 // PKCS11Config specifies the configuration for connecting to a physical or cloud HSM
 type PKCS11Config struct {
-	LibraryPath  string `json:"library_path"`  // e.g. "/opt/cloudhsm/lib/libcloudhsm_pkcs11.so" or "yubihsm_pkcs11.dll"
-	SlotID       uint   `json:"slot_id"`       // HSM partition / slot ID
-	TokenLabel   string `json:"token_label"`   // Partition token label
-	KeyLabel     string `json:"key_label"`     // Validator signing key label
-	KeyIDHex     string `json:"key_id_hex"`    // CKA_ID attribute in hex
-	UserPIN      string `json:"-"`             // In-memory authentication PIN (never written to disk/logs)
-	RequireFIPS  bool   `json:"require_fips"`  // Require FIPS 140-2 Level 3 certified mode
+	LibraryPath     string      `json:"library_path"`    // e.g. "/opt/cloudhsm/lib/libcloudhsm_pkcs11.so" or "yubihsm_pkcs11.dll"
+	SlotID          uint        `json:"slot_id"`         // HSM partition / slot ID
+	TokenLabel      string      `json:"token_label"`     // Partition token label
+	KeyLabel        string      `json:"key_label"`       // Validator signing key label
+	KeyIDHex        string      `json:"key_id_hex"`      // CKA_ID attribute in hex
+	UserPIN         string      `json:"-"`               // In-memory authentication PIN (never written to disk/logs)
+	RequireFIPS     bool        `json:"require_fips"`    // Require FIPS 140-2 Level 3 certified mode
+	RemoteKMSAddr   string      `json:"remote_kms_addr"` // Optional TMKMS / remote PrivVal socket (e.g. "tls://tmkms:26658")
+	RemoteAuthToken string      `json:"-"`               // Optional HMAC auth token for remote KMS socket
+	RemoteTLSConfig *tls.Config `json:"-"`               // Optional explicit TLS/mTLS config for remote KMS socket
+	ChainID         string      `json:"chain_id"`        // Optional chain ID forwarded to remote KMS/PrivVal
+	StateFilePath   string      `json:"state_file_path,omitempty"` // Optional durable priv_validator_state.json high-water mark path
+}
+
+// PKCS11NativeDriver bridges CGo OASIS PKCS#11 C_Initialize/C_OpenSession/C_Login/C_Sign calls
+// when built with `-tags pkcs11` (with CGo enabled).
+type PKCS11NativeDriver interface {
+	OpenSession(cfg PKCS11Config) (sessionID string, pubKey ed25519.PublicKey, err error)
+	Sign(sessionID string, data []byte) ([]byte, error)
+	CloseSession(sessionID string) error
+}
+
+var registeredPKCS11Driver PKCS11NativeDriver
+
+// RegisterPKCS11NativeDriver registers a compiled native PKCS#11 CGo driver implementation.
+func RegisterPKCS11NativeDriver(driver PKCS11NativeDriver) {
+	registeredPKCS11Driver = driver
 }
 
 // SigningAuditEntry records an immutable audit trail entry for every cryptographic signature operation
@@ -102,7 +128,7 @@ func (l *SigningAuditLogger) GetEntries() []SigningAuditEntry {
 	return res
 }
 
-// PKCS11HardwareBackend represents a production PKCS#11 hardware signer with session management and double-signing safety
+// PKCS11HardwareBackend represents a production PKCS#11 / TMKMS hardware signer with session management and double-signing safety
 type PKCS11HardwareBackend struct {
 	mu           sync.RWMutex
 	cfg          PKCS11Config
@@ -110,31 +136,114 @@ type PKCS11HardwareBackend struct {
 	publicKey    ed25519.PublicKey
 	hsmModel     string
 	state        *LastSignedState
+	stateFile    string
 	auditLogger  *SigningAuditLogger
 	sessionOpen  bool
 	sessionToken string
+	nativeDriver PKCS11NativeDriver
+	remoteSigner *RemotePrivValidator
+	remoteAddr   string
 	fallbackPriv ed25519.PrivateKey // Strictly used ONLY in development simulation mode
 }
 
-// NewPKCS11HardwareBackend initializes a PKCS#11 hardware signing backend
+// NewPKCS11HardwareBackend initializes a PKCS#11 hardware or TMKMS remote KMS signing backend.
+// Fails closed if hardware parameters are specified without an active native PKCS#11 CGo driver or remote KMS socket.
 func NewPKCS11HardwareBackend(cfg PKCS11Config, pubKey ed25519.PublicKey, hsmModel string) (*PKCS11HardwareBackend, error) {
-	mode := SignerModeProductionHardware
-	if cfg.LibraryPath == "" {
-		mode = SignerModeDevelopmentMock
+	libPath := strings.TrimSpace(cfg.LibraryPath)
+	remoteAddr := strings.TrimSpace(cfg.RemoteKMSAddr)
+	if remoteAddr == "" && libPath == "" {
+		remoteAddr = strings.TrimSpace(os.Getenv("TMKMS_ADDRESS"))
 	}
 
-	backend := &PKCS11HardwareBackend{
+	// 1. Native CGo PKCS#11 driver (when built with `-tags pkcs11` and library path is configured)
+	if libPath != "" && registeredPKCS11Driver != nil {
+		sessID, hwPub, err := registeredPKCS11Driver.OpenSession(cfg)
+		if err != nil {
+			return nil, fmt.Errorf("failed to open native PKCS#11 session on '%s': %w", libPath, err)
+		}
+		resolvedPub := pubKey
+		if len(hwPub) > 0 {
+			if len(pubKey) > 0 && !bytes.Equal(pubKey, hwPub) {
+				_ = registeredPKCS11Driver.CloseSession(sessID)
+				return nil, fmt.Errorf("PKCS#11 hardware public key mismatch")
+			}
+			resolvedPub = hwPub
+		}
+		if len(resolvedPub) != ed25519.PublicKeySize {
+			_ = registeredPKCS11Driver.CloseSession(sessID)
+			return nil, fmt.Errorf("PKCS#11 hardware backend requires valid 32-byte Ed25519 public key")
+		}
+		stateObj := loadLastSignedState(cfg.StateFilePath)
+		return &PKCS11HardwareBackend{
+			cfg:          cfg,
+			mode:         SignerModeProductionHardware,
+			publicKey:    append(ed25519.PublicKey(nil), resolvedPub...),
+			hsmModel:     hsmModel,
+			state:        stateObj,
+			stateFile:    strings.TrimSpace(cfg.StateFilePath),
+			auditLogger:  NewSigningAuditLogger(),
+			sessionOpen:  true,
+			sessionToken: sessID,
+			nativeDriver: registeredPKCS11Driver,
+		}, nil
+	}
+
+	// 2. Remote hardware KMS / TMKMS PrivValidator socket over TLS/mTLS or Unix socket
+	if remoteAddr != "" {
+		if cfg.RequireFIPS && strings.HasPrefix(remoteAddr, "tcp://") && !IsLoopbackSocketAddr(remoteAddr) {
+			return nil, fmt.Errorf("FIPS mode requires tls:// or unix:// transport for remote KMS socket '%s'", remoteAddr)
+		}
+		remote, err := NewRemotePrivValidatorTLS(remoteAddr, cfg.RemoteTLSConfig, cfg.RemoteAuthToken)
+		if err != nil {
+			return nil, fmt.Errorf("failed to connect to TMKMS/remote hardware signer at '%s': %w", remoteAddr, err)
+		}
+		remotePub, err := remote.GetPubKey()
+		if err != nil || len(remotePub) != ed25519.PublicKeySize {
+			_ = remote.Close()
+			return nil, fmt.Errorf("remote hardware signer did not provide a valid Ed25519 public key: %v", err)
+		}
+		if len(pubKey) > 0 && !bytes.Equal(pubKey, remotePub) {
+			_ = remote.Close()
+			return nil, fmt.Errorf("remote hardware signer public key mismatch: expected %s, got %s",
+				hex.EncodeToString(pubKey), hex.EncodeToString(remotePub))
+		}
+		stateObj := loadLastSignedState(cfg.StateFilePath)
+		return &PKCS11HardwareBackend{
+			cfg:          cfg,
+			mode:         SignerModeProductionHardware,
+			publicKey:    append(ed25519.PublicKey(nil), remotePub...),
+			hsmModel:     hsmModel,
+			state:        stateObj,
+			stateFile:    strings.TrimSpace(cfg.StateFilePath),
+			auditLogger:  NewSigningAuditLogger(),
+			sessionOpen:  true,
+			sessionToken: "tmkms_remote_session",
+			remoteSigner: remote,
+			remoteAddr:   remoteAddr,
+		}, nil
+	}
+
+	// 3. Fail closed if a hardware PKCS#11 library path was specified without CGo driver or TMKMS bridge
+	if libPath != "" {
+		return nil, fmt.Errorf("production PKCS#11 hardware driver unavailable for '%s': compile with '-tags pkcs11' (CGo libpkcs11) or set RemoteKMSAddr / TMKMS_ADDRESS", libPath)
+	}
+
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("SOVRA_ENV")), "production") {
+		return nil, fmt.Errorf("production mode forbids unconfigured hardware backend without LibraryPath or TMKMS_ADDRESS")
+	}
+
+	stateObj := loadLastSignedState(cfg.StateFilePath)
+	return &PKCS11HardwareBackend{
 		cfg:          cfg,
-		mode:         mode,
-		publicKey:    pubKey,
+		mode:         SignerModeDevelopmentMock,
+		publicKey:    append(ed25519.PublicKey(nil), pubKey...),
 		hsmModel:     hsmModel,
-		state:        NewLastSignedState(),
+		state:        stateObj,
+		stateFile:    strings.TrimSpace(cfg.StateFilePath),
 		auditLogger:  NewSigningAuditLogger(),
 		sessionOpen:  true,
-		sessionToken: "active_authenticated_pkcs11_session",
-	}
-
-	return backend, nil
+		sessionToken: "active_development_session",
+	}, nil
 }
 
 // NewPKCS11DevelopmentBackend creates a declared development simulation backend
@@ -186,17 +295,42 @@ func (p *PKCS11HardwareBackend) Sign(data []byte) ([]byte, error) {
 		return sig, nil
 	}
 
-	// In production hardware mode, signing is executed via the PKCS#11 dynamic library
-	// C_SignInit(hSession, &mechanism, hKey)
-	// C_Sign(hSession, data, &sigLen)
-	return nil, fmt.Errorf("production PKCS#11 library '%s' requires hardware daemon runtime", p.cfg.LibraryPath)
+	if p.nativeDriver != nil {
+		sig, err := p.nativeDriver.Sign(p.sessionToken, data)
+		if err != nil {
+			p.auditLogger.LogSignEvent(p.cfg.KeyLabel, 0, 0, 0, "", data, "FAILED_HARDWARE_PKCS11")
+			return nil, fmt.Errorf("native PKCS#11 C_Sign failed: %w", err)
+		}
+		if len(p.publicKey) != ed25519.PublicKeySize || !ed25519.Verify(p.publicKey, data, sig) {
+			p.auditLogger.LogSignEvent(p.cfg.KeyLabel, 0, 0, 0, "", data, "REJECTED_INVALID_HARDWARE_SIG")
+			return nil, fmt.Errorf("native PKCS#11 hardware signature failed Ed25519 verification")
+		}
+		p.auditLogger.LogSignEvent(p.cfg.KeyLabel, 0, 0, 0, "", data, "SUCCESS_HARDWARE_PKCS11")
+		return sig, nil
+	}
+
+	if p.remoteSigner != nil {
+		sig, err := p.remoteSigner.SignBytes(p.cfg.ChainID, data)
+		if err != nil {
+			p.auditLogger.LogSignEvent(p.cfg.KeyLabel, 0, 0, 0, "", data, "FAILED_HARDWARE_TMKMS")
+			return nil, fmt.Errorf("remote KMS signing failed: %w", err)
+		}
+		if len(p.publicKey) != ed25519.PublicKeySize || !ed25519.Verify(p.publicKey, data, sig) {
+			p.auditLogger.LogSignEvent(p.cfg.KeyLabel, 0, 0, 0, "", data, "REJECTED_INVALID_HARDWARE_SIG")
+			return nil, fmt.Errorf("remote KMS signature failed Ed25519 verification")
+		}
+		p.auditLogger.LogSignEvent(p.cfg.KeyLabel, 0, 0, 0, "", data, "SUCCESS_HARDWARE_TMKMS")
+		return sig, nil
+	}
+
+	return nil, fmt.Errorf("production PKCS#11 library '%s' requires hardware daemon runtime or TMKMS_ADDRESS", p.cfg.LibraryPath)
 }
 
 func (p *PKCS11HardwareBackend) SignConsensusVote(chainID string, vote *Vote) ([]byte, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	if !p.sessionOpen {
+	if !p.sessionOpen || p.sessionToken == "" {
 		return nil, fmt.Errorf("PKCS#11 session closed")
 	}
 
@@ -205,12 +339,44 @@ func (p *PKCS11HardwareBackend) SignConsensusVote(chainID string, vote *Vote) ([
 		p.auditLogger.LogSignEvent(p.cfg.KeyLabel, vote.Height, vote.Round, vote.Type, vote.BlockHash, nil, "REJECTED_DOUBLE_SIGN")
 		return nil, fmt.Errorf("HSM double-signing veto: %w", err)
 	}
+	if err := persistLastSignedState(p.stateFile, p.state); err != nil {
+		p.auditLogger.LogSignEvent(p.cfg.KeyLabel, vote.Height, vote.Round, vote.Type, vote.BlockHash, nil, "FAILED_STATE_PERSIST")
+		return nil, fmt.Errorf("failed to persist HSM high-water mark before signing: %w", err)
+	}
 
 	canonical := FormatCanonicalVoteBytes(chainID, vote)
 
 	if p.mode == SignerModeDevelopmentMock {
 		sig := ed25519.Sign(p.fallbackPriv, canonical)
 		p.auditLogger.LogSignEvent(p.cfg.KeyLabel, vote.Height, vote.Round, vote.Type, vote.BlockHash, canonical, "SUCCESS_MOCK")
+		return sig, nil
+	}
+
+	if p.nativeDriver != nil {
+		sig, err := p.nativeDriver.Sign(p.sessionToken, canonical)
+		if err != nil {
+			p.auditLogger.LogSignEvent(p.cfg.KeyLabel, vote.Height, vote.Round, vote.Type, vote.BlockHash, canonical, "FAILED_HARDWARE_PKCS11")
+			return nil, fmt.Errorf("native PKCS#11 vote signature failed: %w", err)
+		}
+		if len(p.publicKey) != ed25519.PublicKeySize || !ed25519.Verify(p.publicKey, canonical, sig) {
+			p.auditLogger.LogSignEvent(p.cfg.KeyLabel, vote.Height, vote.Round, vote.Type, vote.BlockHash, canonical, "REJECTED_INVALID_HARDWARE_SIG")
+			return nil, fmt.Errorf("native PKCS#11 vote signature failed Ed25519 verification")
+		}
+		p.auditLogger.LogSignEvent(p.cfg.KeyLabel, vote.Height, vote.Round, vote.Type, vote.BlockHash, canonical, "SUCCESS_HARDWARE_PKCS11")
+		return sig, nil
+	}
+
+	if p.remoteSigner != nil {
+		sig, err := p.remoteSigner.SignVote(chainID, vote)
+		if err != nil {
+			p.auditLogger.LogSignEvent(p.cfg.KeyLabel, vote.Height, vote.Round, vote.Type, vote.BlockHash, canonical, "FAILED_HARDWARE_TMKMS")
+			return nil, fmt.Errorf("remote KMS consensus vote rejected: %w", err)
+		}
+		if len(p.publicKey) != ed25519.PublicKeySize || !ed25519.Verify(p.publicKey, canonical, sig) {
+			p.auditLogger.LogSignEvent(p.cfg.KeyLabel, vote.Height, vote.Round, vote.Type, vote.BlockHash, canonical, "REJECTED_INVALID_HARDWARE_SIG")
+			return nil, fmt.Errorf("remote KMS vote signature failed Ed25519 verification")
+		}
+		p.auditLogger.LogSignEvent(p.cfg.KeyLabel, vote.Height, vote.Round, vote.Type, vote.BlockHash, canonical, "SUCCESS_HARDWARE_TMKMS")
 		return sig, nil
 	}
 
@@ -223,20 +389,71 @@ func (p *PKCS11HardwareBackend) GetHSMType() string {
 	if p.mode == SignerModeDevelopmentMock {
 		return fmt.Sprintf("[DEVELOPMENT_SIMULATION_ONLY] %s (Software Mock)", p.hsmModel)
 	}
+	if p.remoteSigner != nil {
+		return fmt.Sprintf("[HARDWARE_TMKMS] %s (%s)", p.hsmModel, p.remoteAddr)
+	}
 	return fmt.Sprintf("[HARDWARE_PKCS11] %s (Lib: %s, Slot: %d)", p.hsmModel, p.cfg.LibraryPath, p.cfg.SlotID)
 }
 
 func (p *PKCS11HardwareBackend) Close() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	var closeErr error
+	if p.nativeDriver != nil && p.sessionOpen && p.sessionToken != "" {
+		if err := p.nativeDriver.CloseSession(p.sessionToken); err != nil {
+			closeErr = err
+		}
+	}
+	if p.remoteSigner != nil {
+		if err := p.remoteSigner.Close(); err != nil && closeErr == nil {
+			closeErr = err
+		}
+		p.remoteSigner = nil
+	}
 	p.sessionOpen = false
 	p.sessionToken = ""
 	p.cfg.UserPIN = ""
-	return nil
+	p.cfg.RemoteAuthToken = ""
+	return closeErr
 }
 
 func (p *PKCS11HardwareBackend) GetAuditLogger() *SigningAuditLogger {
 	return p.auditLogger
+}
+
+func loadLastSignedState(stateFile string) *LastSignedState {
+	st := NewLastSignedState()
+	trimmed := strings.TrimSpace(stateFile)
+	if trimmed == "" {
+		return st
+	}
+	if bz, err := os.ReadFile(trimmed); err == nil {
+		var persisted LastSignedState
+		if err := json.Unmarshal(bz, &persisted); err == nil {
+			st.Height = persisted.Height
+			st.Round = persisted.Round
+			st.Step = persisted.Step
+			st.BlockHash = persisted.BlockHash
+		}
+	}
+	return st
+}
+
+func persistLastSignedState(stateFile string, state *LastSignedState) error {
+	trimmed := strings.TrimSpace(stateFile)
+	if trimmed == "" || state == nil {
+		return nil
+	}
+	state.mu.Lock()
+	bz, err := json.MarshalIndent(state, "", "  ")
+	state.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(trimmed), 0700); err != nil {
+		return err
+	}
+	return os.WriteFile(trimmed, bz, 0600)
 }
 
 // =========================================================================

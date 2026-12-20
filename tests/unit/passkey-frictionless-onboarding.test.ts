@@ -4,7 +4,7 @@ import { handleAuthRoutes } from '../../scripts/routes/auth.routes.js';
 import { sovraDb } from '../../scripts/database-engine.js';
 
 describe('Frictionless 1-Click Passkey Onboarding', () => {
-  it('creates an instant passkey account with auto-funded starter gas and session cookie', async () => {
+  it('creates an instant passkey account with zero unbacked starter balance and session cookie', async () => {
     let capturedStatusCode = 0;
     let capturedHeaders: Record<string, any> = {};
     let capturedBody = '';
@@ -56,14 +56,14 @@ describe('Frictionless 1-Click Passkey Onboarding', () => {
     expect(response.user).toBeDefined();
     expect(response.user.handle).toMatch(/^@sovra_/);
     expect(response.user.displayName).toBe('Passkey Test Pilot');
-    expect(response.starterGas_uSOV).toBe(5.0);
+    expect(response.starterGas_uSOV).toBe(0.0);
     expect(response.sessionToken).toBeDefined();
     expect(response.sessionToken.startsWith('stk_')).toBe(true);
 
-    // Verify user balance in database
+    // Verify zero unbacked starter balance in database (VULN-P0-02)
     const dbUser = sovraDb.findUserByDid(response.user.did);
     expect(dbUser).toBeDefined();
-    expect(dbUser?.balanceSov).toBeGreaterThanOrEqual(5.0);
+    expect(dbUser?.balanceSov).toBe(0.0);
   });
 
   it('proves zero mandatory seed-phrase friction on day-1 registration', async () => {
@@ -73,13 +73,13 @@ describe('Frictionless 1-Click Passkey Onboarding', () => {
       did: testDid,
       handle: '@frictionless_pilot_' + Date.now(),
       displayName: 'Zero Friction Pilot',
-      balanceSov: 5.0,
+      balanceSov: 0.0,
       sessionToken: 'stk_frictionless_test',
     });
 
     expect(newUser.did).toBe(testDid);
-    expect(newUser.balanceSov).toBe(5.0);
-    // User can immediately transact or like without seed phrase prompt
+    expect(newUser.balanceSov).toBe(0.0);
+    // User can immediately register & hold session without seed phrase prompt
     expect(newUser.sessionToken).toBe('stk_frictionless_test');
   });
 });

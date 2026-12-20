@@ -221,7 +221,7 @@ describe('Master Forensic Remediation Test Suite — Six Core Modules', () => {
       assert.match(res.body.error, /Forbidden/i);
     });
 
-    it('1.3 Should execute atomic P2P transfer from Alice to Bob with double-entry SQLite verification', async () => {
+    it('1.3 Should reserve sender debit atomically and hold recipient credit in RECONCILIATION_REQUIRED escrow when L1 is offline', async () => {
       const idempotencyKey = 'p2p_idemp_' + crypto.randomUUID();
       const res = await makeSignedRequest('POST', '/api/wallet/transfer', alice, {
         recipientDid: bob.did,
@@ -235,18 +235,23 @@ describe('Master Forensic Remediation Test Suite — Six Core Modules', () => {
       assert.equal(res.body.senderDid, alice.did);
       assert.equal(res.body.recipientDid, bob.did);
 
-      // Verify on SQLite ledger directly
+      // Verify on SQLite ledger directly: sender debited, recipient NOT credited before L1 finality
       const sqlite = (sovraDb as any).getSqliteEngine?.()?.db;
       const aliceRow = sqlite.prepare('SELECT balance_sov FROM users WHERE did = ?').get(alice.did);
       const bobRow = sqlite.prepare('SELECT balance_sov FROM users WHERE did = ?').get(bob.did);
-      assert.equal(Number(aliceRow.balance_sov), 75.0); // 100 - 25
-      assert.equal(Number(bobRow.balance_sov), 45.0); // 20 + 25
+      assert.equal(Number(aliceRow.balance_sov), 75.0); // 100 - 25 reserved
+      if (res.body.l1Settled === true) {
+        assert.equal(Number(bobRow.balance_sov), 45.0);
+      } else {
+        assert.equal(res.body.state, 'RECONCILIATION_REQUIRED');
+        assert.equal(Number(bobRow.balance_sov), 20.0); // Escrowed until L1SettlementRelayer confirms
+      }
 
-      // Verify token_transfers entry
-      const txRow = sqlite.prepare('SELECT * FROM token_transfers WHERE from_did = ? AND to_did = ? ORDER BY created_at DESC LIMIT 1').get(alice.did, bob.did);
-      assert.ok(txRow);
-      assert.equal(Number(txRow.amount_sov), 25.0);
-      assert.equal(txRow.tx_type, 'P2P_TRANSFER');
+      // Verify durable settlement ledger entry
+      const settleRow = sqlite.prepare('SELECT * FROM financial_settlement_intents WHERE sender_did = ? AND recipient_did = ? ORDER BY created_at DESC LIMIT 1').get(alice.did, bob.did);
+      assert.ok(settleRow);
+      assert.equal(Number(settleRow.amount_sov), 25.0);
+      assert.ok(['COMMITTED', 'RECONCILIATION_REQUIRED'].includes(settleRow.state));
     });
 
     it('1.4 Should return replay result without double-debiting on duplicate Idempotency-Key', async () => {

@@ -48,6 +48,7 @@ describe('Multi-Device Sovereign Landing & Authentication Gate Suite', () => {
       handle: phoneHandle,
       displayName: 'Rahul Phone',
       deviceType: 'Mobile',
+      securityPin: '123456',
     });
     expect(regResB.ok).toBe(true);
     if (!regResB.ok) return;
@@ -58,6 +59,7 @@ describe('Multi-Device Sovereign Landing & Authentication Gate Suite', () => {
       handle: laptopHandle,
       displayName: 'Host Laptop',
       deviceType: 'Desktop',
+      securityPin: '654321',
     });
     expect(regResA.ok).toBe(true);
     if (!regResA.ok) return;
@@ -77,12 +79,13 @@ describe('Multi-Device Sovereign Landing & Authentication Gate Suite', () => {
     const peerAFoundB = peersForA.some(p => p.did === regResB.user.did);
     expect(peerAFoundB).toBe(true);
 
-    // 5. Verify independent login capability for both users
-    const loginB = sovraDb.loginUser(phoneHandle, 'Phone PWA', '10.96.44.224', 'Mobile Safari');
+    // 5. Verify independent login capability for both users (SEC-003: PIN required)
+    expect(sovraDb.loginUser(phoneHandle, 'Phone PWA', '10.96.44.224', 'Mobile Safari').ok).toBe(false);
+    const loginB = sovraDb.loginUser(phoneHandle, 'Phone PWA', '10.96.44.224', 'Mobile Safari', { pin: '123456' });
     expect(loginB.ok).toBe(true);
     expect(loginB.user?.handle).toBe(phoneHandle);
 
-    const loginA = sovraDb.loginUser(laptopHandle, 'Laptop Desktop', '127.0.0.1', 'Desktop Chrome');
+    const loginA = sovraDb.loginUser(laptopHandle, 'Laptop Desktop', '127.0.0.1', 'Desktop Chrome', { pin: '654321' });
     expect(loginA.ok).toBe(true);
     expect(loginA.user?.handle).toBe(laptopHandle);
 

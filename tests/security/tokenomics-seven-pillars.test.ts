@@ -3,7 +3,7 @@
  * End-to-End Verification of Sovra Coin 7-Pillar Tokenomics Upgrades
  */
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import {
@@ -252,17 +252,21 @@ describe('SOVRA 7-Pillar Real-World Holding & Tokenomics Suite', () => {
     expect(flexUnstake.status).toBe(200);
     expect(flexUnstake.data.unbondingPeriodDays).toBe(14);
 
-    // Not matured at +10 days
-    const matEarly = await callEconomy('POST', '/api/blockchain/staking/mature', fan.did, {
-      asOfTimestampMs: Date.now() + 10 * 86400_000,
-    });
-    expect(matEarly.data.releasedCount).toBe(0);
+    const baseNow = Date.now();
+    try {
+      // Not matured at +10 days (server clock via fake Date timers, zero client backdoor parameter)
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(baseNow + 10 * 86400_000);
+      const matEarly = await callEconomy('POST', '/api/blockchain/staking/mature', fan.did, {});
+      expect(matEarly.data.releasedCount).toBe(0);
 
-    // Matured at +15 days
-    const matDone = await callEconomy('POST', '/api/blockchain/staking/mature', fan.did, {
-      asOfTimestampMs: Date.now() + 15 * 86400_000,
-    });
-    expect(matDone.data.releasedCount).toBe(1);
+      // Matured at +15 days
+      vi.setSystemTime(baseNow + 15 * 86400_000);
+      const matDone = await callEconomy('POST', '/api/blockchain/staking/mature', fan.did, {});
+      expect(matDone.data.releasedCount).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
 
     // 4. Pillar 5: Patron Staking + Hold-to-Access (0 spend)
     const patronRes = await callEconomy('POST', '/api/economy/patron/stake', fan.did, {
@@ -338,11 +342,11 @@ describe('SOVRA 7-Pillar Real-World Holding & Tokenomics Suite', () => {
     const boostPostRes = await callEconomy('POST', '/api/feed/boost', fan.did, { postId: postB.id, amountSov: 15 });
     expect(boostPostRes.status).toBe(200);
     expect(boostPostRes.data.burnedSov).toBe(12); // 80% of 15 SOV burned
-    const feedReq = createMockReqRes('GET', '/api/feed/personalized');
+    const feedReq = createMockReqRes('GET', '/api/feed/personalized?limit=500');
     handleFeedDiscoveryRoutes({
       req: feedReq.req,
       res: feedReq.res,
-      url: new URL('http://127.0.0.1:3001/api/feed/personalized'),
+      url: new URL('http://127.0.0.1:3001/api/feed/personalized?limit=500'),
       resolvePrincipal: () => ({ did: fan.did, handle: fan.did } as any),
     });
     const feedData = feedReq.getResult();

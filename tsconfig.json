@@ -3,8 +3,7 @@
   "compilerOptions": {
     "composite": true,
     "noEmit": true,
-    "noUncheckedIndexedAccess": false,
-    "noUnusedLocals": false,
+    "jsx": "react-jsx",
     "baseUrl": ".",
     "paths": {
       "@sovra/crypto": ["packages/crypto/src/index.ts"],
@@ -19,5 +18,30 @@
       "@sovra/app": ["apps/sovra-app/src/index.ts"]
     }
   },
-  "include": ["tests/**/*", "packages/*/src/**/*", "nodes/*/src/**/*", "apps/sovra-app/src/**/*"]
+  "files": [],
+  "references": [
+    { "path": "packages/shared" },
+    { "path": "packages/ui" },
+    { "path": "packages/crypto" },
+    { "path": "packages/identity" },
+    { "path": "packages/protocol" },
+    { "path": "packages/moderation" },
+    { "path": "packages/p2p" },
+    { "path": "packages/social" },
+    { "path": "packages/messaging" },
+    { "path": "packages/storage" },
+    { "path": "packages/ai" },
+    { "path": "nodes/community-node" },
+    { "path": "nodes/full-node" },
+    { "path": "nodes/index-node" },
+    { "path": "nodes/relay-node" },
+    { "path": "nodes/storage-node" },
+    { "path": "services/api" },
+    { "path": "services/moderation-worker" },
+    { "path": "services/search" },
+    { "path": "services/transcoder" },
+    { "path": "apps/sovra-admin" },
+    { "path": "apps/sovra-app" },
+    { "path": "apps/sovra-mobile" }
+  ]
 }

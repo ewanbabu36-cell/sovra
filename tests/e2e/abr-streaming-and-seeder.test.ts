@@ -13,6 +13,7 @@
 import { describe, it, expect } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import * as crypto from 'node:crypto';
 import { handleVideoRoutes } from '../../scripts/routes/video.routes.ts';
 import { sovraDb } from '../../scripts/database-engine.ts';
 import { loadServerContent } from '../helpers/test-source-loader.ts';
@@ -122,12 +123,35 @@ describe('Cycle 2: ABR Streaming & P2P Seeder Relay Reward Pipeline', () => {
 
   describe('2. P2P Seeder Relay Settlement (/api/video/seeder/claim)', () => {
     it('should award 5% bandwidth reward to seeder and record financial ledger entry', async () => {
+      const recipKeys = crypto.generateKeyPairSync('ed25519');
+      const recipPubHex = Buffer.from(recipKeys.publicKey.export({ format: 'der', type: 'spki' })).subarray(12).toString('hex');
+      const suffix = crypto.randomBytes(4).toString('hex');
+      const seederDid = `did:sovra:seeder_abr_${suffix}`;
+      const recipientPeerDid = `did:sovra:recip_abr_${suffix}`;
+      sovraDb.registerUser({ did: seederDid, handle: `@seeder_abr_${suffix}`, displayName: 'ABR Seeder', securityPin: '123456' });
+      sovraDb.registerUser({ did: recipientPeerDid, handle: `@recip_abr_${suffix}`, displayName: 'ABR Recip', securityPin: '123456', publicKey: recipPubHex });
+      const bytesSeeded = 52428800; // 50MB
+      const chunkHash = `bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55${suffix}`;
+      const receiptMsg = Buffer.from(`sovra:seeder-receipt:v1:vid_relay_demo_01:${chunkHash}:${bytesSeeded}:${seederDid}:${recipientPeerDid}`, 'utf8');
+      const receiptSignature = crypto.sign(null, receiptMsg, recipKeys.privateKey).toString('hex');
+
+      const unsignedCtx = createMockContext('POST', '/api/video/seeder/claim', {
+        videoId: 'vid_relay_demo_01',
+        chunkHash,
+        bytesSeeded,
+        seederDid,
+        recipientPeerDid,
+      });
+      await handleVideoRoutes(unsignedCtx as any);
+      expect(unsignedCtx.getResult().statusCode).toBe(403);
+
       const claimPayload = {
         videoId: 'vid_relay_demo_01',
-        chunkHash: 'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi',
-        bytesSeeded: 52428800, // 50MB
-        seederDid: 'did:key:z6Mkhq_seeder_node_01',
-        recipientPeerDid: 'did:key:z6Mkp2_recipient_node_02',
+        chunkHash,
+        bytesSeeded,
+        seederDid,
+        recipientPeerDid,
+        receiptSignature,
       };
 
       const ctx = createMockContext('POST', '/api/video/seeder/claim', claimPayload);
@@ -149,6 +173,11 @@ describe('Cycle 2: ABR Streaming & P2P Seeder Relay Reward Pipeline', () => {
       expect(entry).toBeDefined();
       expect(entry.itemType).toBe('SEEDER_REWARD');
       expect(entry.creatorDid).toBe(claimPayload.seederDid);
+
+      // Replay must be rejected with 409
+      const replayCtx = createMockContext('POST', '/api/video/seeder/claim', claimPayload);
+      await handleVideoRoutes(replayCtx as any);
+      expect(replayCtx.getResult().statusCode).toBe(409);
     });
 
     it('should reject invalid claims with missing seederDid or insufficient bytes', async () => {

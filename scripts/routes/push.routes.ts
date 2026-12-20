@@ -11,10 +11,14 @@
 
 import http from 'node:http';
 import https from 'node:https';
+import net from 'node:net';
+import dns from 'node:dns/promises';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { BlindPushRelayServer } from '../../packages/messaging/dist/index.js';
+import type { AuthenticatedPrincipal } from '../../packages/identity/dist/index.js';
+import { isStrictAuthRequired, hasAuthCredentials, enforceActorOwnership, sendSecureJson } from './route-security.ts';
 
 export interface PushRouteContext {
   req: http.IncomingMessage;
@@ -22,6 +26,8 @@ export interface PushRouteContext {
   url: URL;
   blindPushRelay: BlindPushRelayServer;
   readBoundedBody: (req: http.IncomingMessage, res: http.ServerResponse, limit?: number) => Promise<{ body: string; ok: boolean }>;
+  resolvePrincipal?: (req: http.IncomingMessage, bodyObj?: Record<string, any>) => AuthenticatedPrincipal | null;
+  enforceAuth?: (req: http.IncomingMessage, res: http.ServerResponse, bodyObj?: Record<string, any>) => AuthenticatedPrincipal | null;
 }
 
 const DEFAULT_TOKEN_TTL_MS = 30 * 24 * 3600 * 1000;
@@ -350,21 +356,124 @@ export function emitSseWakeup(blindChannelId: string, did: string | undefined, d
   return delivered;
 }
 
+function isPrivateOrMetadataPushIp(ip: string, allowLoopback: boolean): boolean {
+  const clean = ip.replace(/^::ffff:/i, '').toLowerCase();
+  if (!clean) return true;
+  if (clean === '::1' || clean === '127.0.0.1' || clean.startsWith('127.')) {
+    return !allowLoopback;
+  }
+  if (
+    clean === '0.0.0.0' ||
+    clean === '::' ||
+    clean.startsWith('169.254.') ||
+    clean.startsWith('10.') ||
+    clean.startsWith('192.168.') ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(clean) ||
+    /^100\.(6[4-9]|[7-9]\d|1[0-1]\d|12[0-7])\./.test(clean) ||
+    clean.startsWith('fe80:') ||
+    clean.startsWith('fc') ||
+    clean.startsWith('fd')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+async function assertSafePushTargetUrl(
+  targetUrl: string,
+): Promise<{ safe: boolean; reason?: string; pinnedAddress?: string; pinnedFamily?: 4 | 6 }> {
+  let parsed: URL;
+  try {
+    parsed = new URL(targetUrl);
+  } catch {
+    return { safe: false, reason: 'Malformed push endpoint URL' };
+  }
+  const isProd = process.env.NODE_ENV === 'production';
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return { safe: false, reason: 'Push endpoint protocol must be http:// or https://' };
+  }
+  if (isProd && parsed.protocol !== 'https:') {
+    return { safe: false, reason: 'Production push endpoints require https://' };
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) {
+    return { safe: false, reason: 'Missing push endpoint hostname' };
+  }
+  const allowLoopback = !isProd && (host === 'localhost' || host === '127.0.0.1' || host === '::1');
+  if (
+    host === 'metadata.google.internal' ||
+    host === 'metadata' ||
+    host.endsWith('.internal') ||
+    host.endsWith('.local') ||
+    host.endsWith('.localhost')
+  ) {
+    if (!allowLoopback) {
+      return { safe: false, reason: 'Blocked internal/metadata push hostname' };
+    }
+  }
+  const ipVer = net.isIP(host);
+  if (ipVer) {
+    if (isPrivateOrMetadataPushIp(host, allowLoopback)) {
+      return { safe: false, reason: 'Blocked private or metadata push IP address' };
+    }
+    return { safe: true, pinnedAddress: host, pinnedFamily: ipVer as 4 | 6 };
+  }
+  if (host === 'localhost') {
+    return allowLoopback
+      ? { safe: true, pinnedAddress: '127.0.0.1', pinnedFamily: 4 }
+      : { safe: false, reason: 'Loopback push endpoint disallowed in production' };
+  }
+  try {
+    const resolved = await dns.lookup(host, { all: true });
+    if (!resolved || resolved.length === 0) {
+      return { safe: false, reason: 'Push endpoint DNS resolved no addresses' };
+    }
+    for (const entry of resolved) {
+      if (isPrivateOrMetadataPushIp(entry.address, !isProd)) {
+        return { safe: false, reason: 'Push endpoint DNS resolved to private or metadata IP' };
+      }
+    }
+    const first = resolved[0]!;
+    return {
+      safe: true,
+      pinnedAddress: first.address,
+      pinnedFamily: (first.family === 6 ? 6 : 4),
+    };
+  } catch {
+    // Allow mock transport tests only in Vitest/non-prod when no strict auth
+    if (isProd || isStrictAuthRequired()) {
+      return { safe: false, reason: 'Push endpoint DNS resolution failed' };
+    }
+    return { safe: true };
+  }
+}
+
 function httpPostSingleShot(
   targetUrl: string,
   headers: Record<string, string | number>,
   bodyData: string,
   timeoutMs = 5000,
+  pinned?: { address: string; family: 4 | 6 },
 ): Promise<{ ok: boolean; status?: number; retryAfterSec?: number; error?: string }> {
   return new Promise((resolve) => {
     try {
       const parsedUrl = new URL(targetUrl);
       const client = parsedUrl.protocol === 'https:' ? https : http;
-      const req = client.request(parsedUrl, {
+      const requestOpts: https.RequestOptions = {
         method: 'POST',
         headers,
         timeout: timeoutMs,
-      }, (res) => {
+      };
+      if (pinned?.address) {
+        requestOpts.lookup = (_hostname, _options, cb: any) => {
+          if (_options?.all) {
+            cb(null, [{ address: pinned.address, family: pinned.family }]);
+          } else {
+            cb(null, pinned.address, pinned.family);
+          }
+        };
+      }
+      const req = client.request(parsedUrl, requestOpts, (res) => {
         let resBody = '';
         res.on('data', chunk => { resBody += chunk; });
         res.on('end', () => {
@@ -394,9 +503,16 @@ async function postWithBoundedRetry(
   bodyData: string,
   timeoutMs = 5000,
 ): Promise<{ ok: boolean; status?: number; gone?: boolean; error?: string }> {
+  const ssrfCheck = await assertSafePushTargetUrl(targetUrl);
+  if (!ssrfCheck.safe) {
+    return { ok: false, status: 403, error: ssrfCheck.reason || 'Blocked unsafe push endpoint URL' };
+  }
+  const pinned = ssrfCheck.pinnedAddress
+    ? { address: ssrfCheck.pinnedAddress, family: ssrfCheck.pinnedFamily || 4 }
+    : undefined;
   let lastRes: { ok: boolean; status?: number; retryAfterSec?: number; error?: string } = { ok: false, error: 'Not attempted' };
   for (let attempt = 0; attempt <= PUSH_MAX_RETRIES; attempt++) {
-    lastRes = await httpPostSingleShot(targetUrl, buildHeaders(), bodyData, timeoutMs);
+    lastRes = await httpPostSingleShot(targetUrl, buildHeaders(), bodyData, timeoutMs, pinned);
     if (lastRes.ok) {
       return { ok: true, ...(lastRes.status !== undefined ? { status: lastRes.status } : {}) };
     }
@@ -702,6 +818,16 @@ export async function handlePushRoutes(ctx: PushRouteContext): Promise<boolean> 
       res.end(JSON.stringify({ ok: false, error: 'Missing blindChannelId or did query parameter' }));
       return true;
     }
+    if (did && (isStrictAuthRequired(req) || hasAuthCredentials(req)) && ctx.resolvePrincipal) {
+      const principal = ctx.resolvePrincipal(req);
+      if (!principal) {
+        sendSecureJson(res, 401, { ok: false, error: 'Unauthorized: Authentication required for DID push stream' }, req);
+        return true;
+      }
+      if (!enforceActorOwnership(res, principal, did, req)) {
+        return true;
+      }
+    }
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-cache, no-transform',
@@ -751,17 +877,40 @@ export async function handlePushRoutes(ctx: PushRouteContext): Promise<boolean> 
     return true;
   }
 
-  // Blind Push Gateway: Register Device
+  // Blind Push Gateway: Register Device (Authenticated & SSRF-Validated)
   if (url.pathname === '/api/push/register' && req.method === 'POST') {
     try {
       const { body: reqBody, ok: bodyOk } = await readBoundedBody(req, res);
       if (!bodyOk) return true;
       const parsed = reqBody ? JSON.parse(reqBody) : {};
+      let deviceDid = String(parsed.deviceDid || parsed.userDid || '').trim();
+      if (ctx.enforceAuth || ctx.resolvePrincipal) {
+        const principal = ctx.enforceAuth ? ctx.enforceAuth(req, res, parsed) : ctx.resolvePrincipal?.(req, parsed);
+        if (!principal) {
+          if (!res.writableEnded) {
+            sendSecureJson(res, 401, { ok: false, error: 'Unauthorized: Authentication required to register push endpoint' }, req);
+          }
+          return true;
+        }
+        if (!enforceActorOwnership(res, principal, deviceDid || undefined, req)) {
+          return true;
+        }
+        deviceDid = principal.did;
+      } else {
+        sendSecureJson(res, 401, { ok: false, error: 'Unauthorized: Authentication engine unavailable' }, req);
+        return true;
+      }
       const pushToken = String(parsed.pushToken || parsed.subscription?.endpoint || '').trim();
-      const deviceDid = String(parsed.deviceDid || parsed.userDid || 'did:sovra:anonymous');
+      if (/^https?:\/\//i.test(pushToken)) {
+        const urlCheck = await assertSafePushTargetUrl(pushToken);
+        if (!urlCheck.safe) {
+          sendSecureJson(res, 403, { ok: false, error: urlCheck.reason || 'Blocked unsafe push endpoint URL' }, req);
+          return true;
+        }
+      }
       const blindChannelId = String(
         parsed.blindChannelId ||
-        (deviceDid !== 'did:sovra:anonymous' ? crypto.createHash('sha256').update(deviceDid).digest('hex') : ''),
+        crypto.createHash('sha256').update(deviceDid).digest('hex'),
       );
       if (!parsed.deviceId || !pushToken || !blindChannelId) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
@@ -811,6 +960,19 @@ export async function handlePushRoutes(ctx: PushRouteContext): Promise<boolean> 
       const { body: reqBody, ok: bodyOk } = await readBoundedBody(req, res);
       if (!bodyOk) return true;
       const parsed = reqBody ? JSON.parse(reqBody) : {};
+      const claimedDid = parsed.userDid || parsed.deviceDid || parsed.did;
+      if ((isStrictAuthRequired(req) || hasAuthCredentials(req)) && (ctx.enforceAuth || ctx.resolvePrincipal)) {
+        const principal = ctx.enforceAuth ? ctx.enforceAuth(req, res, parsed) : ctx.resolvePrincipal?.(req, parsed);
+        if (!principal) {
+          if (!res.writableEnded) {
+            sendSecureJson(res, 401, { ok: false, error: 'Unauthorized: Authentication required to unregister push token' }, req);
+          }
+          return true;
+        }
+        if (!enforceActorOwnership(res, principal, claimedDid, req)) {
+          return true;
+        }
+      }
       if (parsed.deviceId) {
         blindPushRelay.unregisterDevice(String(parsed.deviceId));
         blindPushRelay.unregisterDevice(String(parsed.deviceId) + '_did');
@@ -834,13 +996,30 @@ export async function handlePushRoutes(ctx: PushRouteContext): Promise<boolean> 
       const { body: reqBody, ok: bodyOk } = await readBoundedBody(req, res);
       if (!bodyOk) return true;
       const parsed = reqBody ? JSON.parse(reqBody) : {};
-      const userDid = String(parsed.userDid || parsed.did || 'did:sovra:anonymous');
+      const claimedDid = parsed.userDid || parsed.did;
+      let authenticatedDid: string | undefined;
+      if ((isStrictAuthRequired(req) || hasAuthCredentials(req)) && (ctx.enforceAuth || ctx.resolvePrincipal)) {
+        const principal = ctx.enforceAuth ? ctx.enforceAuth(req, res, parsed) : ctx.resolvePrincipal?.(req, parsed);
+        if (!principal) {
+          if (!res.writableEnded) {
+            sendSecureJson(res, 401, { ok: false, error: 'Unauthorized: Authentication required to register native push token' }, req);
+          }
+          return true;
+        }
+        if (!enforceActorOwnership(res, principal, claimedDid, req)) {
+          return true;
+        }
+        authenticatedDid = principal.did;
+      }
+      const userDid = String(authenticatedDid || claimedDid || 'did:sovra:anonymous');
       const token = String(parsed.token || parsed.pushToken || '');
       const endpointUrl = parsed.endpointUrl ? String(parsed.endpointUrl).trim() : undefined;
-      if (endpointUrl && !endpointUrl.startsWith('http://') && !endpointUrl.startsWith('https://')) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: 'endpointUrl must use http:// or https://' }));
-        return true;
+      if (endpointUrl) {
+        const ssrfCheck = await assertSafePushTargetUrl(endpointUrl);
+        if (!ssrfCheck.safe) {
+          sendSecureJson(res, 400, { ok: false, error: ssrfCheck.reason || 'Unsafe push endpointUrl' }, req);
+          return true;
+        }
       }
       const allowed = ['unifiedpush', 'sse', 'ntfy', 'fcm', 'apns', 'webpush'] as const;
       const provider = allowed.includes(parsed.provider) ? parsed.provider : 'unifiedpush';
@@ -878,6 +1057,15 @@ export async function handlePushRoutes(ctx: PushRouteContext): Promise<boolean> 
       const { body: reqBody, ok: bodyOk } = await readBoundedBody(req, res);
       if (!bodyOk) return true;
       const parsed = reqBody ? JSON.parse(reqBody) : {};
+      if ((isStrictAuthRequired(req) || hasAuthCredentials(req)) && (ctx.enforceAuth || ctx.resolvePrincipal)) {
+        const principal = ctx.enforceAuth ? ctx.enforceAuth(req, res, parsed) : ctx.resolvePrincipal?.(req, parsed);
+        if (!principal) {
+          if (!res.writableEnded) {
+            sendSecureJson(res, 401, { ok: false, error: 'Unauthorized: Authentication required to dispatch native push wakeup' }, req);
+          }
+          return true;
+        }
+      }
       const userDid = String(parsed.recipientDid || parsed.userDid || '');
       const title = String(parsed.title || '📞 Sovra Incoming Call');
       const body = String(parsed.body || 'Encrypted sovereign call incoming...');
@@ -898,14 +1086,37 @@ export async function handlePushRoutes(ctx: PushRouteContext): Promise<boolean> 
     return true;
   }
 
-  // WebPush Subscription Hook (1-Click PWA Registration)
+  // WebPush Subscription Hook (1-Click PWA Registration - Authenticated & SSRF-Validated)
   if ((url.pathname === '/api/push/subscribe' || url.pathname === '/api/push/sub') && req.method === 'POST') {
     try {
       const { body: reqBody, ok: bodyOk } = await readBoundedBody(req, res);
       if (!bodyOk) return true;
       const parsed = reqBody ? JSON.parse(reqBody) : {};
-      const deviceDid = parsed.did || parsed.deviceDid || 'did:sovra:anonymous';
+      let deviceDid = String(parsed.did || parsed.deviceDid || '').trim();
+      if (ctx.enforceAuth || ctx.resolvePrincipal) {
+        const principal = ctx.enforceAuth ? ctx.enforceAuth(req, res, parsed) : ctx.resolvePrincipal?.(req, parsed);
+        if (!principal) {
+          if (!res.writableEnded) {
+            sendSecureJson(res, 401, { ok: false, error: 'Unauthorized: Authentication required for WebPush subscription' }, req);
+          }
+          return true;
+        }
+        if (!enforceActorOwnership(res, principal, deviceDid || undefined, req)) {
+          return true;
+        }
+        deviceDid = principal.did;
+      } else {
+        sendSecureJson(res, 401, { ok: false, error: 'Unauthorized: Authentication engine unavailable' }, req);
+        return true;
+      }
       const endpoint = parsed.endpoint || parsed.subscription?.endpoint || parsed.pushToken;
+      if (endpoint && /^https?:\/\//i.test(String(endpoint))) {
+        const urlCheck = await assertSafePushTargetUrl(String(endpoint));
+        if (!urlCheck.safe) {
+          sendSecureJson(res, 403, { ok: false, error: urlCheck.reason || 'Blocked unsafe push subscription endpoint' }, req);
+          return true;
+        }
+      }
       const blindChannelId = parsed.blindChannelId || crypto.createHash('sha256').update(String(deviceDid)).digest('hex');
       const deviceId = parsed.deviceId || ('web-' + crypto.createHash('sha256').update(String(endpoint || deviceDid)).digest('hex').slice(0, 12));
 
@@ -931,12 +1142,21 @@ export async function handlePushRoutes(ctx: PushRouteContext): Promise<boolean> 
     return true;
   }
 
-  // Blind Push Gateway: Dispatch Opaque Wakeup Ping
+  // Blind Push Gateway: Dispatch Opaque Wakeup Ping (Authenticated)
   if (url.pathname === '/api/push/dispatch' && req.method === 'POST') {
     try {
       const { body: reqBody, ok: bodyOk } = await readBoundedBody(req, res);
       if (!bodyOk) return true;
       const parsed = reqBody ? JSON.parse(reqBody) : {};
+      if (ctx.enforceAuth || ctx.resolvePrincipal) {
+        const principal = ctx.enforceAuth ? ctx.enforceAuth(req, res, parsed) : ctx.resolvePrincipal?.(req, parsed);
+        if (!principal) {
+          if (!res.writableEnded) {
+            sendSecureJson(res, 401, { ok: false, error: 'Unauthorized: Authentication required to dispatch push wakeup' }, req);
+          }
+          return true;
+        }
+      }
       if (!parsed.blindChannelId) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: 'Missing blindChannelId' }));

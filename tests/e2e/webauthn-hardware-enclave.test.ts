@@ -115,8 +115,9 @@ describe('E2E Native WebAuthn Fingerprint / Face ID Hardware Enclave Suite (Phas
     expect(verResult.ok).toBe(true);
     expect(verResult.credential?.counter).toBe(1);
 
-    // 6. Complete session issuance and verify DTO reflects hasWebAuthn = true
-    const sessionLogin = sovraDb.loginUser(handle, 'Mobile Biometric', '127.0.0.1', 'Android Chrome');
+    // 6. Complete session issuance using verified WebAuthn assertion (SEC-003 fail-closed)
+    expect(sovraDb.loginUser(handle, 'Mobile Biometric', '127.0.0.1', 'Android Chrome').ok).toBe(false);
+    const sessionLogin = sovraDb.loginUser(handle, 'Mobile Biometric', '127.0.0.1', 'Android Chrome', { webauthnVerified: verResult.ok });
     expect(sessionLogin.ok).toBe(true);
     expect(toPublicUserDTO(sessionLogin.user)?.hasWebAuthn).toBe(true);
 

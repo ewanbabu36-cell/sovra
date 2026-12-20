@@ -1,15 +1,34 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { sovraDb, type AutonomousAgentRecord } from '../database-engine.ts';
+import { sendSecureJson, handleSecureOptionsPreflight, enforceActorOwnership } from './route-security.ts';
+import type { AuthenticatedPrincipal } from '../../packages/identity/dist/index.js';
 
-function sendJson(res: http.ServerResponse, statusCode: number, data: any) {
-  res.writeHead(statusCode, {
-    'Content-Type': 'application/json',
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Sovra-DID, X-Sovra-Signature',
-  });
-  res.end(JSON.stringify(data));
+export interface AgentRouteContext {
+  resolvePrincipal?: (req: http.IncomingMessage, body?: Record<string, any>) => AuthenticatedPrincipal | null;
+  enforceAuth?: (req: http.IncomingMessage, res: http.ServerResponse, body?: Record<string, any>) => AuthenticatedPrincipal | null;
+}
+
+function resolveAgentBearerPrincipal(req: http.IncomingMessage, ctx?: AgentRouteContext, body?: Record<string, any>): AuthenticatedPrincipal | null {
+  if (ctx?.resolvePrincipal) {
+    const p = ctx.resolvePrincipal(req, body);
+    if (p?.did) return p;
+  }
+  const authHeader = String(req.headers.authorization || '').trim();
+  if (authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7).trim();
+    if (token) {
+      const user = sovraDb.findUserBySessionToken(token);
+      if (user) {
+        return { did: user.did, role: (user as any).role || 'USER', sessionId: 'bearer', authMethod: 'session' } as unknown as AuthenticatedPrincipal;
+      }
+    }
+  }
+  return null;
+}
+
+function sendJson(res: http.ServerResponse, statusCode: number, data: any, req?: http.IncomingMessage) {
+  sendSecureJson(res, statusCode, data, req);
 }
 
 function parseJsonBody(req: http.IncomingMessage, maxBytes = 2 * 1024 * 1024): Promise<any> {
@@ -44,7 +63,8 @@ function parseJsonBody(req: http.IncomingMessage, maxBytes = 2 * 1024 * 1024): P
 
 export async function handleAgentRoutes(
   req: http.IncomingMessage,
-  res: http.ServerResponse
+  res: http.ServerResponse,
+  ctx?: AgentRouteContext,
 ): Promise<boolean> {
   const url = req.url || '';
   const method = req.method || 'GET';
@@ -54,13 +74,7 @@ export async function handleAgentRoutes(
   }
 
   if (method === 'OPTIONS') {
-    res.writeHead(200, {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Sovra-DID, X-Sovra-Signature',
-    });
-    res.end();
-    return true;
+    return handleSecureOptionsPreflight(req, res);
   }
 
   // 1. GET /api/agents/list - Lists active agents
@@ -86,15 +100,19 @@ export async function handleAgentRoutes(
   if (method === 'POST' && url === '/api/agents/deploy') {
     try {
       const body = await parseJsonBody(req);
-      const ownerDid = body.ownerDid;
+      const principal = ctx?.enforceAuth
+        ? ctx.enforceAuth(req, res, body)
+        : resolveAgentBearerPrincipal(req, ctx, body);
+      if (!principal) {
+        if (!ctx?.enforceAuth) sendJson(res, 401, { ok: false, error: 'Unauthorized: Valid session authentication required' }, req);
+        return true;
+      }
+      const requestedOwnerDid = typeof body.ownerDid === 'string' ? body.ownerDid.trim() : '';
+      if (!enforceActorOwnership(res, principal, requestedOwnerDid, req)) return true;
+      const ownerDid = principal.did;
       const name = body.name || 'Sovereign Worker Agent';
       const role = body.role || 'FEED_CURATOR';
       const dailyBudget = Number(body.dailyBudgetSov || body.budgetDailySov || 5.0);
-
-      if (!ownerDid) {
-        sendJson(res, 400, { ok: false, error: 'ownerDid is required' });
-        return true;
-      }
 
       const agentId = `agent_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
       const subWallet = `sov1agent_${crypto.randomBytes(8).toString('hex')}`;
@@ -138,18 +156,30 @@ export async function handleAgentRoutes(
   if (method === 'POST' && url === '/api/agents/trigger-cycle') {
     try {
       const body = await parseJsonBody(req);
+      const principal = ctx?.enforceAuth
+        ? ctx.enforceAuth(req, res, body)
+        : resolveAgentBearerPrincipal(req, ctx, body);
+      if (!principal) {
+        if (!ctx?.enforceAuth) sendJson(res, 401, { ok: false, error: 'Unauthorized: Valid session authentication required' }, req);
+        return true;
+      }
       const agentId = body.agentId;
       const spentSov = Number(body.spentSov || 0.0);
       const action = body.action || body.triggerReason || 'EXECUTE_AUTONOMOUS_STEP';
 
       if (!agentId) {
-        sendJson(res, 400, { ok: false, error: 'agentId is required' });
+        sendJson(res, 400, { ok: false, error: 'agentId is required' }, req);
         return true;
       }
 
       const agent = sovraDb.getAutonomousAgentById(agentId);
       if (!agent) {
-        sendJson(res, 404, { ok: false, error: 'Agent not found' });
+        sendJson(res, 404, { ok: false, error: 'Agent not found' }, req);
+        return true;
+      }
+      const callerRole = String((principal as any).role || '').toUpperCase();
+      if (agent.ownerDid !== principal.did && callerRole !== 'ADMIN' && callerRole !== 'SUPER_ADMIN') {
+        sendJson(res, 403, { ok: false, error: 'Forbidden: Only agent owner may trigger execution cycle' }, req);
         return true;
       }
 

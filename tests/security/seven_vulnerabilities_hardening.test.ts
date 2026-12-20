@@ -114,12 +114,25 @@ describe('DEFENSIVE SECURITY: 7 High-Impact Vulnerability Hardening Verification
   // 2. BUG 2: DePIN Phantom Metering & Double-Entry Solvency
   // =========================================================================
   it('Bug 2 Fix: Rejects unbounded metering chunks & enforces client balance solvency', async () => {
+    const unauthStartReq = createMockReqRes('POST', '/api/depin/mesh/start', {
+      hotspotNodeDid: aliceDid,
+      clientPeerDid: bobDid,
+      ratePerMbSov: 0.1,
+    });
+    await handleDepinRoutes(unauthStartReq.req, unauthStartReq.res);
+    expect(unauthStartReq.getResponse().statusCode).toBe(401);
+
+    const aliceDepinCtx = {
+      resolvePrincipal: () => ({ did: aliceDid, role: 'USER' } as any),
+      enforceAuth: () => ({ did: aliceDid, role: 'USER' } as any),
+    };
+
     const startReq = createMockReqRes('POST', '/api/depin/mesh/start', {
       hotspotNodeDid: aliceDid,
       clientPeerDid: bobDid,
       ratePerMbSov: 0.1, // 0.1 SOV per MB
     });
-    await handleDepinRoutes(startReq.req, startReq.res);
+    await handleDepinRoutes(startReq.req, startReq.res, aliceDepinCtx);
     const startJson = startReq.getResponse().json();
     expect(startJson.ok).toBe(true);
     const sessionId = startJson.session.sessionId;
@@ -129,7 +142,7 @@ describe('DEFENSIVE SECURITY: 7 High-Impact Vulnerability Hardening Verification
       sessionId,
       bytesRelayed: 1024 * 1024 * 1024, // 1 GB (Limit is 500 MB)
     });
-    await handleDepinRoutes(giantMeterReq.req, giantMeterReq.res);
+    await handleDepinRoutes(giantMeterReq.req, giantMeterReq.res, aliceDepinCtx);
     expect(giantMeterReq.getResponse().statusCode).toBe(400);
 
     // Exploit attempt 2: Client peer has insufficient balance for requested metered bytes
@@ -142,7 +155,7 @@ describe('DEFENSIVE SECURITY: 7 High-Impact Vulnerability Hardening Verification
     const bobUser = sovraDb.findUserByDid(bobDid);
     if (bobUser) bobUser.balance_sov = 1.0;
 
-    await handleDepinRoutes(overdrawMeterReq.req, overdrawMeterReq.res);
+    await handleDepinRoutes(overdrawMeterReq.req, overdrawMeterReq.res, aliceDepinCtx);
     const overdrawResp = overdrawMeterReq.getResponse();
     expect(overdrawResp.statusCode).toBe(400);
     expect(overdrawResp.json().error).toMatch(/insufficient SOV balance/i);
@@ -155,24 +168,39 @@ describe('DEFENSIVE SECURITY: 7 High-Impact Vulnerability Hardening Verification
   // 3. BUG 3: Quadratic Escrow Authorization & Milestone Drain Defense
   // =========================================================================
   it('Bug 3 Fix: Blocks unauthorized quadratic pledges and non-creator milestone releases', async () => {
+    const unauthCreateReq = createMockReqRes('POST', '/api/studio/quadratic/create', {
+      creatorDid: aliceDid,
+      title: 'Unauthorized Campaign',
+      goalAmountSov: 200.0,
+    });
+    await handleQuadraticRoutes(unauthCreateReq.req, unauthCreateReq.res);
+    expect(unauthCreateReq.getResponse().statusCode).toBe(401);
+
+    const aliceCtx = {
+      resolvePrincipal: () => ({ did: aliceDid, role: 'USER' } as any),
+      enforceAuth: () => ({ did: aliceDid, role: 'USER' } as any),
+    };
+    const eveCtx = {
+      resolvePrincipal: () => ({ did: eveDid, role: 'USER' } as any),
+      enforceAuth: () => ({ did: eveDid, role: 'USER' } as any),
+    };
+
     const createReq = createMockReqRes('POST', '/api/studio/quadratic/create', {
       creatorDid: aliceDid,
       title: 'Decentralized Security Hardware',
       goalAmountSov: 200.0,
       milestones: [{ title: 'Milestone 1', targetAmountSov: 100.0 }],
     });
-    await handleQuadraticRoutes(createReq.req, createReq.res);
+    await handleQuadraticRoutes(createReq.req, createReq.res, aliceCtx);
     const campaignId = createReq.getResponse().json().campaign.id;
 
-    // Attacker Eve attempts to pledge funds from Alice's DID without authorization
+    // Attacker Eve attempts to pledge funds from Alice's DID (authenticated as Eve -> 403)
     const spoofedPledge = createMockReqRes('POST', '/api/studio/quadratic/pledge', {
       campaignId,
       backerDid: aliceDid, // Victim
       amountSov: 100.0,
-    }, {
-      'x-sovra-did': eveDid, // Attacker caller
     });
-    await handleQuadraticRoutes(spoofedPledge.req, spoofedPledge.res);
+    await handleQuadraticRoutes(spoofedPledge.req, spoofedPledge.res, eveCtx);
     expect(spoofedPledge.getResponse().statusCode).toBe(403);
     expect(spoofedPledge.getResponse().json().error).toMatch(/Forbidden/i);
 
@@ -181,22 +209,18 @@ describe('DEFENSIVE SECURITY: 7 High-Impact Vulnerability Hardening Verification
       campaignId,
       backerDid: aliceDid,
       amountSov: 100.0,
-    }, {
-      'x-sovra-did': aliceDid,
     });
-    await handleQuadraticRoutes(legitPledge.req, legitPledge.res);
+    await handleQuadraticRoutes(legitPledge.req, legitPledge.res, aliceCtx);
     expect(legitPledge.getResponse().statusCode).toBe(200);
 
     // Attacker Eve attempts to release Alice's milestone funds
     const unauthorizedRelease = createMockReqRes('POST', '/api/studio/quadratic/release-milestone', {
       campaignId,
       milestoneIndex: 0,
-    }, {
-      'x-sovra-did': eveDid,
     });
-    await handleQuadraticRoutes(unauthorizedRelease.req, unauthorizedRelease.res);
+    await handleQuadraticRoutes(unauthorizedRelease.req, unauthorizedRelease.res, eveCtx);
     expect(unauthorizedRelease.getResponse().statusCode).toBe(403);
-    expect(unauthorizedRelease.getResponse().json().error).toMatch(/Only the campaign creator can release milestones/i);
+    expect(unauthorizedRelease.getResponse().json().error).toMatch(/Only the campaign creator/i);
   });
 
   // =========================================================================
@@ -209,7 +233,10 @@ describe('DEFENSIVE SECURITY: 7 High-Impact Vulnerability Hardening Verification
       goalAmountSov: 100.0, // Max matching pool budget = 2 * 100 = 200 SOV
       milestones: [{ title: 'Release v1', targetAmountSov: 100.0 }],
     });
-    await handleQuadraticRoutes(createReq.req, createReq.res);
+    await handleQuadraticRoutes(createReq.req, createReq.res, {
+      resolvePrincipal: () => ({ did: bobDid, role: 'USER' } as any),
+      enforceAuth: () => ({ did: bobDid, role: 'USER' } as any),
+    });
     const camp = createReq.getResponse().json().campaign;
 
     // Pledge multiple small amounts: total quadratic value can grow, but match cannot exceed cap
@@ -264,11 +291,21 @@ describe('DEFENSIVE SECURITY: 7 High-Impact Vulnerability Hardening Verification
     expect(vchResult.ok).toBe(true);
     const voucherId = vchResult.voucher!.voucherId;
 
-    // Attacker Eve attempts to view Alice's offline vouchers via GET /api/wallet/offline/vouchers
-    const eveSniffReq = createMockReqRes('GET', `/api/wallet/offline/vouchers?did=${aliceDid}`, undefined, {
-      'x-sovra-did': eveDid, // Eve querying Alice's vouchers
+    // Unauthenticated header-only request must be rejected with 401
+    const unauthSniffReq = createMockReqRes('GET', `/api/wallet/offline/vouchers?did=${aliceDid}`, undefined, {
+      'x-sovra-did': eveDid,
     });
-    await handleOfflinePayRoutes(eveSniffReq.req, eveSniffReq.res);
+    await handleOfflinePayRoutes(unauthSniffReq.req, unauthSniffReq.res);
+    expect(unauthSniffReq.getResponse().statusCode).toBe(401);
+
+    // Authenticated attacker Eve attempts to view Alice's offline vouchers via GET /api/wallet/offline/vouchers
+    const eveSniffReq = createMockReqRes('GET', `/api/wallet/offline/vouchers?did=${aliceDid}`, undefined, {
+      'x-sovra-did': eveDid,
+    });
+    await handleOfflinePayRoutes(eveSniffReq.req, eveSniffReq.res, {
+      resolvePrincipal: () => ({ did: eveDid, role: 'USER' } as any),
+      enforceAuth: () => ({ did: eveDid, role: 'USER' } as any),
+    });
     expect(eveSniffReq.getResponse().statusCode).toBe(403);
     expect(eveSniffReq.getResponse().json().error).toMatch(/Forbidden/i);
 
@@ -276,10 +313,11 @@ describe('DEFENSIVE SECURITY: 7 High-Impact Vulnerability Hardening Verification
     const spoofClaimReq = createMockReqRes('POST', '/api/wallet/offline/claim-voucher', {
       voucherId,
       claimantDid: bobDid, // Claiming on behalf of Bob
-    }, {
-      'x-sovra-did': eveDid, // Authenticated as Eve
     });
-    await handleOfflinePayRoutes(spoofClaimReq.req, spoofClaimReq.res);
+    await handleOfflinePayRoutes(spoofClaimReq.req, spoofClaimReq.res, {
+      resolvePrincipal: () => ({ did: eveDid, role: 'USER' } as any),
+      enforceAuth: () => ({ did: eveDid, role: 'USER' } as any),
+    });
     expect(spoofClaimReq.getResponse().statusCode).toBe(403);
     expect(spoofClaimReq.getResponse().json().error).toMatch(/Forbidden/i);
   });

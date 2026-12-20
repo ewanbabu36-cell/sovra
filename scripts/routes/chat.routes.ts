@@ -13,6 +13,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { sovraDb, type ChatAttachmentRecord } from '../database-engine.ts';
 import { CID } from '../../packages/storage/dist/index.js';
+import { buildCorsHeaders, enforceActorOwnership, sendSecureJson } from './route-security.ts';
 import type { AuthenticatedPrincipal } from '../../packages/identity/dist/index.js';
 import type { BlindPushRelayServer } from '../../packages/messaging/dist/index.js';
 
@@ -251,7 +252,28 @@ export async function handleChatRoutes(ctx: ChatRouteContext): Promise<boolean> 
     const userDid = principal.did;
     try { sovraDb.purgeExpiredDisappearingMessages(); } catch (_) {}
     const since = Number(url.searchParams.get('since') || 0);
-    const targetThreadId = url.searchParams.get('threadId') || undefined;
+    const rawThreadId = url.searchParams.get('threadId');
+    let targetThreadId: string | undefined;
+    if (rawThreadId !== null) {
+      if (/%25/i.test(rawThreadId) || /%3A/i.test(rawThreadId)) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Double-encoded threadId parameter rejected' }));
+        return true;
+      }
+      targetThreadId = rawThreadId.trim() || undefined;
+      if (targetThreadId && !targetThreadId.startsWith('channel:')) {
+        const secondDidIdx = targetThreadId.indexOf('_did:');
+        if (secondDidIdx > 0) {
+          const pA = targetThreadId.slice(0, secondDidIdx);
+          const pB = targetThreadId.slice(secondDidIdx + 1);
+          if (pA !== userDid && pB !== userDid) {
+            res.writeHead(403, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: 'Forbidden: Not a participant of target thread' }));
+            return true;
+          }
+        }
+      }
+    }
     let messages = sovraDb.getState().chatMessages;
     if (since > 0) {
       messages = messages.filter(m => (m.timestamp || 0) > since);
@@ -306,9 +328,12 @@ export async function handleChatRoutes(ctx: ChatRouteContext): Promise<boolean> 
     if (!ok) return true;
     try {
       const parsed = JSON.parse(body || '{}');
+      const principal = enforceAuth(req, res, parsed);
+      if (!principal) return true;
+      if (!enforceActorOwnership(res, principal, parsed.creatorDid, req)) return true;
       const name = String(parsed.name || '').trim();
       const topic = String(parsed.topic || '').trim();
-      const creatorDid = parsed.creatorDid || 'did:key:z6MksLocalUser';
+      const creatorDid = principal.did;
       const channelId = `channel:${name.toLowerCase().replace(/[^a-z0-9_-]/g, '_')}_${Date.now().toString(36)}`;
       const channel = {
         id: channelId,
@@ -562,6 +587,13 @@ export async function handleChatRoutes(ctx: ChatRouteContext): Promise<boolean> 
         } : undefined,
       });
 
+      try {
+        const store = sovraDb.getSovraStore();
+        if (store.isPostgresEnabled()) {
+          await store.saveDirectMessageAtomic(record);
+        }
+      } catch {}
+
       if (record && record.recipientDid && !record.recipientDid.startsWith('channel:')) {
         const senderUser = sovraDb.findUserByDid(principal.did);
         const sName = record.senderName || senderUser?.displayName || senderUser?.handle || 'Peer';
@@ -797,7 +829,7 @@ export async function handleChatRoutes(ctx: ChatRouteContext): Promise<boolean> 
 
     res.writeHead(200, {
       'Content-Type': 'application/json',
-      'Access-Control-Allow-Origin': '*',
+      ...buildCorsHeaders(req, 'GET, OPTIONS'),
     });
     res.end(JSON.stringify({
       ok: true,
@@ -1080,7 +1112,30 @@ export async function handleChatRoutes(ctx: ChatRouteContext): Promise<boolean> 
       if (!principal) return true;
 
       const messageId = String(parsed.messageId || parsed.id || '');
-      const threadId = String(parsed.threadId || '');
+      const rawThreadId = String(parsed.threadId || '');
+      if (/%25/i.test(rawThreadId)) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Double-encoded threadId rejected' }));
+        return true;
+      }
+      let threadId = rawThreadId;
+      try {
+        if (rawThreadId.includes('%')) threadId = decodeURIComponent(rawThreadId);
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Malformed threadId encoding' }));
+        return true;
+      }
+      const secondDidIdx = threadId.indexOf('_did:');
+      if (secondDidIdx > 0 && !threadId.startsWith('channel:')) {
+        const pA = threadId.slice(0, secondDidIdx);
+        const pB = threadId.slice(secondDidIdx + 1);
+        if (pA !== principal.did && pB !== principal.did) {
+          res.writeHead(403, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: 'Forbidden: Not a participant of target thread' }));
+          return true;
+        }
+      }
       const recipientDid = String(parsed.recipientDid || '');
 
       const result = sovraDb.pinChatMessage(threadId, messageId, principal.did);
@@ -1267,12 +1322,10 @@ export async function handleChatRoutes(ctx: ChatRouteContext): Promise<boolean> 
     }
     if (!principal && req.headers['x-sovra-session-token']) {
       const qToken = (req.headers['x-sovra-session-token'] as string).trim();
-      if (qToken && (qToken.startsWith('stk_guest_') || qToken.startsWith('mesh_token_') || qToken.startsWith('stk_'))) {
+      if (qToken) {
         const u = sovraDb.findUserBySessionToken(qToken);
         if (u) {
           principal = { did: u.did, sessionId: qToken, role: (u.role === 'SUPER_ADMIN' || u.role === 'ADMIN') ? u.role : 'USER', authenticationMethod: 'BEARER_TOKEN' } as any;
-        } else if (qToken.startsWith('stk_guest_') || qToken.startsWith('mesh_token_')) {
-          principal = { did: 'did:sovra:guest_' + qToken.slice(-8), sessionId: qToken, role: 'USER', authenticationMethod: 'BEARER_TOKEN' } as any;
         }
       }
     }
@@ -1290,16 +1343,15 @@ export async function handleChatRoutes(ctx: ChatRouteContext): Promise<boolean> 
     );
     const matchingMsg = matchingMessages[matchingMessages.length - 1];
 
+    const isAdminPrincipal = principal.role === 'SUPER_ADMIN' || principal.role === 'ADMIN';
     if (matchingMessages.length > 0) {
       const isParticipant =
-        principal.role === 'SUPER_ADMIN' ||
-        principal.role === 'ADMIN' ||
+        isAdminPrincipal ||
         matchingMessages.some(m =>
           principal.did === m.senderDid ||
           principal.did === m.recipientDid ||
           m.recipientDid === 'self' ||
-          m.recipientDid.startsWith('channel:') ||
-          principal.did.startsWith('did:sovra:guest_')
+          m.recipientDid.startsWith('channel:')
         );
 
       if (!isParticipant) {
@@ -1334,6 +1386,12 @@ export async function handleChatRoutes(ctx: ChatRouteContext): Promise<boolean> 
     if (!targetFile || !fs.existsSync(targetFile)) {
       res.writeHead(404, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: false, error: 'Attachment file not found' }));
+      return true;
+    }
+
+    if (matchingMessages.length === 0 && !isAdminPrincipal) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: 'Forbidden: Attachment ownership cannot be verified' }));
       return true;
     }
 
@@ -1373,12 +1431,21 @@ export async function handleChatRoutes(ctx: ChatRouteContext): Promise<boolean> 
     }
 
     const forceDownload = url.searchParams.get('download') === '1';
-    const isPreviewable = !forceDownload && (
+    const isUnsafeInlineMime =
+      mimeType === 'image/svg+xml' ||
+      mimeType === 'text/html' ||
+      mimeType === 'application/xhtml+xml' ||
+      mimeType === 'application/xml' ||
+      mimeType === 'text/xml' ||
+      mimeType.includes('javascript') ||
+      mimeType.includes('ecmascript') ||
+      mimeType.startsWith('text/csv');
+    const isPreviewable = !forceDownload && !isUnsafeInlineMime && (
       mimeType.startsWith('image/') ||
       mimeType.startsWith('video/') ||
       mimeType.startsWith('audio/') ||
       mimeType === 'application/pdf' ||
-      mimeType.startsWith('text/')
+      mimeType.startsWith('text/plain')
     );
     const dispositionType = isPreviewable ? 'inline' : 'attachment';
     const safeHeaderFilename = filename.replace(/["\r\n]/g, '_');
@@ -1395,7 +1462,7 @@ export async function handleChatRoutes(ctx: ChatRouteContext): Promise<boolean> 
       if (start >= fileSize || end >= fileSize || start > end) {
         res.writeHead(416, {
           'Content-Range': `bytes */${fileSize}`,
-          'Access-Control-Allow-Origin': '*',
+          ...buildCorsHeaders(req, 'GET, OPTIONS'),
         });
         res.end();
         return true;
@@ -1407,9 +1474,10 @@ export async function handleChatRoutes(ctx: ChatRouteContext): Promise<boolean> 
         'Accept-Ranges': 'bytes',
         'Content-Length': chunkSize,
         'Content-Type': mimeType,
+        'X-Content-Type-Options': 'nosniff',
         'Content-Disposition': `${dispositionType}; filename="${safeHeaderFilename}"`,
         'Cache-Control': 'private, max-age=86400',
-        'Access-Control-Allow-Origin': '*',
+        ...buildCorsHeaders(req, 'GET, OPTIONS'),
         'ETag': `"${cidOrId}"`,
       });
       fs.createReadStream(targetFile, { start, end }).pipe(res);
@@ -1418,9 +1486,10 @@ export async function handleChatRoutes(ctx: ChatRouteContext): Promise<boolean> 
         'Content-Length': fileSize,
         'Accept-Ranges': 'bytes',
         'Content-Type': mimeType,
+        'X-Content-Type-Options': 'nosniff',
         'Content-Disposition': `${dispositionType}; filename="${safeHeaderFilename}"`,
         'Cache-Control': 'private, max-age=86400',
-        'Access-Control-Allow-Origin': '*',
+        ...buildCorsHeaders(req, 'GET, OPTIONS'),
         'ETag': `"${cidOrId}"`,
       });
       fs.createReadStream(targetFile).pipe(res);
@@ -1483,12 +1552,15 @@ export async function handleChatRoutes(ctx: ChatRouteContext): Promise<boolean> 
   // 11. Pull Pending Encrypted Mailbox Messages
   if (url.pathname === '/api/mailbox/pull' && req.method === 'GET') {
     const principal = resolvePrincipal(req);
-    const userDid = principal?.did || url.searchParams.get('userDid') || url.searchParams.get('recipientDid') || '';
-    if (!userDid) {
-      res.writeHead(401, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: false, error: 'Unauthorized: Authentication or userDid required' }));
+    const claimedDid = url.searchParams.get('userDid') || url.searchParams.get('recipientDid') || '';
+    if (!principal) {
+      sendSecureJson(res, 401, { ok: false, error: 'Unauthorized: Authentication required to pull mailbox messages' }, req);
       return true;
     }
+    if (!enforceActorOwnership(res, principal, claimedDid, req)) {
+      return true;
+    }
+    const userDid = principal.did;
 
     const blindChannel = url.searchParams.get('channel') || undefined;
     const messages = sovraDb.pullMailboxMessages(userDid, blindChannel);
@@ -1505,12 +1577,15 @@ export async function handleChatRoutes(ctx: ChatRouteContext): Promise<boolean> 
     try {
       const parsed = JSON.parse(body);
       const principal = resolvePrincipal(req, parsed);
-      const userDid = principal?.did || String(parsed.userDid || parsed.recipientDid || '');
-      if (!userDid) {
-        res.writeHead(401, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: 'Unauthorized: Authentication or userDid required' }));
+      const claimedDid = String(parsed.userDid || parsed.recipientDid || '');
+      if (!principal) {
+        sendSecureJson(res, 401, { ok: false, error: 'Unauthorized: Authentication required to acknowledge mailbox messages' }, req);
         return true;
       }
+      if (!enforceActorOwnership(res, principal, claimedDid, req)) {
+        return true;
+      }
+      const userDid = principal.did;
 
       const messageIds: string[] = Array.isArray(parsed.messageIds)
         ? parsed.messageIds

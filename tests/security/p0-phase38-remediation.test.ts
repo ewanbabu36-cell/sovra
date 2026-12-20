@@ -53,7 +53,11 @@ describe('SOVRA Phase 38: P0 Critical Functionality Remediation Verification', (
       expect(data.message).toContain('FROZEN');
 
       // Verify switch state via GET endpoint
-      const listRes = await fetch(`${BASE_URL}/api/admin/nuclear/switches`);
+      const listRes = await fetch(`${BASE_URL}/api/admin/nuclear/switches`, {
+        headers: {
+          'Authorization': `Bearer ${adminSessionToken}`
+        }
+      });
       const listData = await listRes.json();
       expect(listData.ok).toBe(true);
       const target = listData.switches.find((s: any) => s.switchId === switchId);
@@ -153,7 +157,11 @@ describe('SOVRA Phase 38: P0 Critical Functionality Remediation Verification', (
     });
 
     it('should list created snapshots in Chronos registry', async () => {
-      const res = await fetch(`${BASE_URL}/api/admin/chronos/snapshots`);
+      const res = await fetch(`${BASE_URL}/api/admin/chronos/snapshots`, {
+        headers: {
+          'Authorization': `Bearer ${adminSessionToken}`
+        }
+      });
       const data = await res.json();
       expect(res.status).toBe(200);
       expect(data.ok).toBe(true);

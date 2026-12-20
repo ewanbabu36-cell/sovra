@@ -7,6 +7,8 @@
  */
 
 import http from 'node:http';
+import { logRouteError } from './observability.ts';
+import { sanitizeErrorMessage } from './route-security.ts';
 import type { CID } from 'multiformats/cid';
 import type { AuthenticatedPrincipal } from '../../packages/identity/dist/index.js';
 import { executeStorageRentBurnSink } from './economy.routes.ts';
@@ -83,9 +85,9 @@ export async function handleStorageRoutes(ctx: StorageRouteContext): Promise<boo
         res.end(JSON.stringify({ ok: false, error: pubRes.error.message }));
       }
     } catch (e) {
-      console.error('[STORAGE PUBLISH ERROR]', e);
+      logRouteError('STORAGE_PUBLISH', e);
       res.writeHead(500, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: false, error: String(e) }));
+      res.end(JSON.stringify({ ok: false, error: sanitizeErrorMessage(e) }));
     }
     return true;
   }

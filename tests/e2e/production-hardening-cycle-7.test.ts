@@ -11,12 +11,15 @@ import { loadServerContent } from '../helpers/test-source-loader.ts';
  * 5. Full end-to-end lifecycle lock from broadcast creation to viewer downlink to teardown.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest';
 import {
   SovraLocalDatabase,
   type CachedLiveStream,
 } from '../../apps/sovra-mobile/src/services/local-database.js';
 import {
+  registerUserProfile,
+  setActiveSession,
+  API_BASE_URL,
   startLiveStream,
   fetchLiveStreams,
   endLiveStream,
@@ -29,9 +32,34 @@ import {
 
 describe('Production Hardening Cycle 7 Verification Suite', () => {
   let db: SovraLocalDatabase;
+  let cycle7Token = '';
+  let cycle7Did = '';
+
+  beforeAll(async () => {
+    const reg = await registerUserProfile({
+      handle: `cycle7_streamer_${Date.now()}`,
+      displayName: 'Cycle 7 Streamer',
+    });
+    cycle7Token = reg.sessionToken || '';
+    cycle7Did = reg.user?.did || '';
+    if (cycle7Token) {
+      setActiveSession(cycle7Token, cycle7Did);
+      await fetch(`${API_BASE_URL}/api/wallet/faucet/claim`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${cycle7Token}`,
+        },
+        body: JSON.stringify({ amount: 50 }),
+      });
+    }
+  });
 
   beforeEach(() => {
     db = SovraLocalDatabase.getInstance();
+    if (cycle7Token && cycle7Did) {
+      setActiveSession(cycle7Token, cycle7Did);
+    }
   });
 
   afterEach(async () => {

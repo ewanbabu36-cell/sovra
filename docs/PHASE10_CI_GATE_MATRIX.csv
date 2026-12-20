@@ -1,0 +1,15 @@
+gate_id,workflow,job_or_step,command_or_action,local_status,ci_status_note
+CI-01,ci.yml,Secret Scan (Gitleaks Worktree),gitleaks detect --source . --no-git --config .gitleaks.toml,PASS (run locally),Reproducible on ubuntu-latest
+CI-02,ci.yml,Validate OpenAPI & Zero Duplicate Security Keys,node scripts/generate-openapi.ts + case-insensitive scheme check,PASS (ConvertFrom-Json + Phase-C gate),Enforced on every PR
+CI-03,ci.yml,Production Dependencies Audit,pnpm audit --prod --audit-level=high,PASS (verified & re-verified at Step 10),Requires registry access on runner
+CI-04,ci.yml,Typecheck Workspaces & Root Solution,pnpm run typecheck && npx tsc --noEmit,PASS (re-verified post-final edit),Deterministic TS gate
+CI-05,ci.yml,ESLint Code Quality & Security,pnpm run lint,PASS (0 errors),Deterministic lint gate
+CI-06,ci.yml,Go L1 Consensus Vet & Test Suite,cd chain && go vet ./... && go test -count=1 ./...,PASS (15/15 packages),Cross-platform Go gate
+CI-07,ci.yml,Unit Security & Integration Suite,pnpm run test,PASS (re-verified at Step 10),Isolated ephemeral dev-server lifecycle
+CI-08,ci.yml,Production Bundles & Zero Sourcemaps,pnpm run build && pnpm run test:prod-build && pnpm run build:mobile,PASS (0 .map files),SHA-256 checksums recorded
+CI-09,ci.yml,Playwright Strict-CSP Browser E2E,pnpm exec playwright test,PASS (re-verified at Step 10),Headless Chromium matrix
+CI-10,ci.yml,infra-pg-redis-tls (Linux PG16 TLS + Redis7 TLS),node scripts/infra/verify-live-pg-redis-tls.ts,PASS (11/11 in WSL2),BLOCKED on remote GitHub runner execution
+CI-11,ci.yml,l1-pkcs11-softhsm2 (Linux CGo PKCS#11),bash scripts/infra/test-softhsm2-pkcs11.sh,BLOCKED locally (no Linux gcc/SoftHSM2),Automated for ubuntu-latest
+CI-12,production-release.yml,Immutable Docker Build & Trivy Scan,docker build -t sovra/network-node:<sha> + trivy-action,BLOCKED locally (no docker/trivy),Mutable :latest tag removed
+CI-13,mobile-release.yml,Android Unit & KVM Instrumentation,./gradlew testDebugUnitTest + connectedDebugAndroidTest,Unit PASS / Device BLOCKED,Runs unit + KVM emulator when available
+CI-14,mobile-release.yml,iOS Swift Parity & EAS Build Check,macos-latest swiftc & eas config validation,BLOCKED locally (no macOS/Xcode),Requires macOS runner + Apple secrets

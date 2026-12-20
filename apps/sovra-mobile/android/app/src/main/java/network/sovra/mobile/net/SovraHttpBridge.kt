@@ -7,6 +7,12 @@ import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.SslErrorHandler
 import android.webkit.WebView
+import network.sovra.mobile.BuildConfig
+import okhttp3.CertificatePinner
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -21,6 +27,7 @@ import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
@@ -43,6 +50,59 @@ class SovraHttpBridge(
 
     companion object {
         private val pinnedSpkiByHost = ConcurrentHashMap<String, MutableSet<String>>()
+        @Volatile
+        private var defaultPinsLoaded = false
+
+        fun initDefaultProductionPins() {
+            if (defaultPinsLoaded) return
+            defaultPinsLoaded = true
+            val raw = BuildConfig.SOVRA_TLS_SPKI_PINS.trim()
+            if (raw.isEmpty()) return
+            for (entry in raw.split('|')) {
+                val eqIdx = entry.indexOf('=')
+                if (eqIdx <= 0) continue
+                val host = entry.substring(0, eqIdx).trim()
+                val pins = entry.substring(eqIdx + 1).trim()
+                if (host.isNotEmpty() && pins.isNotEmpty()) {
+                    registerHostPin(host, pins)
+                }
+            }
+        }
+
+        private fun toBase64SpkiPin(token: String): String? {
+            val clean = token.trim()
+            if (clean.isEmpty()) return null
+            if (clean.matches(Regex("^[0-9a-fA-F]{64}$"))) {
+                val bytes = ByteArray(32) { idx ->
+                    clean.substring(idx * 2, idx * 2 + 2).toInt(16).toByte()
+                }
+                return Base64.encodeToString(bytes, Base64.NO_WRAP)
+            }
+            return try {
+                val decoded = Base64.decode(clean, Base64.DEFAULT)
+                if (decoded.size == 32) clean else null
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        fun buildOkHttpCertificatePinner(): CertificatePinner {
+            initDefaultProductionPins()
+            val builder = CertificatePinner.Builder()
+            for ((host, pins) in pinnedSpkiByHost) {
+                if (host.endsWith(".onion", ignoreCase = true) || isIpLiteral(host)) continue
+                for (pin in pins) {
+                    val b64 = toBase64SpkiPin(pin) ?: continue
+                    builder.add(host, "sha256/$b64")
+                }
+            }
+            return builder.build()
+        }
+
+        private fun isIpLiteral(host: String): Boolean {
+            val clean = host.trim('[', ']')
+            return clean.matches(Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")) || clean.contains(':')
+        }
 
         fun normalizePinTokens(rawPin: String?): Set<String> {
             if (rawPin.isNullOrBlank()) return emptySet()
@@ -69,6 +129,7 @@ class SovraHttpBridge(
         }
 
         fun getPinsForHost(host: String): Set<String> {
+            initDefaultProductionPins()
             return pinnedSpkiByHost[host.lowercase()] ?: emptySet()
         }
 
@@ -152,8 +213,13 @@ class SovraHttpBridge(
         }
     }
 
+    init {
+        initDefaultProductionPins()
+    }
+
     @JavascriptInterface
     fun registerSpkiPin(hostOrUrl: String, spkiPin: String) {
+        initDefaultProductionPins()
         registerHostPin(hostOrUrl, spkiPin)
     }
 
@@ -192,93 +258,139 @@ class SovraHttpBridge(
                 }
 
                 val effectiveTimeout = timeoutMs.coerceIn(1000, 120_000)
-                conn = if (socksAddr != null) {
-                    parsedUrl.openConnection(Proxy(Proxy.Type.SOCKS, socksAddr)) as HttpURLConnection
-                } else {
-                    parsedUrl.openConnection() as HttpURLConnection
-                }
-
                 val inlinePins = normalizePinTokens(spkiPin)
                 if (inlinePins.isNotEmpty()) {
                     registerHostPin(parsedUrl.host, spkiPin)
                 }
                 val expectedPins = if (inlinePins.isNotEmpty()) inlinePins else getPinsForHost(parsedUrl.host)
-
-                if (conn is HttpsURLConnection && expectedPins.isNotEmpty()) {
-                    val pinnedTrustManager = object : X509TrustManager {
-                        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
-                        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
-                            if (chain.isNullOrEmpty()) {
-                                throw CertificateException("Empty TLS certificate chain")
-                            }
-                            val matched = chain.any { cert -> verifyX509MatchesPins(cert, expectedPins) }
-                            if (!matched) {
-                                throw CertificateException("TLS SPKI SHA-256 pin mismatch for ${parsedUrl.host}")
-                            }
-                        }
-
-                        override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
-                    }
-                    val sslCtx = SSLContext.getInstance("TLS")
-                    sslCtx.init(null, arrayOf<TrustManager>(pinnedTrustManager), SecureRandom())
-                    conn.sslSocketFactory = sslCtx.socketFactory
-                    // Self-signed volunteer IPs/onion services authenticate via SPKI key hash rather than CA/DNS hostname
-                    conn.hostnameVerifier = HostnameVerifier { _, session ->
-                        val certs = session.peerCertificates
-                        certs.any { cert -> cert is X509Certificate && verifyX509MatchesPins(cert, expectedPins) }
-                    }
-                }
-
-                conn.connectTimeout = effectiveTimeout
-                conn.readTimeout = effectiveTimeout
-                conn.instanceFollowRedirects = true
                 val upperMethod = method.ifBlank { "GET" }.uppercase()
-                conn.requestMethod = upperMethod
 
-                if (headersJson.isNotBlank()) {
-                    val hdrs = JSONObject(headersJson)
-                    val keys = hdrs.keys()
-                    while (keys.hasNext()) {
-                        val k = keys.next()
-                        conn.setRequestProperty(k, hdrs.optString(k, ""))
+                // Prefer OkHttpClient + okhttp3.CertificatePinner for standard CA-verified HTTPS domains
+                if (proto == "https" && inlinePins.isEmpty() && !isIpLiteral(parsedUrl.host) && !isOnion) {
+                    val okBuilder = OkHttpClient.Builder()
+                        .connectTimeout(effectiveTimeout.toLong(), TimeUnit.MILLISECONDS)
+                        .readTimeout(effectiveTimeout.toLong(), TimeUnit.MILLISECONDS)
+                        .writeTimeout(effectiveTimeout.toLong(), TimeUnit.MILLISECONDS)
+                        .certificatePinner(buildOkHttpCertificatePinner())
+                        .followRedirects(expectedPins.isEmpty())
+                        .followSslRedirects(false)
+                    if (socksAddr != null) {
+                        okBuilder.proxy(Proxy(Proxy.Type.SOCKS, socksAddr))
                     }
-                }
-
-                if (bodyStr.isNotEmpty() && (upperMethod == "POST" || upperMethod == "PUT" || upperMethod == "PATCH" || upperMethod == "DELETE")) {
-                    conn.doOutput = true
-                    conn.outputStream.use { os ->
-                        os.write(bodyStr.toByteArray(Charsets.UTF_8))
-                    }
-                }
-
-                val status = conn.responseCode
-                val stream = if (status >= 400) conn.errorStream else conn.inputStream
-                val bodyBytes = if (stream != null) {
-                    val buf = ByteArray(8192)
-                    val out = ByteArrayOutputStream()
-                    stream.use { s ->
-                        while (true) {
-                            val n = s.read(buf)
-                            if (n < 0) break
-                            out.write(buf, 0, n)
+                    val reqBuilder = Request.Builder().url(fullUrl)
+                    var contentTypeHeader: String? = null
+                    if (headersJson.isNotBlank()) {
+                        val hdrs = JSONObject(headersJson)
+                        val keys = hdrs.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            val v = hdrs.optString(k, "")
+                            if (k.equals("content-type", ignoreCase = true)) {
+                                contentTypeHeader = v
+                            }
+                            reqBuilder.header(k, v)
                         }
                     }
-                    out.toByteArray()
-                } else {
-                    ByteArray(0)
-                }
-
-                val respHeaders = JSONObject()
-                for ((k, values) in conn.headerFields) {
-                    if (k != null && !values.isNullOrEmpty()) {
-                        respHeaders.put(k.lowercase(), values.joinToString(", "))
+                    if (upperMethod == "POST" || upperMethod == "PUT" || upperMethod == "PATCH" || upperMethod == "DELETE") {
+                        val mediaType = (contentTypeHeader ?: "application/json; charset=utf-8").toMediaTypeOrNull()
+                        reqBuilder.method(upperMethod, bodyStr.toByteArray(Charsets.UTF_8).toRequestBody(mediaType))
+                    } else if (upperMethod != "GET") {
+                        reqBuilder.method(upperMethod, null)
                     }
-                }
+                    okBuilder.build().newCall(reqBuilder.build()).execute().use { okResp ->
+                        val bodyBytes = okResp.body?.bytes() ?: ByteArray(0)
+                        val respHeaders = JSONObject()
+                        for (name in okResp.headers.names()) {
+                            respHeaders.put(name.lowercase(), okResp.headers(name).joinToString(", "))
+                        }
+                        responseJson.put("status", okResp.code)
+                        responseJson.put("headers", respHeaders)
+                        responseJson.put("bodyBase64", Base64.encodeToString(bodyBytes, Base64.NO_WRAP))
+                        responseJson.put("body", String(bodyBytes, Charsets.UTF_8))
+                    }
+                } else {
+                    conn = if (socksAddr != null) {
+                        parsedUrl.openConnection(Proxy(Proxy.Type.SOCKS, socksAddr)) as HttpURLConnection
+                    } else {
+                        parsedUrl.openConnection() as HttpURLConnection
+                    }
 
-                responseJson.put("status", status)
-                responseJson.put("headers", respHeaders)
-                responseJson.put("bodyBase64", Base64.encodeToString(bodyBytes, Base64.NO_WRAP))
-                responseJson.put("body", String(bodyBytes, Charsets.UTF_8))
+                    if (conn is HttpsURLConnection && expectedPins.isNotEmpty()) {
+                        val pinnedTrustManager = object : X509TrustManager {
+                            override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+                            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+                                if (chain.isNullOrEmpty()) {
+                                    throw CertificateException("Empty TLS certificate chain")
+                                }
+                                val matched = chain.any { cert -> verifyX509MatchesPins(cert, expectedPins) }
+                                if (!matched) {
+                                    throw CertificateException("TLS SPKI SHA-256 pin mismatch for ${parsedUrl.host}")
+                                }
+                            }
+
+                            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+                        }
+                        val sslCtx = SSLContext.getInstance("TLS")
+                        sslCtx.init(null, arrayOf<TrustManager>(pinnedTrustManager), SecureRandom())
+                        conn.sslSocketFactory = sslCtx.socketFactory
+                        // Self-signed volunteer IPs/onion services authenticate via SPKI key hash rather than CA/DNS hostname
+                        conn.hostnameVerifier = HostnameVerifier { _, session ->
+                            val certs = session.peerCertificates
+                            certs.any { cert -> cert is X509Certificate && verifyX509MatchesPins(cert, expectedPins) }
+                        }
+                    }
+
+                    conn.connectTimeout = effectiveTimeout
+                    conn.readTimeout = effectiveTimeout
+                    // Disable auto-redirects on SPKI-pinned requests to prevent cross-host/downgrade pin bypass
+                    conn.instanceFollowRedirects = expectedPins.isEmpty()
+                    conn.requestMethod = upperMethod
+
+                    if (headersJson.isNotBlank()) {
+                        val hdrs = JSONObject(headersJson)
+                        val keys = hdrs.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            conn.setRequestProperty(k, hdrs.optString(k, ""))
+                        }
+                    }
+
+                    if (bodyStr.isNotEmpty() && (upperMethod == "POST" || upperMethod == "PUT" || upperMethod == "PATCH" || upperMethod == "DELETE")) {
+                        conn.doOutput = true
+                        conn.outputStream.use { os ->
+                            os.write(bodyStr.toByteArray(Charsets.UTF_8))
+                        }
+                    }
+
+                    val status = conn.responseCode
+                    val stream = if (status >= 400) conn.errorStream else conn.inputStream
+                    val bodyBytes = if (stream != null) {
+                        val buf = ByteArray(8192)
+                        val out = ByteArrayOutputStream()
+                        stream.use { s ->
+                            while (true) {
+                                val n = s.read(buf)
+                                if (n < 0) break
+                                out.write(buf, 0, n)
+                            }
+                        }
+                        out.toByteArray()
+                    } else {
+                        ByteArray(0)
+                    }
+
+                    val respHeaders = JSONObject()
+                    for ((k, values) in conn.headerFields) {
+                        if (k != null && !values.isNullOrEmpty()) {
+                            respHeaders.put(k.lowercase(), values.joinToString(", "))
+                        }
+                    }
+
+                    responseJson.put("status", status)
+                    responseJson.put("headers", respHeaders)
+                    responseJson.put("bodyBase64", Base64.encodeToString(bodyBytes, Base64.NO_WRAP))
+                    responseJson.put("body", String(bodyBytes, Charsets.UTF_8))
+                }
             } catch (e: Exception) {
                 responseJson.put("error", e.message ?: e.javaClass.simpleName)
             } finally {
@@ -287,10 +399,10 @@ class SovraHttpBridge(
                 } catch (_: Exception) {}
             }
 
-            val serialized = responseJson.toString()
+            val safeSerialized = JSONObject.quote(responseJson.toString())
             activity.runOnUiThread {
                 webView.evaluateJavascript(
-                    "window.dispatchEvent(new CustomEvent('sovraHttpResponse', { detail: $serialized }));",
+                    "window.dispatchEvent(new CustomEvent('sovraHttpResponse', { detail: JSON.parse($safeSerialized) }));",
                     null
                 )
             }

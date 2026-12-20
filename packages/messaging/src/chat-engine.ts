@@ -6,6 +6,7 @@ import {
   encryptChaCha20Poly1305,
   decryptChaCha20Poly1305,
   secureRandomBytes,
+  diffieHellmanX25519,
 } from '@sovra/crypto';
 import { MessageDeliveryState, RatchetState } from './types.js';
 
@@ -124,18 +125,45 @@ export class DoubleRatchetChatEngine {
   }
 
   /**
-   * Initializes or gets an active Double Ratchet session for a given peer DID.
+   * Establishes a Double Ratchet session using an X25519 Diffie-Hellman key agreement.
+   */
+  public establishX25519Session(
+    peerDid: string,
+    localX25519PrivateKey: Uint8Array,
+    remoteX25519PublicKey: Uint8Array,
+  ): RatchetState {
+    const shared = diffieHellmanX25519(localX25519PrivateKey, remoteX25519PublicKey);
+    const derivedRoot = hkdfDerive(
+      shared,
+      new Uint8Array(32),
+      new TextEncoder().encode('sovra:e2ee:x25519:root'),
+      32,
+    );
+    return this.getOrCreateRatchetSession(peerDid, derivedRoot);
+  }
+
+  /**
+   * Initializes or retrieves an active Double Ratchet session for a peer DID.
+   * Requires an explicit 32-byte sharedRootSecret from authenticated key agreement (X25519 / ML-KEM-768)
+   * on initial session creation; deterministic public-DID derivation is strictly prohibited (VULN-P0-07).
    */
   public getOrCreateRatchetSession(peerDid: string, sharedRootSecret?: Uint8Array): RatchetState {
     const existing = this.ratchetSessions.get(peerDid);
     if (existing) return existing;
 
+    if (!sharedRootSecret || sharedRootSecret.length < 32) {
+      throw new Error(
+        `DoubleRatchetChatEngine: Missing cryptographic sharedRootSecret for peer ${peerDid}. Establish an X25519/ML-KEM session first; deterministic public-DID key derivation is forbidden.`,
+      );
+    }
+
     const isFirst = this.localDid < peerDid;
     const sorted = [this.localDid, peerDid].sort();
-    const seed = sharedRootSecret ?? sha256(new TextEncoder().encode(`${sorted[0]}:${sorted[1]}:genesis`));
-    const rootKeyHex = bytesToHex(seed);
-    const chain1 = bytesToHex(sha256(new TextEncoder().encode(`${rootKeyHex}:chain1`)));
-    const chain2 = bytesToHex(sha256(new TextEncoder().encode(`${rootKeyHex}:chain2`)));
+    const salt = new TextEncoder().encode(`sovra:ratchet:v2:${sorted[0]}:${sorted[1]}`);
+    const rootKey = hkdfDerive(sharedRootSecret, salt, new TextEncoder().encode('sovra:root'), 32);
+    const rootKeyHex = bytesToHex(rootKey);
+    const chain1 = bytesToHex(hkdfDerive(rootKey, salt, new TextEncoder().encode('sovra:chain1'), 32));
+    const chain2 = bytesToHex(hkdfDerive(rootKey, salt, new TextEncoder().encode('sovra:chain2'), 32));
     const senderChainKeyHex = isFirst ? chain1 : chain2;
     const receiverChainKeyHex = isFirst ? chain2 : chain1;
 
@@ -155,8 +183,8 @@ export class DoubleRatchetChatEngine {
   /**
    * Computes Signal/WhatsApp-grade 60-digit safety numbers for the current conversation.
    */
-  public getSafetyNumbers(peerDid: string): SafetyNumbers {
-    const session = this.getOrCreateRatchetSession(peerDid);
+  public getSafetyNumbers(peerDid: string, sharedRootSecret?: Uint8Array): SafetyNumbers {
+    const session = this.getOrCreateRatchetSession(peerDid, sharedRootSecret);
     return computeSafetyNumbers(this.localDid, peerDid, session.rootKeyHex);
   }
 
@@ -542,9 +570,11 @@ export class TreeKemGroupEngine {
   private readonly members: string[] = [];
   private epochSecretBytes: Uint8Array;
 
-  constructor(public readonly groupId: string, creatorDid: string) {
+  constructor(public readonly groupId: string, creatorDid: string, initialSecret?: Uint8Array) {
     this.members.push(creatorDid);
-    this.epochSecretBytes = sha256(new TextEncoder().encode(`${groupId}:epoch:1:${creatorDid}`));
+    this.epochSecretBytes = initialSecret && initialSecret.length >= 32
+      ? sha256(initialSecret)
+      : secureRandomBytes(32);
   }
 
   public addMember(memberDid: string): GroupEpochState {

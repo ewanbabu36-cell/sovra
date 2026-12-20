@@ -10,6 +10,7 @@ export interface L1RpcTransport {
   getClusterStatus(endpoint: string): Promise<{ ok: boolean; latestBlockHeight: number; catchingUp: boolean; network?: string }>;
   queryTx(endpoint: string, txHashHex: string): Promise<{ found: boolean; committed: boolean; code: number; blockHeight: number; log?: string }>;
   broadcastTxCommit(endpoint: string, rawTxBytes: Uint8Array): Promise<L1BroadcastOutcome>;
+  fetchBlock?(endpoint: string, height: number): Promise<{ found: boolean; height: number; chainId?: string; txs: Array<string | Record<string, any>> }>;
 }
 
 export interface L1SettlementRelayerOptions {
@@ -46,11 +47,12 @@ export class CometBftHttpTransport implements L1RpcTransport {
       if (!res.ok) return { ok: false, latestBlockHeight: 0, catchingUp: true };
       const data = (await res.json()) as any;
       const syncInfo = data?.result?.sync_info || {};
+      const nodeInfo = data?.result?.node_info || {};
       return {
         ok: true,
-        latestBlockHeight: Number(syncInfo.latest_block_height || 0),
-        catchingUp: Boolean(syncInfo.catching_up),
-        network: data?.result?.node_info?.network,
+        latestBlockHeight: Number(syncInfo.latest_block_height ?? data?.height ?? 0),
+        catchingUp: Boolean(syncInfo.catching_up ?? false),
+        network: nodeInfo.network || data?.chain_id,
       };
     } catch {
       return { ok: false, latestBlockHeight: 0, catchingUp: true };
@@ -129,6 +131,29 @@ export class CometBftHttpTransport implements L1RpcTransport {
       return { status: 'RETRYABLE', reason: err?.message || 'L1 RPC network failure', endpoint };
     }
   }
+
+  public async fetchBlock(
+    endpoint: string,
+    height: number,
+  ): Promise<{ found: boolean; height: number; chainId?: string; txs: Array<string | Record<string, any>> }> {
+    try {
+      const res = await fetch(`${endpoint}/block?height=${height}`, { signal: AbortSignal.timeout(this.timeoutMs) });
+      if (!res.ok) return { found: false, height, txs: [] };
+      const data = (await res.json()) as any;
+      const block = data?.result?.block || data?.block;
+      if (!block) return { found: false, height, txs: [] };
+      const header = block.header || {};
+      const rawTxs = Array.isArray(block.data?.txs) ? block.data.txs : [];
+      return {
+        found: true,
+        height: Number(header.height || height),
+        chainId: header.chain_id,
+        txs: rawTxs,
+      };
+    } catch {
+      return { found: false, height, txs: [] };
+    }
+  }
 }
 
 export function defaultEncodeSettlementIntentTx(intent: any): Uint8Array {
@@ -176,6 +201,7 @@ export class L1SettlementRelayer {
   private highestBlockHeight = 0;
   private syncLagBlocks = 0;
   private pendingIntentCount = 0;
+  private depositsIndexedTotal = 0;
 
   constructor(options: L1SettlementRelayerOptions) {
     this.store = options.store;
@@ -230,6 +256,122 @@ export class L1SettlementRelayer {
     };
   }
 
+  private decodeBlockTxPayload(rawTx: string | Record<string, any>): { rawBytes: Buffer; decoded: Record<string, any> | null } | null {
+    try {
+      if (rawTx && typeof rawTx === 'object') {
+        const rawBytes = Buffer.from(JSON.stringify(rawTx), 'utf8');
+        return { rawBytes, decoded: rawTx };
+      }
+      if (typeof rawTx !== 'string' || !rawTx.trim()) return null;
+      const s = rawTx.trim();
+      let buf: Buffer;
+      if (s.startsWith('{')) {
+        buf = Buffer.from(s, 'utf8');
+      } else if (/^0x[0-9a-fA-F]+$/.test(s)) {
+        buf = Buffer.from(s.slice(2), 'hex');
+      } else {
+        buf = Buffer.from(s, 'base64');
+      }
+      const text = buf.toString('utf8').trim();
+      const parsed = text.startsWith('{') ? JSON.parse(text) : null;
+      return { rawBytes: buf, decoded: parsed };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Polls finalized L1 blocks from healthy RPC nodes, indexes Bech32 `sovra1...` on-chain
+   * deposits deterministically into SQLite/Postgres ledgers, and reconciles outbound withdrawal intents.
+   */
+  public async syncOnChainDepositsAndWithdrawals(maxBlocksPerPass = 50): Promise<{
+    scannedBlocks: number;
+    depositsCredited: number;
+    withdrawalsReconciled: number;
+    lastHeight: number;
+  }> {
+    if (!this.transport.fetchBlock) {
+      return { scannedBlocks: 0, depositsCredited: 0, withdrawalsReconciled: 0, lastHeight: 0 };
+    }
+    const cluster = await this.probeClusterHealth();
+    if (cluster.healthyCount === 0 || cluster.highestBlockHeight <= 0) {
+      return { scannedBlocks: 0, depositsCredited: 0, withdrawalsReconciled: 0, lastHeight: 0 };
+    }
+
+    const chainId = process.env.SOVRA_L1_CHAIN_ID || 'sovra-testnet-0';
+    let lastHeight = await this.store.getL1IndexerHeight(chainId);
+    if (lastHeight === 0 && cluster.highestBlockHeight > maxBlocksPerPass) {
+      lastHeight = cluster.highestBlockHeight - 1;
+    }
+
+    const endHeight = Math.min(cluster.highestBlockHeight, lastHeight + maxBlocksPerPass);
+    if (endHeight <= lastHeight) {
+      return { scannedBlocks: 0, depositsCredited: 0, withdrawalsReconciled: 0, lastHeight };
+    }
+
+    let scannedBlocks = 0;
+    let depositsCredited = 0;
+    let withdrawalsReconciled = 0;
+
+    for (let h = lastHeight + 1; h <= endHeight; h++) {
+      let blockData: { found: boolean; height: number; chainId?: string; txs: Array<string | Record<string, any>> } | null = null;
+      for (let i = 0; i < this.rpcUrls.length; i++) {
+        const idx = (this.rpcCursor + i) % this.rpcUrls.length;
+        const candidate = await this.transport.fetchBlock(this.rpcUrls[idx], h);
+        if (candidate.found) {
+          blockData = candidate;
+          this.rpcCursor = (idx + 1) % this.rpcUrls.length;
+          break;
+        }
+      }
+      if (!blockData) break;
+
+      scannedBlocks++;
+      for (const rawTx of blockData.txs) {
+        const entry = this.decodeBlockTxPayload(rawTx);
+        if (!entry || !entry.decoded) continue;
+        const tx = entry.decoded;
+        const txHash = String(tx.hash || tx.txHash || crypto.createHash('sha256').update(entry.rawBytes).digest('hex').toUpperCase());
+        const txType = String(tx.type || '');
+
+        if (txType === 'sovra/MsgReconcileTransfer' || tx.intentId) {
+          const recRes = await this.store.reconcileWithdrawalByTx({
+            intentId: tx.intentId,
+            txHash,
+            blockHeight: h,
+            senderDid: tx.from || tx.sender,
+            recipientDid: tx.to || tx.recipient,
+            amountSov: tx.amountSov,
+            committed: true,
+          });
+          if (recRes.reconciled) withdrawalsReconciled++;
+        } else if ((txType === 'send' || !txType) && tx.recipient && String(tx.recipient).startsWith('sovra1')) {
+          const usovStr = String(tx.amount || '0');
+          if (/^\d+$/.test(usovStr) && BigInt(usovStr) > 0n) {
+            const depRes = await this.store.processOnChainDepositAtomic({
+              txHash,
+              blockHeight: h,
+              senderAddress: String(tx.sender || tx.from || 'sovra1unknown'),
+              recipientAddress: String(tx.recipient),
+              recipientDid: tx.recipientDid,
+              amountUsov: usovStr,
+              memo: tx.memo,
+            });
+            if (depRes.ok && !depRes.isDuplicate) {
+              depositsCredited++;
+              this.depositsIndexedTotal++;
+            }
+          }
+        }
+      }
+
+      lastHeight = h;
+      await this.store.setL1IndexerHeight(chainId, h);
+    }
+
+    return { scannedBlocks, depositsCredited, withdrawalsReconciled, lastHeight };
+  }
+
   public async processPendingIntents(forceImmediateRetry = false): Promise<{
     scanned: number;
     committed: number;
@@ -261,6 +403,9 @@ export class L1SettlementRelayer {
       this.pendingIntentCount = pending.length;
 
       const cluster = await this.probeClusterHealth();
+      if (cluster.healthyCount > 0) {
+        await this.syncOnChainDepositsAndWithdrawals().catch(() => {});
+      }
       if (pending.length === 0) {
         return {
           scanned: 0,
@@ -464,6 +609,7 @@ export class L1SettlementRelayer {
       retriesTotal: this.retriesTotal,
       deadLetterCount: this.deadLetterCount,
       pendingIntentCount: this.pendingIntentCount,
+      depositsIndexedTotal: this.depositsIndexedTotal,
       healthyRpcCount: this.healthyRpcCount,
       highestBlockHeight: this.highestBlockHeight,
       syncLagBlocks: this.syncLagBlocks,

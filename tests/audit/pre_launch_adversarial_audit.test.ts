@@ -288,6 +288,7 @@ describe('SOVRA INSTITUTIONAL PRE-LAUNCH FORENSIC AUDIT', () => {
           amountSov: 999999,
           payoutTarget: 'UPI',
           targetAddress: 'bob@upi',
+          idempotencyKey: globalThis.crypto.randomUUID(),
         }),
         ok: true,
       }),
@@ -396,12 +397,13 @@ describe('SOVRA INSTITUTIONAL PRE-LAUNCH FORENSIC AUDIT', () => {
   // =========================================================================
   it('Pillar 6.1 [Forensic Account Wipe]: Deletes user record, tokens, and credentials completely upon erasure', () => {
     const tempDid = `did:sovra:temp_${auditId}`;
+    const tempToken = `stk_temp_${auditId}`;
     sovraDb.registerUser({
       did: tempDid,
       handle: `@temp_wipe_${auditId}`,
       displayName: 'Temporary User',
       balanceSov: 5.0,
-      sessionToken: 'stk_temp_session',
+      sessionToken: tempToken,
     });
 
     expect(sovraDb.getUserByDid(tempDid)).toBeDefined();
@@ -417,6 +419,6 @@ describe('SOVRA INSTITUTIONAL PRE-LAUNCH FORENSIC AUDIT', () => {
 
     // Verify complete erasure
     expect(sovraDb.getUserByDid(tempDid)).toBeUndefined();
-    expect(sovraDb.findUserBySessionToken('stk_temp_session')).toBeUndefined();
+    expect(sovraDb.findUserBySessionToken(tempToken)).toBeUndefined();
   });
 });

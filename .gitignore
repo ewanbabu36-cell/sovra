@@ -19,6 +19,11 @@ docker/.env
 *.pem
 *.key
 *.key.json
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+priv_validator_key.json
+node_key.json
 *.pkcs12
 *.pfx
 *.p12
@@ -112,3 +117,7 @@ override.tf.json
 .terraformrc
 terraform.rc
 
+
+# Playwright browser test output
+/test-results/
+/playwright-report/

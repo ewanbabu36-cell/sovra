@@ -1,0 +1,8 @@
+# PHASE 10.4 — Key Management Threat Model
+
+| Asset | Storage & Custody Mechanism | Primary Threat Vectors | Enforced Mitigations | Residual Risk / Gate |
+| :--- | :--- | :--- | :--- | :--- |
+| Mainnet Validator Ed25519 Key | PKCS#11 HSM / TMKMS remote TLS/mTLS enclave (`hsm.go`) | Equivocation double-sign after restart; MITM on remote socket; memory dump; accidental mock fallback | `StateFilePath` persistent high-water mark (`priv_validator_state.json`); `TMKMS_ADDRESS` TLS + `hmac.Equal` auth token; `SOVRA_ENV=production` fail-closed guard | Linux CGo SoftHSM2 CI + physical HSM/TMKMS ceremony still **BLOCKED** locally |
+| Testnet Keystores (`chain/mytestnet`) | Scrypt + AES-256-GCM `.keystore` (`0600`) | Legacy plaintext blobs in Git commit `9bc310b` | Deleted from `HEAD`; disjoint mainnet genesis keys | `git-filter-repo` DAG purge **BLOCKED** pending authorization (`P10-DEF-002`) |
+| Mobile Identity & Seed Vault | ChaCha20-Poly1305 wrapped by Android StrongBox/Biometric or iOS Secure Enclave | Root/jailbreak memory inspection; passcode brute force; downgrade bypass | `.biometryCurrentSet` / `setInvalidatedByBiometricEnrollment(true)`; Play Integrity & App Attest challenge nonces; tamper AEAD fail-closed | Hardware biometric & attestation live runtime tests **BLOCKED** locally (no attached devices / macOS) |
+| Backend Session & Admin Secrets | Env/Secret Manager + CSPRNG tokens | Console logging leak; timing attack | `scrubSecrets()` in `ProductionLogger`; `crypto.timingSafeEqual` / `subtle.ConstantTimeCompare`; zero hardcoded production fallbacks | External secrets vault rotation required before staging/prod deploy |

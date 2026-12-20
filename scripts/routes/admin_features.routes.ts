@@ -9,6 +9,7 @@
 import http from 'node:http';
 import { sovraDb } from '../database-engine.ts';
 import { riskManagementEngine } from '../risk-management-engine.ts';
+import { enforceMetricsAccess } from './route-security.ts';
 
 export interface AdminFeatureContext {
   req: http.IncomingMessage;
@@ -1005,8 +1006,12 @@ export async function handleAdminFeatureRoute(ctx: AdminFeatureContext): Promise
     return true;
   }
 
-  // 23. GET /metrics & GET /api/admin/metrics (Prometheus Standard Scrape Endpoint)
+  // 23. GET /metrics & GET /api/admin/metrics (Prometheus Standard Scrape Endpoint - Auth Required in All Modes)
   if ((url.pathname === '/metrics' || url.pathname === '/api/admin/metrics') && req.method === 'GET') {
+    const principal = ctx.resolvePrincipal ? ctx.resolvePrincipal(req) : null;
+    if (!enforceMetricsAccess(req, res, principal, checkAdminRbac)) {
+      return true;
+    }
     const uptimeSec = Math.floor(process.uptime());
     const memory = process.memoryUsage();
     const allUsers = (sovraDb as any).getAllUsers ? (sovraDb as any).getAllUsers() : [];
@@ -1051,6 +1056,7 @@ export async function handleAdminFeatureRoute(ctx: AdminFeatureContext): Promise
 
   // 24. GET /api/admin/audit/merkle-root (Merkle Root Anchoring for Audit Trail)
   if (url.pathname === '/api/admin/audit/merkle-root' && req.method === 'GET') {
+    if (!requirePerm('admin:metrics')) return true;
     const rootData = sovraDb.computeAuditMerkleRoot();
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ok: true, ...rootData }));

@@ -1,0 +1,95 @@
+{
+  "generatedAt": "2026-12-17T09:01:41.230Z",
+  "host": "win32 x64 (4 cores)",
+  "summary": {
+    "total": 6,
+    "passed": 6,
+    "failed": 0,
+    "blocked": 0
+  },
+  "results": [
+    {
+      "id": "DR-01",
+      "subsystem": "sqlite_backup_restore",
+      "name": "SQLite VACUUM INTO Backup, Stale WAL Removal & Checksum Restore Drill",
+      "status": "PASS",
+      "rtoMs": 11,
+      "rpoAssessment": "0 committed records lost vs snapshot point",
+      "details": {
+        "backupDurationMs": 16.66,
+        "restoreDurationMs": 10.39,
+        "restoredFilesCount": 1,
+        "totalSizeBytes": 40960,
+        "sentinelBalanceRestored": 123.456
+      }
+    },
+    {
+      "id": "DR-02",
+      "subsystem": "sqlite_backup_negative",
+      "name": "Corrupted Backup & Incomplete Manifest Rejection Guards",
+      "status": "PASS",
+      "rtoMs": 0,
+      "rpoAssessment": "N/A (destructive restore prevented)",
+      "details": {
+        "corruptedVerifyOk": false,
+        "corruptedErrorsCount": 2,
+        "corruptedRestoreRejected": true,
+        "incompleteRestoreRejected": true
+      }
+    },
+    {
+      "id": "DR-03",
+      "subsystem": "sqlite_tx_rollback",
+      "name": "Interrupted WAL Transaction Rollback & Integrity Preservation",
+      "status": "PASS",
+      "rtoMs": 0,
+      "rpoAssessment": "0 uncommitted phantom rows persisted",
+      "details": {
+        "committedRowCount": 1,
+        "integrityCheck": "ok"
+      }
+    },
+    {
+      "id": "DR-04",
+      "subsystem": "l1_node_crash_recovery",
+      "name": "L1 Validator (node3) Hard SIGKILL Crash, 3/4 Quorum Survival & Catch-up Sync",
+      "status": "PASS",
+      "rtoMs": 235,
+      "rpoAssessment": "0 committed blocks lost; caught up via BFT catch-up (Note: coordinator node0 SIGKILL stalled cluster)",
+      "details": {
+        "node3HeightPreKill": 2,
+        "node3HeightPostRecover": 3,
+        "supplyCorrect": true,
+        "totalSupply": "30023972602738"
+      }
+    },
+    {
+      "id": "DR-05",
+      "subsystem": "postgresql_16_tls",
+      "name": "PostgreSQL 16 TLS pg_dump/pg_restore, Corrupt Dump Rejection & Daemon Restart",
+      "status": "PASS",
+      "rtoMs": 842,
+      "rpoAssessment": "0 committed rows lost relative to dump point",
+      "details": {
+        "pgDumpMs": 349,
+        "pgRestoreMs": 861,
+        "corruptDumpRejected": true,
+        "pgRestartRtoMs": 842,
+        "sslEnforcedPostRestart": true
+      }
+    },
+    {
+      "id": "DR-06",
+      "subsystem": "redis_7_tls_aof",
+      "name": "Redis 7 TLS AOF Write + Hard Daemon Restart Persistence",
+      "status": "PASS",
+      "rtoMs": 229,
+      "rpoAssessment": "0 keys lost (AOF appendonly yes verified)",
+      "details": {
+        "redisKey": "sovra:dr:c57a51d6b822",
+        "recoveredValue": "persisted_aof_ok",
+        "redisRestartRtoMs": 229
+      }
+    }
+  ]
+}

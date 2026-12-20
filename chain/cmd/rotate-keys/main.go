@@ -43,17 +43,10 @@ type RotatedValidator struct {
 	KeystorePath string `json:"keystore_path"`
 }
 
-func main() {
-	cwd, _ := os.Getwd()
-	outputDir := filepath.Join(cwd, "rotated_keystores")
-	manifestPath := filepath.Join(cwd, "..", "phase15_2-rotated-validator-manifest.json")
-
+func RotateKeysToDir(outputDir, manifestPath, passphrase string) (*RotatedValidatorManifest, error) {
 	if err := os.MkdirAll(outputDir, 0700); err != nil {
-		fmt.Fprintf(os.Stderr, "failed to create output dir: %v\n", err)
-		os.Exit(1)
+		return nil, fmt.Errorf("failed to create output dir: %w", err)
 	}
-
-	passphrase := "sovra-validator-secure-rotated-2026"
 
 	revoked := []RevokedValidator{
 		{
@@ -88,33 +81,28 @@ func main() {
 		name := fmt.Sprintf("validator-%d", i)
 		pub, priv, err := ed25519.GenerateKey(rand.Reader)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "failed to generate key for %s: %v\n", name, err)
-			os.Exit(1)
+			return nil, fmt.Errorf("failed to generate key for %s: %w", name, err)
 		}
 
 		ks, err := auth.EncryptKey(priv, name, passphrase)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "failed to encrypt key for %s: %v\n", name, err)
-			os.Exit(1)
+			return nil, fmt.Errorf("failed to encrypt key for %s: %w", name, err)
 		}
 
 		// Verify round-trip decryption
 		decPriv, decPub, err := auth.DecryptKey(ks, passphrase)
 		if err != nil || !decPriv.Equal(priv) || !decPub.Equal(pub) {
-			fmt.Fprintf(os.Stderr, "decryption verification failed for %s\n", name)
-			os.Exit(1)
+			return nil, fmt.Errorf("decryption verification failed for %s", name)
 		}
 
 		ksBytes, err := json.MarshalIndent(ks, "", "  ")
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "failed to marshal keystore: %v\n", err)
-			os.Exit(1)
+			return nil, fmt.Errorf("failed to marshal keystore: %w", err)
 		}
 
 		ksPath := filepath.Join(outputDir, fmt.Sprintf("%s.keystore", name))
 		if err := os.WriteFile(ksPath, ksBytes, 0600); err != nil {
-			fmt.Fprintf(os.Stderr, "failed to write keystore: %v\n", err)
-			os.Exit(1)
+			return nil, fmt.Errorf("failed to write keystore: %w", err)
 		}
 
 		pubHash := sha256.Sum256(pub)
@@ -145,12 +133,26 @@ func main() {
 
 	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "failed to marshal manifest: %v\n", err)
-		os.Exit(1)
+		return nil, fmt.Errorf("failed to marshal manifest: %w", err)
 	}
 
 	if err := os.WriteFile(manifestPath, manifestBytes, 0644); err != nil {
-		fmt.Fprintf(os.Stderr, "failed to write manifest: %v\n", err)
+		return nil, fmt.Errorf("failed to write manifest: %w", err)
+	}
+	return &manifest, nil
+}
+
+func main() {
+	cwd, _ := os.Getwd()
+	outputDir := filepath.Join(cwd, "rotated_keystores")
+	manifestPath := filepath.Join(cwd, "..", "phase15_2-rotated-validator-manifest.json")
+	passphrase := os.Getenv("SOVRA_ROTATE_PASSPHRASE")
+	if passphrase == "" {
+		passphrase = "sovra-validator-secure-rotated-2026"
+	}
+
+	if _, err := RotateKeysToDir(outputDir, manifestPath, passphrase); err != nil {
+		fmt.Fprintf(os.Stderr, "%v\n", err)
 		os.Exit(1)
 	}
 

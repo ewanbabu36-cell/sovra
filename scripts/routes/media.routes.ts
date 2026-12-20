@@ -140,7 +140,9 @@ export function verifySignedStreamTicket(ticketStr: string, expectedMediaId?: st
       return { valid: false, error: 'Malformed stream session ticket' };
     }
     const expectedSig = crypto.createHmac('sha256', ticketSecret).update(JSON.stringify(data)).digest('hex');
-    if (sig !== expectedSig) {
+    const sigBuf = Buffer.from(String(sig), 'utf8');
+    const expBuf = Buffer.from(expectedSig, 'utf8');
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
       return { valid: false, error: 'Invalid cryptographic ticket signature' };
     }
     if (Date.now() > data.exp) {

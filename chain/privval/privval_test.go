@@ -196,3 +196,169 @@ func TestPKCS11HardwareBackend_LifecycleAndAuditLogging(t *testing.T) {
 	require.Equal(t, "SUCCESS_MOCK", entries[0].Status)
 	require.Equal(t, "REJECTED_DOUBLE_SIGN", entries[1].Status)
 }
+
+func TestRemotePrivValidator_AuthTokenEnforcement(t *testing.T) {
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+
+	tmpDir := t.TempDir()
+	hsm := privval.NewMemoryEnclaveHSM(priv)
+	server := privval.NewSignerServer("127.0.0.1:0", hsm, filepath.Join(tmpDir, "priv_state.json"))
+	server.SetAuthToken("super-secret-privval-token-32bytes!")
+	require.NoError(t, server.Start())
+	defer server.Stop()
+
+	addr := "tcp://" + server.Addr().String()
+
+	// Unauthenticated / wrong token must fail closed
+	_, err = privval.NewRemotePrivValidator(addr, "wrong-token")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "unauthorized")
+
+	// Valid token connects and verifies pubkey cleanly
+	client, err := privval.NewRemotePrivValidator(addr, "super-secret-privval-token-32bytes!")
+	require.NoError(t, err)
+	defer client.Close()
+	pub, err := client.GetPubKey()
+	require.NoError(t, err)
+	require.NotEmpty(t, pub)
+}
+
+func TestRemotePrivValidator_MutualTLS_And_StrictEnforcement(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+
+	tmpDir := t.TempDir()
+	hsm := privval.NewMemoryEnclaveHSM(priv)
+	server := privval.NewSignerServer("tls://127.0.0.1:0", hsm, filepath.Join(tmpDir, "tls_state.json"))
+	require.NoError(t, server.Start())
+	defer server.Stop()
+
+	// Dial via tls:// with InsecureSkipVerify test TLS config for ephemeral self-signed test cert
+	serverAddr := "tls://" + server.Addr().String()
+	clientTLS, err := privval.LoadClientTLSFromEnv("127.0.0.1")
+	require.NoError(t, err)
+	clientTLS.InsecureSkipVerify = true // Test-only for ephemeral self-signed cert
+	client, err := privval.NewRemotePrivValidatorTLS(serverAddr, clientTLS)
+	require.NoError(t, err)
+	defer client.Close()
+
+	gotPub, err := client.GetPubKey()
+	require.NoError(t, err)
+	require.Equal(t, pub, gotPub)
+
+	// Verify strict TLS fails closed for non-loopback tcp:// transport
+	t.Setenv("SOVRA_PRIVVAL_TLS_REQUIRED", "true")
+	_, err = privval.NewRemotePrivValidator("tcp://10.0.0.50:26658")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "TLS is required")
+}
+
+func TestPKCS11HardwareBackend_FailClosedAndRemoteKMSDispatch(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+
+	// 1. Unbound PKCS#11 library path without compiled CGo libpkcs11 or TMKMS remote socket must fail closed
+	_, err = privval.NewPKCS11HardwareBackend(privval.PKCS11Config{
+		LibraryPath: "/opt/cloudhsm/lib/libcloudhsm_pkcs11.so",
+		SlotID:      1,
+		KeyLabel:    "val-ed25519",
+	}, pub, "AWS_CloudHSM")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "hardware driver unavailable")
+
+	// 2. Wire real TLS SignerServer acting as external TMKMS / CloudHSM daemon
+	tmpDir := t.TempDir()
+	hsm := privval.NewMemoryEnclaveHSM(priv)
+	server := privval.NewSignerServer("tls://127.0.0.1:0", hsm, filepath.Join(tmpDir, "tmkms_state.json"))
+	authToken := "tmkms-hardware-channel-secret-64bytes"
+	server.SetAuthToken(authToken)
+	require.NoError(t, server.Start())
+	defer server.Stop()
+
+	clientTLS, err := privval.LoadClientTLSFromEnv("127.0.0.1")
+	require.NoError(t, err)
+	clientTLS.InsecureSkipVerify = true // ephemeral self-signed test cert
+
+	backend, err := privval.NewPKCS11HardwareBackend(privval.PKCS11Config{
+		KeyLabel:        "prod-validator-ed25519",
+		RequireFIPS:     true,
+		RemoteKMSAddr:   "tls://" + server.Addr().String(),
+		RemoteAuthToken: authToken,
+		RemoteTLSConfig: clientTLS,
+		ChainID:         "sovra-mainnet-1",
+	}, pub, "YubiHSM2_TMKMS")
+	require.NoError(t, err)
+	defer backend.Close()
+
+	require.Contains(t, backend.GetHSMType(), "[HARDWARE_TMKMS]")
+
+	// Sign consensus vote -> verified against Ed25519 public key + logged
+	vote := &privval.Vote{
+		Type:             privval.StepPrecommit,
+		Height:           42,
+		Round:            1,
+		BlockHash:        "block_abc_042",
+		ValidatorAddress: "sovra1hwval",
+	}
+	sig, err := backend.SignConsensusVote("sovra-mainnet-1", vote)
+	require.NoError(t, err)
+	canonical := privval.FormatCanonicalVoteBytes("sovra-mainnet-1", vote)
+	require.True(t, ed25519.Verify(pub, canonical, sig))
+
+	// Double-sign at same height/round/step must be vetoed before reaching wire
+	_, err = backend.SignConsensusVote("sovra-mainnet-1", &privval.Vote{
+		Type:             privval.StepPrecommit,
+		Height:           42,
+		Round:            1,
+		BlockHash:        "equivocating_block_xyz",
+		ValidatorAddress: "sovra1hwval",
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "double-signing veto")
+
+	entries := backend.GetAuditLogger().GetEntries()
+	require.GreaterOrEqual(t, len(entries), 2)
+	require.Equal(t, "SUCCESS_HARDWARE_TMKMS", entries[0].Status)
+	require.Equal(t, "REJECTED_DOUBLE_SIGN", entries[1].Status)
+	require.NoError(t, backend.Close())
+
+	// 3. Reconstruct fresh backend pointed at persisted StateFilePath and verify equivocation veto survives restart
+	hwStateFile := filepath.Join(tmpDir, "hw_privval_state.json")
+	backendPersist1, err := privval.NewPKCS11HardwareBackend(privval.PKCS11Config{
+		KeyLabel:        "prod-validator-ed25519",
+		RemoteKMSAddr:   "tls://" + server.Addr().String(),
+		RemoteAuthToken: authToken,
+		RemoteTLSConfig: clientTLS,
+		ChainID:         "sovra-mainnet-1",
+		StateFilePath:   hwStateFile,
+	}, pub, "YubiHSM2_TMKMS")
+	require.NoError(t, err)
+	_, err = backendPersist1.SignConsensusVote("sovra-mainnet-1", &privval.Vote{
+		Type:      privval.StepPrecommit,
+		Height:    99,
+		Round:     0,
+		BlockHash: "canonical_block_99",
+	})
+	require.NoError(t, err)
+	require.NoError(t, backendPersist1.Close())
+
+	backendPersist2, err := privval.NewPKCS11HardwareBackend(privval.PKCS11Config{
+		KeyLabel:        "prod-validator-ed25519",
+		RemoteKMSAddr:   "tls://" + server.Addr().String(),
+		RemoteAuthToken: authToken,
+		RemoteTLSConfig: clientTLS,
+		ChainID:         "sovra-mainnet-1",
+		StateFilePath:   hwStateFile,
+	}, pub, "YubiHSM2_TMKMS")
+	require.NoError(t, err)
+	defer backendPersist2.Close()
+	_, err = backendPersist2.SignConsensusVote("sovra-mainnet-1", &privval.Vote{
+		Type:      privval.StepPrecommit,
+		Height:    99,
+		Round:     0,
+		BlockHash: "conflicting_fork_99",
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "double-signing veto")
+}

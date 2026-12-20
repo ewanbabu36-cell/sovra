@@ -6,6 +6,8 @@
  * Groups, Posts, Videos, and Topics with privacy boundaries.
  */
 
+import { escapeHtml } from './htmlEscape.js';
+import { buildIdentityHeaders } from './authHeaders.js';
 import { SearchScope, SearchResultsPayload, AutocompleteSuggestion } from './types.js';
 
 export interface SovraSearchSurfaceOptions {
@@ -138,12 +140,12 @@ export class SovraSearchSurface {
       out += `
         <div style="font-size: 0.76rem; font-weight: 700; color: #94a3b8; text-transform: uppercase; margin-top: 6px;">People (${users.length})</div>
         ${users.map(u => `
-          <div class="spatial-option-card result-user" data-did="${u.did}" style="cursor: pointer; display: flex; align-items: center; justify-content: space-between; padding: 10px 14px;">
+          <div class="spatial-option-card result-user" data-did="${escapeHtml(u.did)}" style="cursor: pointer; display: flex; align-items: center; justify-content: space-between; padding: 10px 14px;">
             <div style="display: flex; align-items: center; gap: 12px;">
-              <span style="font-size: 1.3rem;">${u.avatar || '👤'}</span>
+              <span style="font-size: 1.3rem;">${escapeHtml(u.avatar || '👤')}</span>
               <div>
-                <div style="font-weight: 600; color: #f8fafc; font-size: 0.85rem;">${u.displayName || u.name}</div>
-                <div style="font-size: 0.72rem; color: #38bdf8;">${u.handle}</div>
+                <div style="font-weight: 600; color: #f8fafc; font-size: 0.85rem;">${escapeHtml(u.displayName || u.name)}</div>
+                <div style="font-size: 0.72rem; color: #38bdf8;">${escapeHtml(u.handle)}</div>
               </div>
             </div>
             <span style="color: #64748b;">›</span>
@@ -157,10 +159,10 @@ export class SovraSearchSurface {
       out += `
         <div style="font-size: 0.76rem; font-weight: 700; color: #94a3b8; text-transform: uppercase; margin-top: 8px;">Channels (${channels.length})</div>
         ${channels.map(c => `
-          <div class="spatial-option-card result-channel" data-id="${c.id}" style="cursor: pointer; display: flex; align-items: center; justify-content: space-between; padding: 10px 14px;">
+          <div class="spatial-option-card result-channel" data-id="${escapeHtml(c.id)}" style="cursor: pointer; display: flex; align-items: center; justify-content: space-between; padding: 10px 14px;">
             <div>
-              <div style="font-weight: 600; color: #f8fafc; font-size: 0.85rem;">📢 ${c.name}</div>
-              <div style="font-size: 0.72rem; color: #38bdf8;">${c.handle} • ${c.count || 0} subscribers</div>
+              <div style="font-weight: 600; color: #f8fafc; font-size: 0.85rem;">📢 ${escapeHtml(c.name)}</div>
+              <div style="font-size: 0.72rem; color: #38bdf8;">${escapeHtml(c.handle)} • ${c.count || 0} subscribers</div>
             </div>
             <span style="color: #64748b;">›</span>
           </div>
@@ -173,10 +175,10 @@ export class SovraSearchSurface {
       out += `
         <div style="font-size: 0.76rem; font-weight: 700; color: #94a3b8; text-transform: uppercase; margin-top: 8px;">Pages (${pages.length})</div>
         ${pages.map(p => `
-          <div class="spatial-option-card result-page" data-id="${p.id}" style="cursor: pointer; display: flex; align-items: center; justify-content: space-between; padding: 10px 14px;">
+          <div class="spatial-option-card result-page" data-id="${escapeHtml(p.id)}" style="cursor: pointer; display: flex; align-items: center; justify-content: space-between; padding: 10px 14px;">
             <div>
-              <div style="font-weight: 600; color: #f8fafc; font-size: 0.85rem;">📄 ${p.name}</div>
-              <div style="font-size: 0.72rem; color: #10b981;">${p.handle} • ${p.count || 0} followers</div>
+              <div style="font-weight: 600; color: #f8fafc; font-size: 0.85rem;">📄 ${escapeHtml(p.name)}</div>
+              <div style="font-size: 0.72rem; color: #10b981;">${escapeHtml(p.handle)} • ${p.count || 0} followers</div>
             </div>
             <span style="color: #64748b;">›</span>
           </div>
@@ -189,9 +191,9 @@ export class SovraSearchSurface {
       out += `
         <div style="font-size: 0.76rem; font-weight: 700; color: #94a3b8; text-transform: uppercase; margin-top: 8px;">Groups (${groups.length})</div>
         ${groups.map(g => `
-          <div class="spatial-option-card result-group" data-id="${g.id}" style="cursor: pointer; display: flex; align-items: center; justify-content: space-between; padding: 10px 14px;">
+          <div class="spatial-option-card result-group" data-id="${escapeHtml(g.id)}" style="cursor: pointer; display: flex; align-items: center; justify-content: space-between; padding: 10px 14px;">
             <div>
-              <div style="font-weight: 600; color: #f8fafc; font-size: 0.85rem;">👥 ${g.name}</div>
+              <div style="font-weight: 600; color: #f8fafc; font-size: 0.85rem;">👥 ${escapeHtml(g.name)}</div>
               <div style="font-size: 0.72rem; color: #c084fc;">${g.privacy === 'private' ? '🔒 Private' : '🌐 Public'} • ${g.memberCount || 0} members</div>
             </div>
             <span style="color: #64748b;">›</span>
@@ -205,10 +207,10 @@ export class SovraSearchSurface {
       out += `
         <div style="font-size: 0.76rem; font-weight: 700; color: #94a3b8; text-transform: uppercase; margin-top: 8px;">Videos (${videos.length})</div>
         ${videos.map(v => `
-          <div class="spatial-option-card result-video" data-id="${v.id}" style="cursor: pointer; display: flex; align-items: center; justify-content: space-between; padding: 10px 14px;">
+          <div class="spatial-option-card result-video" data-id="${escapeHtml(v.id)}" style="cursor: pointer; display: flex; align-items: center; justify-content: space-between; padding: 10px 14px;">
             <div>
-              <div style="font-weight: 600; color: #f8fafc; font-size: 0.85rem;">▶ ${v.title}</div>
-              <div style="font-size: 0.72rem; color: #94a3b8;">${v.channelName} • ${v.duration} • ${v.views} views</div>
+              <div style="font-weight: 600; color: #f8fafc; font-size: 0.85rem;">▶ ${escapeHtml(v.title)}</div>
+              <div style="font-size: 0.72rem; color: #94a3b8;">${escapeHtml(v.channelName)} • ${escapeHtml(v.duration)} • ${v.views} views</div>
             </div>
             <span style="color: #64748b;">›</span>
           </div>
@@ -222,8 +224,8 @@ export class SovraSearchSurface {
         <div style="font-size: 0.76rem; font-weight: 700; color: #94a3b8; text-transform: uppercase; margin-top: 8px;">Topics (${topics.length})</div>
         <div style="display: flex; flex-wrap: wrap; gap: 8px;">
           ${topics.map(t => `
-            <div class="spatial-option-card result-topic" data-tag="${t.tag}" style="cursor: pointer; padding: 6px 14px; font-size: 0.78rem; font-weight: 600; color: #38bdf8;">
-              ${t.tag} <span style="font-size: 0.7rem; color: #94a3b8; margin-left: 4px;">(${t.count})</span>
+            <div class="spatial-option-card result-topic" data-tag="${escapeHtml(t.tag)}" style="cursor: pointer; padding: 6px 14px; font-size: 0.78rem; font-weight: 600; color: #38bdf8;">
+              ${escapeHtml(t.tag)} <span style="font-size: 0.7rem; color: #94a3b8; margin-left: 4px;">(${t.count})</span>
             </div>
           `).join('')}
         </div>
@@ -235,9 +237,9 @@ export class SovraSearchSurface {
       out += `
         <div style="font-size: 0.76rem; font-weight: 700; color: #94a3b8; text-transform: uppercase; margin-top: 8px;">Dispatches (${posts.length})</div>
         ${posts.map(p => `
-          <div class="spatial-option-card result-post" data-id="${p.id}" style="cursor: pointer; padding: 12px; display: flex; flex-direction: column; gap: 6px;">
-            <div style="font-size: 0.82rem; color: #f8fafc;">${p.caption}</div>
-            <div style="font-size: 0.7rem; color: #94a3b8;">by ${p.authorName} • ❤️ ${p.likesCount || 0}</div>
+          <div class="spatial-option-card result-post" data-id="${escapeHtml(p.id)}" style="cursor: pointer; padding: 12px; display: flex; flex-direction: column; gap: 6px;">
+            <div style="font-size: 0.82rem; color: #f8fafc;">${escapeHtml(p.caption)}</div>
+            <div style="font-size: 0.7rem; color: #94a3b8;">by ${escapeHtml(p.authorName)} • ❤️ ${p.likesCount || 0}</div>
           </div>
         `).join('')}
       `;
@@ -263,11 +265,11 @@ export class SovraSearchSurface {
     this.abortController = new AbortController();
 
     try {
-      const token = typeof localStorage !== 'undefined' ? localStorage.getItem('sovra_session_token') : null;
       const url = `/api/search?q=${encodeURIComponent(query)}&scope=${encodeURIComponent(this.currentScope)}`;
       const res = await fetch(url, {
         signal: this.abortController.signal,
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        credentials: 'same-origin',
+        headers: buildIdentityHeaders(false),
       });
       const data = await res.json();
       if (data.ok) {
@@ -289,9 +291,9 @@ export class SovraSearchSurface {
       return;
     }
     try {
-      const token = typeof localStorage !== 'undefined' ? localStorage.getItem('sovra_session_token') : null;
       const res = await fetch(`/api/search/autocomplete?q=${encodeURIComponent(query)}`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        credentials: 'same-origin',
+        headers: buildIdentityHeaders(false),
       });
       const data = await res.json();
       if (data.ok && Array.isArray(data.suggestions)) {

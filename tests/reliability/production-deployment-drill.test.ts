@@ -65,6 +65,7 @@ describe('Phase 11 Production Deployment Drill (19-Step Lifecycle)', { timeout: 
         handle: userHandle,
         displayName: 'Drill User',
         deviceType: 'Desktop',
+        securityPin: '123456',
       }),
     });
     expect(regRes.status).toBe(200);
@@ -94,7 +95,7 @@ describe('Phase 11 Production Deployment Drill (19-Step Lifecycle)', { timeout: 
     const loginRes = await fetch(`${BASE_URL}/api/user/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ handle: userHandle }),
+      body: JSON.stringify({ handle: userHandle, pin: '123456' }),
     });
     expect(loginRes.status).toBe(200);
     const loginData = await loginRes.json();
@@ -189,7 +190,11 @@ describe('Phase 11 Production Deployment Drill (19-Step Lifecycle)', { timeout: 
     // -------------------------------------------------------------
     // Step 9: Upload Media Payload
     // -------------------------------------------------------------
-    const dummyImageBase64 = Buffer.from('SOVRA_PRODUCTION_MEDIA_PAYLOAD_' + Date.now()).toString('base64');
+    const mp4Prefix = Buffer.from('AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDE=', 'base64');
+    const dummyImageBase64 = Buffer.concat([
+      mp4Prefix,
+      Buffer.from('SOVRA_PRODUCTION_MEDIA_PAYLOAD_' + Date.now()),
+    ]).toString('base64');
     const mediaRes = await fetch(`${BASE_URL}/api/media/upload`, {
       method: 'POST',
       headers: {

@@ -1,14 +1,38 @@
 import http from 'node:http';
 import { sovraDb } from '../database-engine.ts';
+import { sendSecureJson, handleSecureOptionsPreflight, enforceActorOwnership } from './route-security.ts';
+import type { AuthenticatedPrincipal } from '../../packages/identity/dist/index.js';
 
-function sendJson(res: http.ServerResponse, statusCode: number, data: any) {
-  res.writeHead(statusCode, {
-    'Content-Type': 'application/json',
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Sovra-DID, X-Sovra-Signature',
-  });
-  res.end(JSON.stringify(data));
+export interface QuadraticRouteContext {
+  resolvePrincipal?: (req: http.IncomingMessage, parsedBody?: Record<string, any>) => AuthenticatedPrincipal | null;
+  enforceAuth?: (req: http.IncomingMessage, res: http.ServerResponse, parsedBody?: Record<string, any>) => AuthenticatedPrincipal | null;
+}
+
+function resolveBearerPrincipal(req: http.IncomingMessage, ctx?: QuadraticRouteContext, body?: Record<string, any>): AuthenticatedPrincipal | null {
+  if (ctx?.resolvePrincipal) {
+    const p = ctx.resolvePrincipal(req, body);
+    if (p?.did) return p;
+  }
+  const authHeader = String(req.headers.authorization || '').trim();
+  if (authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7).trim();
+    if (token) {
+      const user = sovraDb.findUserBySessionToken(token);
+      if (user) {
+        return {
+          did: user.did,
+          role: (user as any).role || 'USER',
+          sessionId: 'bearer',
+          authMethod: 'session',
+        } as unknown as AuthenticatedPrincipal;
+      }
+    }
+  }
+  return null;
+}
+
+function sendJson(res: http.ServerResponse, statusCode: number, data: any, req?: http.IncomingMessage) {
+  sendSecureJson(res, statusCode, data, req);
 }
 
 function enrichCampaign(c?: any) {
@@ -55,7 +79,8 @@ function parseJsonBody(req: http.IncomingMessage, maxBytes = 2 * 1024 * 1024): P
 
 export async function handleQuadraticRoutes(
   req: http.IncomingMessage,
-  res: http.ServerResponse
+  res: http.ServerResponse,
+  ctx?: QuadraticRouteContext,
 ): Promise<boolean> {
   const url = req.url || '';
   const method = req.method || 'GET';
@@ -65,23 +90,27 @@ export async function handleQuadraticRoutes(
   }
 
   if (method === 'OPTIONS') {
-    res.writeHead(200, {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Sovra-DID, X-Sovra-Signature',
-    });
-    res.end();
-    return true;
+    return handleSecureOptionsPreflight(req, res);
   }
 
   // 1. POST /api/studio/quadratic/create - Launches a milestone-governed crowdfunding campaign
   if (method === 'POST' && url === '/api/studio/quadratic/create') {
     try {
       const body = await parseJsonBody(req);
-      const { creatorDid, title, goalAmountSov, milestones, durationDays } = body;
+      const principal = ctx?.enforceAuth
+        ? ctx.enforceAuth(req, res, body)
+        : resolveBearerPrincipal(req, ctx, body);
+      if (!principal) {
+        if (!ctx?.enforceAuth) sendJson(res, 401, { ok: false, error: 'Unauthorized: Valid session authentication required' }, req);
+        return true;
+      }
+      const { title, goalAmountSov, milestones, durationDays } = body;
+      const requestedCreatorDid = typeof body.creatorDid === 'string' ? body.creatorDid.trim() : '';
+      if (!enforceActorOwnership(res, principal, requestedCreatorDid, req)) return true;
+      const creatorDid = principal.did;
 
-      if (!creatorDid || !title || !goalAmountSov) {
-        sendJson(res, 400, { ok: false, error: 'creatorDid, title, and goalAmountSov are required' });
+      if (!title || !goalAmountSov) {
+        sendJson(res, 400, { ok: false, error: 'title and goalAmountSov are required' }, req);
         return true;
       }
 
@@ -109,27 +138,21 @@ export async function handleQuadraticRoutes(
   if (method === 'POST' && url === '/api/studio/quadratic/pledge') {
     try {
       const body = await parseJsonBody(req);
-      const { campaignId, backerDid, amountSov } = body;
-
-      if (!campaignId || !backerDid || isNaN(Number(amountSov)) || Number(amountSov) <= 0) {
-        sendJson(res, 400, { ok: false, error: 'campaignId, backerDid, and valid positive amountSov are required' });
+      const principal = ctx?.enforceAuth
+        ? ctx.enforceAuth(req, res, body)
+        : resolveBearerPrincipal(req, ctx, body);
+      if (!principal) {
+        if (!ctx?.enforceAuth) sendJson(res, 401, { ok: false, error: 'Unauthorized: Valid session authentication required' }, req);
         return true;
       }
 
-      // Authorization / BOLA Defense
-      const authHeader = req.headers.authorization;
-      const xDid = (req.headers['x-sovra-did'] || req.headers['did']) as string;
-      let callerDid: string | null = null;
-      if (authHeader && authHeader.startsWith('Bearer ')) {
-        const token = authHeader.substring(7).trim();
-        const user = sovraDb.findUserBySessionToken(token);
-        if (user) callerDid = user.did;
-      } else if (xDid) {
-        callerDid = xDid.trim();
-      }
+      const { campaignId, amountSov } = body;
+      const requestedBackerDid = typeof body.backerDid === 'string' ? body.backerDid.trim() : '';
+      if (!enforceActorOwnership(res, principal, requestedBackerDid, req)) return true;
+      const backerDid = principal.did;
 
-      if (callerDid && callerDid !== backerDid) {
-        sendJson(res, 403, { ok: false, error: 'Forbidden: Cannot pledge funds on behalf of another sovereign DID' });
+      if (!campaignId || isNaN(Number(amountSov)) || Number(amountSov) <= 0) {
+        sendJson(res, 400, { ok: false, error: 'campaignId and valid positive amountSov are required' }, req);
         return true;
       }
 
@@ -157,28 +180,30 @@ export async function handleQuadraticRoutes(
   if (method === 'POST' && url === '/api/studio/quadratic/release-milestone') {
     try {
       const body = await parseJsonBody(req);
-      const { campaignId, milestoneIndex } = body;
-
-      if (!campaignId || milestoneIndex === undefined) {
-        sendJson(res, 400, { ok: false, error: 'campaignId and milestoneIndex are required' });
+      const principal = ctx?.enforceAuth
+        ? ctx.enforceAuth(req, res, body)
+        : resolveBearerPrincipal(req, ctx, body);
+      if (!principal) {
+        if (!ctx?.enforceAuth) sendJson(res, 401, { ok: false, error: 'Unauthorized: Valid session authentication required' }, req);
         return true;
       }
 
-      // Authorization: Only campaign creator or admin can release milestone funds
-      const authHeader = req.headers.authorization;
-      const xDid = (req.headers['x-sovra-did'] || req.headers['did']) as string;
-      let callerDid: string | null = null;
-      if (authHeader && authHeader.startsWith('Bearer ')) {
-        const token = authHeader.substring(7).trim();
-        const user = sovraDb.findUserBySessionToken(token);
-        if (user) callerDid = user.did;
-      } else if (xDid) {
-        callerDid = xDid.trim();
+      const { campaignId, milestoneIndex } = body;
+      if (!campaignId || milestoneIndex === undefined) {
+        sendJson(res, 400, { ok: false, error: 'campaignId and milestoneIndex are required' }, req);
+        return true;
       }
 
+      // Authorization: Only campaign creator or verified ADMIN/SUPER_ADMIN can release milestone funds
       const campaign = (sovraDb.getQuadraticEscrows() || []).find((c: any) => c.campaignId === campaignId || c.id === campaignId);
-      if (campaign && callerDid && callerDid !== campaign.creatorDid && callerDid !== 'did:sovra:admin') {
-        sendJson(res, 403, { ok: false, error: 'Forbidden: Only the campaign creator can release milestones' });
+      const callerRole = String((principal as any).role || '').toUpperCase();
+      const isAdmin = callerRole === 'ADMIN' || callerRole === 'SUPER_ADMIN';
+      if (!campaign) {
+        sendJson(res, 404, { ok: false, error: 'Campaign not found' }, req);
+        return true;
+      }
+      if (principal.did !== campaign.creatorDid && !isAdmin) {
+        sendJson(res, 403, { ok: false, error: 'Forbidden: Only the campaign creator or administrator can release milestones' }, req);
         return true;
       }
 
@@ -205,10 +230,26 @@ export async function handleQuadraticRoutes(
   if (method === 'POST' && url === '/api/studio/quadratic/refund') {
     try {
       const body = await parseJsonBody(req);
-      const campaignId = body.campaignId;
+      const principal = ctx?.enforceAuth
+        ? ctx.enforceAuth(req, res, body)
+        : resolveBearerPrincipal(req, ctx, body);
+      if (!principal) {
+        if (!ctx?.enforceAuth) sendJson(res, 401, { ok: false, error: 'Unauthorized: Valid session authentication required' }, req);
+        return true;
+      }
 
+      const campaignId = body.campaignId;
       if (!campaignId) {
-        sendJson(res, 400, { ok: false, error: 'campaignId is required' });
+        sendJson(res, 400, { ok: false, error: 'campaignId is required' }, req);
+        return true;
+      }
+
+      const campaign = (sovraDb.getQuadraticEscrows() || []).find((c: any) => c.campaignId === campaignId || c.id === campaignId);
+      const callerRole = String((principal as any).role || '').toUpperCase();
+      const isAdmin = callerRole === 'ADMIN' || callerRole === 'SUPER_ADMIN';
+      const isBacker = Boolean(campaign && Array.isArray(campaign.pledges) && campaign.pledges.some((p: any) => p.backerDid === principal.did));
+      if (campaign && principal.did !== campaign.creatorDid && !isBacker && !isAdmin) {
+        sendJson(res, 403, { ok: false, error: 'Forbidden: Only campaign participants or administrator may initiate refund' }, req);
         return true;
       }
 

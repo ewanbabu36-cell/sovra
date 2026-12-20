@@ -1,14 +1,33 @@
 import http from 'node:http';
 import { sovraDb } from '../database-engine.ts';
+import { sendSecureJson, handleSecureOptionsPreflight, enforceActorOwnership } from './route-security.ts';
+import type { AuthenticatedPrincipal } from '../../packages/identity/dist/index.js';
 
-function sendJson(res: http.ServerResponse, statusCode: number, data: any) {
-  res.writeHead(statusCode, {
-    'Content-Type': 'application/json',
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Sovra-DID, X-Sovra-Signature',
-  });
-  res.end(JSON.stringify(data));
+export interface DepinRouteContext {
+  resolvePrincipal?: (req: http.IncomingMessage, body?: Record<string, any>) => AuthenticatedPrincipal | null;
+  enforceAuth?: (req: http.IncomingMessage, res: http.ServerResponse, body?: Record<string, any>) => AuthenticatedPrincipal | null;
+}
+
+function resolveDepinBearerPrincipal(req: http.IncomingMessage, ctx?: DepinRouteContext, body?: Record<string, any>): AuthenticatedPrincipal | null {
+  if (ctx?.resolvePrincipal) {
+    const p = ctx.resolvePrincipal(req, body);
+    if (p?.did) return p;
+  }
+  const authHeader = String(req.headers.authorization || '').trim();
+  if (authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7).trim();
+    if (token) {
+      const user = sovraDb.findUserBySessionToken(token);
+      if (user) {
+        return { did: user.did, role: (user as any).role || 'USER', sessionId: 'bearer', authMethod: 'session' } as unknown as AuthenticatedPrincipal;
+      }
+    }
+  }
+  return null;
+}
+
+function sendJson(res: http.ServerResponse, statusCode: number, data: any, req?: http.IncomingMessage) {
+  sendSecureJson(res, statusCode, data, req);
 }
 
 function parseJsonBody(req: http.IncomingMessage, maxBytes = 2 * 1024 * 1024): Promise<any> {
@@ -43,7 +62,8 @@ function parseJsonBody(req: http.IncomingMessage, maxBytes = 2 * 1024 * 1024): P
 
 export async function handleDepinRoutes(
   req: http.IncomingMessage,
-  res: http.ServerResponse
+  res: http.ServerResponse,
+  ctx?: DepinRouteContext,
 ): Promise<boolean> {
   const url = req.url || '';
   const method = req.method || 'GET';
@@ -53,27 +73,29 @@ export async function handleDepinRoutes(
   }
 
   if (method === 'OPTIONS') {
-    res.writeHead(200, {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Sovra-DID, X-Sovra-Signature',
-    });
-    res.end();
-    return true;
+    return handleSecureOptionsPreflight(req, res);
   }
 
   // 1. POST /api/depin/mesh/start - Register node as a local DePIN micro-ISP hotspot
   if (method === 'POST' && url === '/api/depin/mesh/start') {
     try {
       const body = await parseJsonBody(req);
-      const hotspotNodeDid = body.hotspotNodeDid;
-      const clientPeerDid = body.clientPeerDid || 'did:sovra:guest_mesh_peer';
-      const ratePerMbSov = Number(body.ratePerMbSov || 0.001);
-
-      if (!hotspotNodeDid) {
-        sendJson(res, 400, { ok: false, error: 'hotspotNodeDid is required' });
+      const principal = ctx?.enforceAuth
+        ? ctx.enforceAuth(req, res, body)
+        : resolveDepinBearerPrincipal(req, ctx, body);
+      if (!principal) {
+        if (!ctx?.enforceAuth) sendJson(res, 401, { ok: false, error: 'Unauthorized: Valid session authentication required' }, req);
         return true;
       }
+      const requestedHostDid = typeof body.hotspotNodeDid === 'string' ? body.hotspotNodeDid.trim() : '';
+      if (!enforceActorOwnership(res, principal, requestedHostDid, req)) return true;
+      const hotspotNodeDid = principal.did;
+      const clientPeerDid = body.clientPeerDid;
+      if (!clientPeerDid || typeof clientPeerDid !== 'string' || !clientPeerDid.trim()) {
+        sendJson(res, 400, { ok: false, error: 'clientPeerDid is required' }, req);
+        return true;
+      }
+      const ratePerMbSov = Number(body.ratePerMbSov || 0.001);
 
       const result = sovraDb.startDepinSession({
         hotspotNodeDid,
@@ -98,11 +120,25 @@ export async function handleDepinRoutes(
   if (method === 'POST' && url === '/api/depin/mesh/meter') {
     try {
       const body = await parseJsonBody(req);
+      const principal = ctx?.enforceAuth
+        ? ctx.enforceAuth(req, res, body)
+        : resolveDepinBearerPrincipal(req, ctx, body);
+      if (!principal) {
+        if (!ctx?.enforceAuth) sendJson(res, 401, { ok: false, error: 'Unauthorized: Valid session authentication required' }, req);
+        return true;
+      }
       const sessionId = body.sessionId;
       const bytesRelayed = Number(body.bytesRelayed || 0);
 
       if (!sessionId || bytesRelayed <= 0 || bytesRelayed > 500 * 1024 * 1024) {
-        sendJson(res, 400, { ok: false, error: 'sessionId and valid positive bytesRelayed (max 500 MB) are required' });
+        sendJson(res, 400, { ok: false, error: 'sessionId and valid positive bytesRelayed (max 500 MB) are required' }, req);
+        return true;
+      }
+
+      const existingSession = sovraDb.getDepinSessions().find((s: any) => s.sessionId === sessionId);
+      const callerRole = String((principal as any).role || '').toUpperCase();
+      if (existingSession && existingSession.hotspotNodeDid !== principal.did && callerRole !== 'ADMIN' && callerRole !== 'SUPER_ADMIN') {
+        sendJson(res, 403, { ok: false, error: 'Forbidden: Only session hotspot operator may meter relay chunks' }, req);
         return true;
       }
 

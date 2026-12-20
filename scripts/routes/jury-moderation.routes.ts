@@ -12,6 +12,7 @@
 
 import http from 'node:http';
 import { sovraDb } from '../database-engine.ts';
+import { isStrictAuthRequired, hasAuthCredentials, sendSecureJson } from './route-security.ts';
 import type { AuthenticatedPrincipal } from '../../packages/identity/dist/index.js';
 
 export interface JuryModerationRouteContext {
@@ -230,6 +231,13 @@ export async function handleJuryModerationRoutes(ctx: JuryModerationRouteContext
       try {
         const parsed = body ? JSON.parse(body) : {};
         const caseId = String(parsed.ballotId || parsed.caseId || '');
+        const resolvedPrincipal = enforceAuth(req, res, parsed);
+        if (!resolvedPrincipal) return true;
+        const allowedModRoles = new Set(['SUPER_ADMIN', 'SECURITY_ADMIN', 'MODERATOR', 'CONTENT_MODERATOR', 'TRUST_SAFETY', 'ADMIN']);
+        if (!allowedModRoles.has(String(resolvedPrincipal.role || ''))) {
+          sendSecureJson(res, 403, { ok: false, error: 'Forbidden: Moderator or administrator role required to resolve jury case' }, req);
+          return true;
+        }
         const result = sovraDb.finalizeJuryCase(caseId, true);
         if (!result.ok) {
           const statusCode = result.error?.includes('not found') ? 404 : 400;
@@ -335,6 +343,15 @@ export async function handleJuryModerationRoutes(ctx: JuryModerationRouteContext
         try {
           const parsed = body ? JSON.parse(body) : {};
           const force = Boolean(parsed.force);
+          if (isStrictAuthRequired(req) || hasAuthCredentials(req)) {
+            const resolvedPrincipal = enforceAuth(req, res, parsed);
+            if (!resolvedPrincipal) return true;
+            const allowedModRoles = new Set(['SUPER_ADMIN', 'SECURITY_ADMIN', 'MODERATOR', 'CONTENT_MODERATOR', 'TRUST_SAFETY', 'ADMIN']);
+            if (!allowedModRoles.has(String(resolvedPrincipal.role || ''))) {
+              sendSecureJson(res, 403, { ok: false, error: 'Forbidden: Moderator or administrator role required to finalize case' }, req);
+              return true;
+            }
+          }
           const result = sovraDb.finalizeJuryCase(caseId, force);
           if (!result.ok) {
             const statusCode = result.error?.includes('not found') ? 404 : 400;

@@ -26,7 +26,7 @@ describe('Adversarial BOLA / IDOR & Authentication Defense Matrix', { timeout: 2
     const rA = await fetch(`${BASE_URL}/api/user/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ handle: aliceHandle, name: 'Alice Sec', device: 'Workstation' }),
+      body: JSON.stringify({ handle: aliceHandle, name: 'Alice Sec', device: 'Workstation', securityPin: '123456' }),
     });
     expect(rA.status).toBe(200);
     const dA = await rA.json();
@@ -37,7 +37,7 @@ describe('Adversarial BOLA / IDOR & Authentication Defense Matrix', { timeout: 2
     const rB = await fetch(`${BASE_URL}/api/user/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ handle: bobHandle, name: 'Bob Sec', device: 'Mobile' }),
+      body: JSON.stringify({ handle: bobHandle, name: 'Bob Sec', device: 'Mobile', securityPin: '123456' }),
     });
     expect(rB.status).toBe(200);
     const dB = await rB.json();
@@ -48,7 +48,7 @@ describe('Adversarial BOLA / IDOR & Authentication Defense Matrix', { timeout: 2
     const rC = await fetch(`${BASE_URL}/api/user/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ handle: eveHandle, name: 'Eve Attacker', device: 'Attacker Rig' }),
+      body: JSON.stringify({ handle: eveHandle, name: 'Eve Attacker', device: 'Attacker Rig', securityPin: '123456' }),
     });
     expect(rC.status).toBe(200);
     const dC = await rC.json();

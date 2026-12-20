@@ -31,9 +31,13 @@ import network.sovra.mobile.ble.SovraBleModule
 import network.sovra.mobile.net.SovraHttpBridge
 import network.sovra.mobile.p2p.SovraWifiDirectModule
 import network.sovra.mobile.push.SovraUnifiedPushHub
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
 import network.sovra.mobile.push.SovraUnifiedPushJsBridge
 import network.sovra.mobile.security.SovraHardwareKeystore
+import network.sovra.mobile.security.SovraIntegrityJsBridge
 import network.sovra.mobile.update.SovraUpdaterJsBridge
+import org.json.JSONObject
 
 class MainActivity : AppCompatActivity() {
 
@@ -85,12 +89,13 @@ class MainActivity : AppCompatActivity() {
                 javaScriptEnabled = true
                 domStorageEnabled = true
                 databaseEnabled = true
-                allowFileAccess = true
+                // Disable arbitrary file:// and content:// reads while preserving /android_asset/ bundle loading
+                allowFileAccess = false
                 @Suppress("DEPRECATION")
                 allowFileAccessFromFileURLs = false
                 @Suppress("DEPRECATION")
                 allowUniversalAccessFromFileURLs = false
-                allowContentAccess = true
+                allowContentAccess = false
                 mediaPlaybackRequiresUserGesture = false
                 cacheMode = WebSettings.LOAD_DEFAULT
                 useWideViewPort = true
@@ -152,7 +157,7 @@ class MainActivity : AppCompatActivity() {
         val wifiDirectBridge = SovraWifiDirectJsBridge(this, wifiDirectModule, webView)
         webView.addJavascriptInterface(wifiDirectBridge, "SovraWifiDirectNative")
 
-        val keystoreBridge = SovraKeystoreJsBridge(hardwareKeystore)
+        val keystoreBridge = SovraKeystoreJsBridge(this, webView, hardwareKeystore)
         webView.addJavascriptInterface(keystoreBridge, "SovraKeystoreNative")
 
         val httpBridge = SovraHttpBridge(this, webView)
@@ -165,6 +170,9 @@ class MainActivity : AppCompatActivity() {
         val updaterBridge = SovraUpdaterJsBridge(this)
         webView.addJavascriptInterface(updaterBridge, "SovraUpdaterNative")
 
+        val integrityBridge = SovraIntegrityJsBridge(this, webView)
+        webView.addJavascriptInterface(integrityBridge, "SovraIntegrityNative")
+
         // Forward Wi-Fi Direct async discovery & media events into DOM CustomEvents
         wifiDirectModule.onDeviceDiscovered = { address, name, primaryType, status ->
             val json = org.json.JSONObject().apply {
@@ -173,9 +181,10 @@ class MainActivity : AppCompatActivity() {
                 put("primaryType", primaryType)
                 put("status", status)
             }
+            val safeDiscovered = org.json.JSONObject.quote(json.toString())
             runOnUiThread {
                 webView.evaluateJavascript(
-                    "window.dispatchEvent(new CustomEvent('onWifiP2pDeviceDiscovered', { detail: $json }));",
+                    "window.dispatchEvent(new CustomEvent('onWifiP2pDeviceDiscovered', { detail: JSON.parse($safeDiscovered) }));",
                     null
                 )
             }
@@ -186,9 +195,10 @@ class MainActivity : AppCompatActivity() {
                 put("isGroupOwner", isGo)
                 put("groupOwnerAddress", goAddr ?: "")
             }
+            val safeConn = org.json.JSONObject.quote(json.toString())
             runOnUiThread {
                 webView.evaluateJavascript(
-                    "window.dispatchEvent(new CustomEvent('onWifiP2pConnectionChanged', { detail: $json }));",
+                    "window.dispatchEvent(new CustomEvent('onWifiP2pConnectionChanged', { detail: JSON.parse($safeConn) }));",
                     null
                 )
             }
@@ -824,7 +834,11 @@ class SovraWifiDirectJsBridge(
     }
 }
 
-class SovraKeystoreJsBridge(private val hardwareKeystore: SovraHardwareKeystore) {
+class SovraKeystoreJsBridge(
+    private val activity: AppCompatActivity,
+    private val webView: WebView,
+    private val hardwareKeystore: SovraHardwareKeystore
+) {
     @JavascriptInterface
     fun isHardwareBacked(): Boolean = hardwareKeystore.isHardwareBacked()
 
@@ -832,8 +846,130 @@ class SovraKeystoreJsBridge(private val hardwareKeystore: SovraHardwareKeystore)
     fun isStrongBoxOrTee(): Boolean = hardwareKeystore.isStrongBoxOrTee()
 
     @JavascriptInterface
+    fun isBiometricAvailable(): Boolean = hardwareKeystore.canAuthenticateBiometric(activity)
+
+    @JavascriptInterface
     fun wrapSecret(secretBase64: String): String = hardwareKeystore.wrapSecret(secretBase64)
 
     @JavascriptInterface
     fun unwrapSecret(wrappedJson: String): String = hardwareKeystore.unwrapSecret(wrappedJson)
+
+    @JavascriptInterface
+    fun wrapSecretBiometric(requestId: String, secretBase64: String): Boolean {
+        if (!hardwareKeystore.canAuthenticateBiometric(activity)) {
+            emitBiometricResult(requestId, false, "ERR_BIOMETRIC_UNAVAILABLE", "Biometric or device credential hardware unavailable", null)
+            return false
+        }
+        return try {
+            val cipher = hardwareKeystore.getBiometricEncryptCipher()
+            showBiometricPrompt(
+                requestId = requestId,
+                title = "Protect Sovra Secret Key",
+                subtitle = "Authenticate to seal key material in hardware keystore",
+                cryptoObject = BiometricPrompt.CryptoObject(cipher)
+            ) { authCipher ->
+                val wrapped = hardwareKeystore.wrapSecretWithAuthenticatedCipher(secretBase64, authCipher)
+                emitBiometricResult(requestId, true, null, null, wrapped)
+            }
+            true
+        } catch (e: Exception) {
+            emitBiometricResult(requestId, false, "ERR_BIOMETRIC_INIT_FAILED", e.message ?: "Cipher init failed", null)
+            false
+        }
+    }
+
+    @JavascriptInterface
+    fun unwrapSecretBiometric(requestId: String, wrappedJson: String): Boolean {
+        if (!hardwareKeystore.canAuthenticateBiometric(activity)) {
+            emitBiometricResult(requestId, false, "ERR_BIOMETRIC_UNAVAILABLE", "Biometric or device credential hardware unavailable", null)
+            return false
+        }
+        return try {
+            val cipher = hardwareKeystore.getBiometricDecryptCipher(wrappedJson)
+            showBiometricPrompt(
+                requestId = requestId,
+                title = "Unlock Sovra Signing Key",
+                subtitle = "Authenticate to authorize cryptographic operation",
+                cryptoObject = BiometricPrompt.CryptoObject(cipher)
+            ) { authCipher ->
+                val unwrapped = hardwareKeystore.unwrapSecretWithAuthenticatedCipher(wrappedJson, authCipher)
+                emitBiometricResult(requestId, true, null, null, unwrapped)
+            }
+            true
+        } catch (e: Exception) {
+            emitBiometricResult(requestId, false, "ERR_BIOMETRIC_INIT_FAILED", e.message ?: "Cipher init failed", null)
+            false
+        }
+    }
+
+    private fun showBiometricPrompt(
+        requestId: String,
+        title: String,
+        subtitle: String,
+        cryptoObject: BiometricPrompt.CryptoObject,
+        onAuthenticated: (javax.crypto.Cipher) -> Unit
+    ) {
+        activity.runOnUiThread {
+            val executor = ContextCompat.getMainExecutor(activity)
+            val prompt = BiometricPrompt(activity, executor, object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    val authedCipher = result.cryptoObject?.cipher
+                    if (authedCipher == null) {
+                        emitBiometricResult(requestId, false, "ERR_CRYPTO_OBJECT_MISSING", "Authenticated CryptoObject missing", null)
+                        return
+                    }
+                    try {
+                        onAuthenticated(authedCipher)
+                    } catch (e: Exception) {
+                        emitBiometricResult(requestId, false, "ERR_KEYSTORE_OP_FAILED", e.message ?: "Keystore operation failed", null)
+                    }
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    emitBiometricResult(requestId, false, "ERR_BIOMETRIC_AUTH_$errorCode", errString.toString(), null)
+                }
+
+                override fun onAuthenticationFailed() {
+                    // Prompt stays visible for retries until user cancels or locks out
+                }
+            })
+
+            val promptBuilder = BiometricPrompt.PromptInfo.Builder()
+                .setTitle(title)
+                .setSubtitle(subtitle)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                promptBuilder.setAllowedAuthenticators(
+                    BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                )
+            } else {
+                promptBuilder
+                    .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                    .setNegativeButtonText("Cancel")
+            }
+            prompt.authenticate(promptBuilder.build(), cryptoObject)
+        }
+    }
+
+    private fun emitBiometricResult(
+        requestId: String,
+        ok: Boolean,
+        code: String?,
+        error: String?,
+        payload: String?
+    ) {
+        val obj = JSONObject().apply {
+            put("requestId", requestId)
+            put("ok", ok)
+            if (code != null) put("code", code)
+            if (error != null) put("error", error)
+            if (payload != null) put("result", payload)
+        }
+        val quoted = JSONObject.quote(obj.toString())
+        activity.runOnUiThread {
+            webView.evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('onBiometricKeystoreResult', { detail: JSON.parse($quoted) }));",
+                null
+            )
+        }
+    }
 }

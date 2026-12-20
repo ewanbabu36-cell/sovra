@@ -4,8 +4,8 @@
  */
 
 import { Result, ok, err } from '@sovra/shared';
-import { SovraIdentityKey, SovraDeviceKey } from '@sovra/identity';
-import { SovraP2PNode } from '@sovra/p2p';
+import { SovraIdentityKey, SovraDeviceKey, isValidEd25519DidKey, decodeEd25519DidKey } from '@sovra/identity';
+import { SovraP2PNode, EventValidationPipeline } from '@sovra/p2p';
 import { MemoryBlockstore, CID } from '@sovra/storage';
 
 export interface CommunityMemberRecord {
@@ -27,6 +27,7 @@ export class CommunityNodeDaemon {
   public blockstore?: MemoryBlockstore | undefined;
   private readonly members = new Map<string, CommunityMemberRecord>();
   private readonly pinnedCids = new Set<string>();
+  private readonly seenEventIds = new Set<string>();
   private _isRunning = false;
 
   constructor(private readonly config: CommunityNodeConfig) {}
@@ -70,12 +71,37 @@ export class CommunityNodeDaemon {
         return err(p2pRes.error);
       }
 
-      // 3. Subscribe to Community Topic
+      // 3. Subscribe to Community Topic (Cryptographically Validated via 10-Step Pipeline)
       const communityTopic = `/sovra/community/${this.config.communityId}`;
       await this.p2pNode.pubsub.subscribe(communityTopic, (msg) => {
         try {
-          const payload = JSON.parse(new TextDecoder().decode(msg.data));
-          if (payload.type === 'MEMBER_JOIN' && this.config.enableMemberDirectory) {
+          const validation = EventValidationPipeline.validate(msg.data, {
+            topic: communityTopic,
+            seenEventIds: this.seenEventIds,
+          });
+          if (!validation.isValid) {
+            return;
+          }
+          if (this.seenEventIds.size > 50_000) {
+            this.seenEventIds.clear();
+          }
+          const validatedEvent = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(msg.data)) as {
+            pubkey?: string;
+            content?: unknown;
+          };
+          const contentRaw = validatedEvent.content;
+          const payload = typeof contentRaw === 'string' ? JSON.parse(contentRaw) : (contentRaw as any);
+          if (payload && payload.type === 'MEMBER_JOIN' && typeof payload.did === 'string' && this.config.enableMemberDirectory) {
+            if (isValidEd25519DidKey(payload.did)) {
+              const didPubHex = Buffer.from(decodeEd25519DidKey(payload.did)).toString('hex').toLowerCase();
+              if (didPubHex !== String(validatedEvent.pubkey || '').toLowerCase()) {
+                return;
+              }
+            } else if (typeof payload.signerPubKeyHex === 'string') {
+              if (payload.signerPubKeyHex.toLowerCase() !== String(validatedEvent.pubkey || '').toLowerCase()) {
+                return;
+              }
+            }
             this.addMember(payload.did, 'member');
           }
         } catch {}

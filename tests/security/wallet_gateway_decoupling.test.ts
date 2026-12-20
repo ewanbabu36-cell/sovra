@@ -339,9 +339,11 @@ describe('SOVRA Phase 1 Cryptographic Decoupling & Gateway Security (P1-INFRA-CR
     expect(liveRoutesSource).not.toContain('validator-0.key.json');
     expect(studioRoutesSource).not.toContain('validator-0.key.json');
 
-    // Confirm validator key still exists securely inside chain directory
+    // Confirm plaintext validator keys have been eliminated and encrypted Scrypt keystores exist
     const validatorKeyPath = path.resolve(process.cwd(), 'chain/mytestnet/node0/validator-0.key.json');
-    expect(fs.existsSync(validatorKeyPath)).toBe(true);
+    expect(fs.existsSync(validatorKeyPath)).toBe(false);
+    const rotatedKeystorePath = path.resolve(process.cwd(), 'chain/rotated_keystores/validator-0.keystore');
+    expect(fs.existsSync(rotatedKeystorePath)).toBe(true);
   });
 
   // --------------------------------------------------------------------------
@@ -395,18 +397,31 @@ describe('SOVRA Phase 1 Cryptographic Decoupling & Gateway Security (P1-INFRA-CR
   // --------------------------------------------------------------------------
   // 10. Gateway /api/wallet/stats Does Not Leak Validator Address
   // --------------------------------------------------------------------------
-  it('10. verifies /api/wallet/stats does not expose validator-0 address in onChainInfo', async () => {
+  it('10. verifies /api/wallet/stats requires authentication and does not expose validator-0 address in onChainInfo', async () => {
     const userWallet = generateWallet();
-    const res = await fetch(`${GATEWAY_BASE}/api/wallet/stats?address=${encodeURIComponent(userWallet.address)}`);
+    const unauth = await fetch(`${GATEWAY_BASE}/api/wallet/stats?address=${encodeURIComponent(userWallet.address)}`);
+    expect(unauth.status).toBe(401);
+
+    const regRes = await fetch(`${GATEWAY_BASE}/api/user/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ handle: `@stats_check_${Date.now()}`, displayName: 'Stats Check' }),
+    });
+    expect(regRes.status).toBe(200);
+    const regData = await regRes.json();
+
+    const res = await fetch(`${GATEWAY_BASE}/api/wallet/stats?address=${encodeURIComponent(userWallet.address)}`, {
+      headers: { Authorization: `Bearer ${regData.sessionToken}` },
+    });
     expect(res.status).toBe(200);
 
     const data = await res.json();
     expect(data.ok).toBe(true);
     expect(data.onChain).toBeDefined();
 
-    // If address is returned, it must be the queried user's address, NEVER the validator's address
+    // If address is returned, it must be the queried user's address, NEVER a validator's address
     const validatorKey = JSON.parse(
-      fs.readFileSync(path.resolve(process.cwd(), 'chain/mytestnet/node0/validator-0.key.json'), 'utf8'),
+      fs.readFileSync(path.resolve(process.cwd(), 'chain/rotated_keystores/validator-0.keystore'), 'utf8'),
     );
     if (data.onChain.address) {
       expect(data.onChain.address).not.toBe(validatorKey.address);

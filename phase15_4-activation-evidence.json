@@ -7,7 +7,7 @@
     {
       "height": 39999,
       "app_hash": "69a9a8b61e106ea23000b101e1fa0899d6544efc949f26079587c97a0ae63262",
-      "proposer_address": "sovra19875263ba9ccbae608f17ada8026b88c4ba2a22b",
+      "proposer_address": "sovra1c1ab132f8a27579241c7f917feac37c480dbb061",
       "commit_power": 100,
       "commit_signatures_count": 4,
       "validator_set_used": "GENESIS_VALIDATOR_SET"
@@ -15,7 +15,7 @@
     {
       "height": 40000,
       "app_hash": "fa745f10a6d0c5b3dd7b0019319f8d180b0821b1c8d3437a4d4d7c1186dc6dd5",
-      "proposer_address": "sovra1d8df546a32b230df13f4310d727b42ffd3df1c6c",
+      "proposer_address": "sovra1c50c0e2ff1416a31eadec576ce27b014f3eeda79",
       "commit_power": 100,
       "commit_signatures_count": 4,
       "validator_set_used": "REPLACEMENT_VALIDATOR_SET"
@@ -23,7 +23,7 @@
     {
       "height": 40001,
       "app_hash": "ac909a9193bb8ae178186a9ba973ae80fd15ec428fb3eb5400f7980d5fdee52e",
-      "proposer_address": "sovra1d9ddddd83e251568448582e28b5f3cc59c2c562d",
+      "proposer_address": "sovra11c6e973172f3fb0a95a6da6eb9740963691c0b28",
       "commit_power": 75,
       "commit_signatures_count": 3,
       "validator_set_used": "REPLACEMENT_VALIDATOR_SET"
@@ -31,10 +31,10 @@
   ],
   "revocation_enforcement": {
     "genesis_validators_revoked": [
-      "sovra142d720864b08281a65765fd5c6bfc15fac61caf9",
-      "sovra1da266ce1ed4f9bee79b1f67cd125d4e2dd36fe82",
-      "sovra19875263ba9ccbae608f17ada8026b88c4ba2a22b",
-      "sovra114522657de5d41b757ec59e2c211d1f0124b3408"
+      "sovra1af7ac6165e63ed24e8e379058634f5d8e33b986b",
+      "sovra14ba25d1f1a964fda1133f247baace4e4c44f41b4",
+      "sovra1c1ab132f8a27579241c7f917feac37c480dbb061",
+      "sovra1662e782283624c5d038ab643698d7881277197cd"
     ],
     "rejection_error_code": "ERR_REVOKED_VALIDATOR",
     "atomic_activation": true

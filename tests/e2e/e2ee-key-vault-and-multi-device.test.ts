@@ -114,7 +114,7 @@ describe('Sovereign Key Vault & Multi-Device Pairing Suite (Loop #8)', () => {
 
     expect(claimRes.status).toBe(200);
     expect(claimRes.data.ok).toBe(true);
-    expect(claimRes.data.sessionToken).toMatch(/^stk_\d+_[a-f0-9]+/);
+    expect(claimRes.data.sessionToken).toMatch(/^stk_[a-f0-9]{48}$/);
     expect(claimRes.data.sessionToken).not.toBe(primaryToken); // Independent session token!
     expect(claimRes.data.did).toBe(primaryDid); // Same sovereign identity!
     expect(claimRes.data.handle).toBe(primaryHandle);

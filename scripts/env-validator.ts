@@ -112,6 +112,19 @@ export function validateEnvironment(): EnvValidationResult {
     }
   }
 
+  // 2b. METRICS AUTH & UNIVERSAL LINKS PRODUCTION HYGIENE
+  if (isProduction) {
+    if (!process.env.METRICS_BEARER_TOKEN && !process.env.SOVRA_METRICS_TOKEN) {
+      warnings.push('METRICS_BEARER_TOKEN is not set; /metrics falls back to admin RBAC role checks only.');
+    }
+    if (!process.env.SOVRA_APPLE_TEAM_ID) {
+      warnings.push('SOVRA_APPLE_TEAM_ID is unset; Apple App Site Association uses placeholder Team ID.');
+    }
+    if (!process.env.SOVRA_ANDROID_CERT_SHA256) {
+      warnings.push('SOVRA_ANDROID_CERT_SHA256 is unset; Android assetlinks.json uses repository default release fingerprints.');
+    }
+  }
+
   // 3. CORS & ORIGIN VALIDATION
   const rawOrigins = process.env.SOVRA_ALLOWED_ORIGINS || '';
   const allowedOrigins = rawOrigins.split(',').map(s => s.trim()).filter(Boolean);
@@ -163,19 +176,23 @@ export function scrubSecrets(input: string): string {
   if (!input) return input;
   let scrubbed = input;
 
-  // Mask session tokens
-  scrubbed = scrubbed.replace(/(?:stk_|ses_|token=)[a-zA-Z0-9_-]{16,}/gi, match => {
+  // Mask session / refresh / provider tokens
+  scrubbed = scrubbed.replace(/(?:stk_|rtk_|ses_|sov_sess_|token=)[a-zA-Z0-9_-]{12,}/gi, match => {
     return match.substring(0, 4) + '...[REDACTED_TOKEN]';
   });
 
-  // Mask bearer tokens
+  // Mask payment provider & Stripe / Razorpay API keys
+  scrubbed = scrubbed.replace(/\b(?:sk_live_|sk_test_|rk_live_|rk_test_|rzp_live_|rzp_test_|whsec_)[a-zA-Z0-9_-]{8,}/g, '[REDACTED_API_KEY]');
+
+  // Mask bearer tokens & query token params
   scrubbed = scrubbed.replace(/Bearer\s+[a-zA-Z0-9_\-\.]{12,}/gi, 'Bearer [REDACTED_BEARER]');
+  scrubbed = scrubbed.replace(/([?&](?:token|secret|passphrase|key)=)[^&\s]+/gi, '$1[REDACTED]');
 
   // Mask private keys
   scrubbed = scrubbed.replace(/-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[^-]+-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g, '[REDACTED_PRIVATE_KEY]');
 
   // Mask passwords / PINs / throttle secrets in JSON or key-values
-  scrubbed = scrubbed.replace(/"(?:password|pin|securityPin|totpSecret|adminSecret|throttleSecret|SOVRA_THROTTLE_SECRET|secret)":\s*"[^"]+"/gi, match => {
+  scrubbed = scrubbed.replace(/"(?:password|pin|securityPin|totpSecret|adminSecret|throttleSecret|privKey|priv_key|SOVRA_THROTTLE_SECRET|secret)":\s*"[^"]+"/gi, match => {
     const key = match.split(':')[0];
     return `${key}: "[REDACTED]"`;
   });
@@ -185,6 +202,7 @@ export function scrubSecrets(input: string): string {
 }
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error' | 'fatal';
+export type ErrorReporterHook = (level: LogLevel, message: string, meta?: Record<string, any>) => void;
 
 const LOG_LEVEL_PRIORITY: Record<LogLevel, number> = {
   debug: 10,
@@ -194,39 +212,56 @@ const LOG_LEVEL_PRIORITY: Record<LogLevel, number> = {
   fatal: 50,
 };
 
+let externalErrorReporter: ErrorReporterHook | null = null;
+
+export function setErrorReporterHook(hook: ErrorReporterHook | null): void {
+  externalErrorReporter = hook;
+}
+
 export class ProductionLogger {
   private minLevelPriority: number;
-  private isJson: boolean;
 
   constructor() {
     const configuredLevel = (process.env.SOVRA_LOG_LEVEL || 'info').toLowerCase() as LogLevel;
     this.minLevelPriority = LOG_LEVEL_PRIORITY[configuredLevel] || LOG_LEVEL_PRIORITY.info;
-    this.isJson = process.env.NODE_ENV === 'production' || process.env.SOVRA_LOG_FORMAT === 'json';
+  }
+
+  private shouldEmitJson(): boolean {
+    return process.env.NODE_ENV === 'production' || process.env.SOVRA_LOG_FORMAT === 'json';
   }
 
   public log(level: LogLevel, message: string, meta?: Record<string, any>): void {
-    if (LOG_LEVEL_PRIORITY[level] < this.minLevelPriority) return;
+    const configuredLevel = (process.env.SOVRA_LOG_LEVEL || 'info').toLowerCase() as LogLevel;
+    const minPrio = LOG_LEVEL_PRIORITY[configuredLevel] || this.minLevelPriority;
+    if (LOG_LEVEL_PRIORITY[level] < minPrio) return;
 
     const timestamp = new Date().toISOString();
-    const cleanMessage = scrubSecrets(message);
+    const cleanMessage = scrubSecrets(String(message ?? ''));
+    let cleanMeta: Record<string, any> | undefined;
+    if (meta) {
+      try {
+        cleanMeta = JSON.parse(scrubSecrets(JSON.stringify(meta)));
+      } catch {
+        cleanMeta = { summary: scrubSecrets(String(meta)) };
+      }
+    }
 
-    if (this.isJson) {
+    if ((level === 'error' || level === 'fatal') && externalErrorReporter) {
+      try {
+        externalErrorReporter(level, cleanMessage, cleanMeta);
+      } catch {}
+    }
+
+    if (this.shouldEmitJson()) {
       const entry: Record<string, any> = {
         timestamp,
         level: level.toUpperCase(),
         message: cleanMessage,
       };
-      if (meta) {
-        try {
-          const serializedMeta = scrubSecrets(JSON.stringify(meta));
-          entry.meta = JSON.parse(serializedMeta);
-        } catch (_) {
-          entry.meta = meta;
-        }
-      }
+      if (cleanMeta) entry.meta = cleanMeta;
       process.stdout.write(JSON.stringify(entry) + '\n');
     } else {
-      const metaStr = meta ? ' ' + scrubSecrets(JSON.stringify(meta)) : '';
+      const metaStr = cleanMeta ? ' ' + JSON.stringify(cleanMeta) : '';
       const prefix = `[${timestamp}] [${level.toUpperCase()}]`;
       if (level === 'error' || level === 'fatal') {
         console.error(`${prefix} ${cleanMessage}${metaStr}`);

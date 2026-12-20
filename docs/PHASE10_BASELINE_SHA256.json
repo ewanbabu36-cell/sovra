@@ -1,0 +1,74 @@
+{
+  "generatedAtIso": "2026-12-15T12:49:34.634Z",
+  "branch": "main",
+  "headSha": "e91d5dc6a08d5d72b34dfe775d4ab3ea188342c6",
+  "porcelainTotal": 318,
+  "categoryCounts": {
+    "feature_implementation": 78,
+    "configuration_changes": 26,
+    "dependency_changes": 25,
+    "tests": 89,
+    "security_and_protocol": 43,
+    "generated_artifacts": 4,
+    "openapi_spec": 1,
+    "documentation": 52
+  },
+  "highCriticalChangedCount": 94,
+  "artifacts": {
+    "apps/sovra-app/dist/bundle.js": {
+      "bytes": 265721,
+      "sha256": "00e63aa92d2b96569cb1e9bfffe4f1dabb41c41c2d47997e17b5db0ad6f25789",
+      "mtimeIso": "2026-12-15T12:19:06.803Z"
+    },
+    "apps/sovra-app/dist/sovra.css": {
+      "bytes": 369930,
+      "sha256": "a3406328a4582290cf965b0761912f98b624add45a447994e2530fa0a62e0a47",
+      "mtimeIso": "2026-12-15T12:19:06.905Z"
+    },
+    "apps/sovra-mobile/dist/bundle.js": {
+      "bytes": 807569,
+      "sha256": "b83daa9141a57f00813a9d109432d5360e589ad16777443520041c525bdcc9b2",
+      "mtimeIso": "2026-12-15T12:19:05.753Z"
+    },
+    "apps/sovra-mobile/android/app/src/main/assets/bundle.js": {
+      "bytes": 807569,
+      "sha256": "b83daa9141a57f00813a9d109432d5360e589ad16777443520041c525bdcc9b2",
+      "mtimeIso": "2026-12-15T12:19:05.753Z"
+    },
+    "chain/sovrad.exe": {
+      "bytes": 30921216,
+      "sha256": "b50a3e4c1d05eaeeb1ee876fb9856450fc1ee169148912fc6ae4e915c1220eb0",
+      "mtimeIso": "2026-12-15T12:23:03.905Z"
+    },
+    "chain/cmd/sovrad/static/sovra.bundle.js": {
+      "bytes": 265721,
+      "sha256": "00e63aa92d2b96569cb1e9bfffe4f1dabb41c41c2d47997e17b5db0ad6f25789",
+      "mtimeIso": "2026-12-15T12:19:06.803Z"
+    },
+    "chain/cmd/sovrad/static/sovra.css": {
+      "bytes": 369930,
+      "sha256": "a3406328a4582290cf965b0761912f98b624add45a447994e2530fa0a62e0a47",
+      "mtimeIso": "2026-12-15T12:19:06.905Z"
+    },
+    "docs/api/openapi.json": {
+      "bytes": 1373175,
+      "sha256": "f7e4ab8686565e9b731916582a658d5824f9d86178953ae72cae10f33b8972b4",
+      "mtimeIso": "2026-12-15T12:14:29.551Z"
+    },
+    "THIRD_PARTY_NOTICES.md": {
+      "bytes": 14260,
+      "sha256": "d63109f28da46938afa5d353c7fd41747615009b94b997c61c70ae3a3383f0bc",
+      "mtimeIso": "2026-12-15T12:14:34.595Z"
+    },
+    "pnpm-lock.yaml": {
+      "bytes": 122858,
+      "sha256": "280f8eff61a1d116975667777f06e0a3ea563bea85e7c1528f9f38d799afe8c3",
+      "mtimeIso": "2026-12-07T10:07:39.774Z"
+    },
+    "chain/go.sum": {
+      "bytes": 10747,
+      "sha256": "1e831b1e8aa4058218833c74fbce8db5f80feb2e7237d7c678f862dd6fff67fd",
+      "mtimeIso": "2026-10-19T11:08:03.912Z"
+    }
+  }
+}

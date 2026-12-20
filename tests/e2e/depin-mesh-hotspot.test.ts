@@ -54,15 +54,27 @@ describe('Cycle 4: DePIN Mesh Hotspot Micro-ISP & Bandwidth Metering (Helium Kil
   const hostDid = `did:sovra:hotspot_host_${Date.now()}`;
   const clientDid = `did:sovra:mesh_client_${Date.now()}`;
   let sessionId = '';
+  const hostCtx = {
+    resolvePrincipal: () => ({ did: hostDid, role: 'USER' } as any),
+    enforceAuth: () => ({ did: hostDid, role: 'USER' } as any),
+  };
 
-  it('POST /api/depin/mesh/start initializes a DePIN tethering hotspot session', async () => {
+  it('POST /api/depin/mesh/start blocks unauthenticated callers (401) and initializes a DePIN hotspot session', async () => {
+    const unauth = createMockReqRes('POST', '/api/depin/mesh/start', {
+      hotspotNodeDid: hostDid,
+      clientPeerDid: clientDid,
+      ratePerMbSov: 0.001,
+    });
+    await handleDepinRoutes(unauth.req, unauth.res);
+    expect(unauth.getResponse().statusCode).toBe(401);
+
     const { req, res, getResponse } = createMockReqRes('POST', '/api/depin/mesh/start', {
       hotspotNodeDid: hostDid,
       clientPeerDid: clientDid,
       ratePerMbSov: 0.001,
     });
 
-    const handled = await handleDepinRoutes(req, res);
+    const handled = await handleDepinRoutes(req, res, hostCtx);
     expect(handled).toBe(true);
 
     const resp = getResponse();
@@ -77,14 +89,24 @@ describe('Cycle 4: DePIN Mesh Hotspot Micro-ISP & Bandwidth Metering (Helium Kil
     sessionId = json.session.sessionId;
   });
 
-  it('POST /api/depin/mesh/meter meters relayed bandwidth and disburses micro-SOV', async () => {
+  it('POST /api/depin/mesh/meter blocks non-operator metering (403) and disburses micro-SOV for host', async () => {
     const bytesToRelay = 10 * 1024 * 1024; // 10 MB
+    const evilMeter = createMockReqRes('POST', '/api/depin/mesh/meter', {
+      sessionId,
+      bytesRelayed: bytesToRelay,
+    });
+    await handleDepinRoutes(evilMeter.req, evilMeter.res, {
+      resolvePrincipal: () => ({ did: 'did:sovra:evil_meter', role: 'USER' } as any),
+      enforceAuth: () => ({ did: 'did:sovra:evil_meter', role: 'USER' } as any),
+    });
+    expect(evilMeter.getResponse().statusCode).toBe(403);
+
     const { req, res, getResponse } = createMockReqRes('POST', '/api/depin/mesh/meter', {
       sessionId,
       bytesRelayed: bytesToRelay,
     });
 
-    const handled = await handleDepinRoutes(req, res);
+    const handled = await handleDepinRoutes(req, res, hostCtx);
     expect(handled).toBe(true);
 
     const resp = getResponse();
@@ -97,7 +119,7 @@ describe('Cycle 4: DePIN Mesh Hotspot Micro-ISP & Bandwidth Metering (Helium Kil
 
   it('GET /api/depin/mesh/analytics aggregates DePIN network performance and operator yield', async () => {
     const { req, res, getResponse } = createMockReqRes('GET', `/api/depin/mesh/analytics?hostDid=${encodeURIComponent(hostDid)}`);
-    const handled = await handleDepinRoutes(req, res);
+    const handled = await handleDepinRoutes(req, res, hostCtx);
     expect(handled).toBe(true);
 
     const resp = getResponse();

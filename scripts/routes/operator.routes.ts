@@ -10,6 +10,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { sovraDb } from '../database-engine.ts';
+import { isStrictAuthRequired, hasAuthCredentials, sendSecureJson, enforceMetricsAccess } from './route-security.ts';
 import type { AuthenticatedPrincipal } from '../../packages/identity/dist/index.js';
 import type { PeerIdentityBinding, SovraP2PNode } from '../../packages/p2p/dist/index.js';
 import type { StorageNodeDaemon } from '../../nodes/storage-node/dist/index.js';
@@ -141,8 +142,12 @@ export async function handleOperatorRoutes(ctx: OperatorRouteContext): Promise<b
     return true;
   }
 
-  // 5. GET /metrics
+  // 5. GET /metrics (Authenticated Operator / Admin / Metrics Bearer Token only)
   if (url.pathname === '/metrics' && req.method === 'GET') {
+    const principal = ctx.resolvePrincipal ? ctx.resolvePrincipal(req) : null;
+    if (!enforceMetricsAccess(req, res, principal)) {
+      return true;
+    }
     const uptimeSec = Math.floor((Date.now() - startTime) / 1000);
     const allUsers = sovraDb.getAllUsers().length;
     const allPosts = sovraDb.getAllPosts().length;
@@ -350,6 +355,15 @@ export async function handleOperatorRoutes(ctx: OperatorRouteContext): Promise<b
 
   // 8. POST /api/operator/checkpoint
   if (url.pathname === '/api/operator/checkpoint' && req.method === 'POST') {
+    if (isStrictAuthRequired(req) || hasAuthCredentials(req)) {
+      const principal = enforceAuth(req, res);
+      if (!principal) return true;
+      const allowedOperatorRoles = new Set(['SUPER_ADMIN', 'SECURITY_ADMIN', 'INFRA_OPERATOR', 'INCIDENT_COMMANDER', 'ADMIN']);
+      if (!allowedOperatorRoles.has(String(principal.role || ''))) {
+        sendSecureJson(res, 403, { ok: false, error: 'Forbidden: Operator or administrator privileges required' }, req);
+        return true;
+      }
+    }
     try {
       sovraDb.checkpoint();
       res.writeHead(200, { 'Content-Type': 'application/json' });

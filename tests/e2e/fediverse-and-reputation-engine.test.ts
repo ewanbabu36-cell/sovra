@@ -67,23 +67,36 @@ function makeRequest(
 
 describe('🚀 SOVRA FEDIVERSE, REPUTATION & PRODUCTION OBSERVABILITY PROTOCOL', () => {
   const ts = Date.now();
-  const testFediverseDid = `did:sovra:fediverse_creator_${ts}`;
+  let testFediverseDid = `did:sovra:fediverse_creator_${ts}`;
   const testHandle = `fediverse_artist_${ts}`;
+  let fediverseToken = '';
 
-  beforeAll(() => {
-    sovraDb.registerUser({
-      did: testFediverseDid,
-      handle: `@${testHandle}`,
-      displayName: 'Fediverse Creator',
-      balanceSov: 350.0,
+  beforeAll(async () => {
+    const reg = await makeRequest('/api/user/register', {
+      method: 'POST',
+      body: {
+        handle: `@${testHandle}`,
+        displayName: 'Fediverse Creator',
+      },
+    });
+    expect(reg.status).toBe(200);
+    testFediverseDid = reg.data.user.did;
+    fediverseToken = reg.data.sessionToken;
+
+    await makeRequest('/api/wallet/faucet/claim', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${fediverseToken}` },
+      body: { amount: 50 },
     });
 
-    sovraDb.createPost({
-      authorDid: testFediverseDid,
-      authorName: 'Fediverse Creator',
-      authorHandle: `@${testHandle}`,
-      caption: 'Decentralized Sovereign Post on Sovra & Fediverse Mesh',
+    const postRes = await makeRequest('/api/feed/create', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${fediverseToken}` },
+      body: {
+        caption: 'Decentralized Sovereign Post on Sovra & Fediverse Mesh',
+      },
     });
+    expect([200, 201]).toContain(postRes.status);
   });
 
   // ==========================================================================
@@ -91,7 +104,9 @@ describe('🚀 SOVRA FEDIVERSE, REPUTATION & PRODUCTION OBSERVABILITY PROTOCOL',
   // ==========================================================================
   describe('Phase 1: W3C ActivityPub & Fediverse Gateway Bridge', () => {
     it('should resolve W3C WebFinger queries for @handle@sovra.network', async () => {
-      const res = await makeRequest(`/.well-known/webfinger?resource=acct:${testHandle}@sovra.network`);
+      const res = await makeRequest(`/.well-known/webfinger?resource=acct:${testHandle}@sovra.network`, {
+        headers: { Host: 'sovra.network' },
+      });
       expect(res.status).toBe(200);
       expect(res.headers['content-type']).toContain('application/jrd+json');
       expect(res.data.subject).toBe(`acct:${testHandle}@sovra.network`);
@@ -100,7 +115,9 @@ describe('🚀 SOVRA FEDIVERSE, REPUTATION & PRODUCTION OBSERVABILITY PROTOCOL',
     });
 
     it('should resolve WebFinger queries by raw DID resource', async () => {
-      const res = await makeRequest(`/.well-known/webfinger?resource=${encodeURIComponent(testFediverseDid)}`);
+      const res = await makeRequest(`/.well-known/webfinger?resource=${encodeURIComponent(testFediverseDid)}`, {
+        headers: { Host: 'sovra.network' },
+      });
       expect(res.status).toBe(200);
       expect(res.data.subject).toContain('@sovra.network');
       expect(res.data.aliases).toContain(testFediverseDid);
@@ -194,15 +211,21 @@ describe('🚀 SOVRA FEDIVERSE, REPUTATION & PRODUCTION OBSERVABILITY PROTOCOL',
           expect(res.data.posts[i - 1].compositeScore).toBeGreaterThanOrEqual(res.data.posts[i].compositeScore);
         }
       }
-    });
+    }, 15000);
   });
 
   // ==========================================================================
   // PHASE 3: ENTERPRISE PROMETHEUS METRICS & FULL HEALTH OBSERVABILITY
   // ==========================================================================
   describe('Phase 3: Prometheus Metrics & Full Health Observability', () => {
-    it('should export valid Prometheus metrics format via GET /api/metrics', async () => {
-      const res = await makeRequest('/api/metrics');
+    it('should block unauthenticated /api/metrics scraping (401) and export Prometheus telemetry with metrics token', async () => {
+      const unauthRes = await makeRequest('/api/metrics');
+      expect(unauthRes.status).toBe(401);
+
+      const metricsToken = process.env.METRICS_BEARER_TOKEN || process.env.ADMIN_SECRET_KEY || 'sovra-test-admin-secret-key-32-chars-ok!';
+      const res = await makeRequest('/api/metrics', {
+        headers: { Authorization: `Bearer ${metricsToken}` },
+      });
       expect(res.status).toBe(200);
       expect(res.headers['content-type']).toContain('text/plain');
       const text = res.rawText;

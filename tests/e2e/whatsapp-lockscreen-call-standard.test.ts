@@ -50,12 +50,12 @@ describe('WhatsApp-Standard Lockscreen Call Architecture & Integrity', () => {
   const bottomNavContent = fs.readFileSync(bottomNavPath, 'utf8');
 
   describe('1. Android Native Manifest & Permissions Configuration', () => {
-    it('declares USE_FULL_SCREEN_INTENT and lockscreen wake permissions', () => {
+    it('declares USE_FULL_SCREEN_INTENT and lockscreen wake permissions without dangerous overlay permission', () => {
       expect(manifestContent).toContain('android.permission.USE_FULL_SCREEN_INTENT');
       expect(manifestContent).toContain('android.permission.WAKE_LOCK');
       expect(manifestContent).toContain('android.permission.VIBRATE');
       expect(manifestContent).toContain('android.permission.POST_NOTIFICATIONS');
-      expect(manifestContent).toContain('android.permission.SYSTEM_ALERT_WINDOW');
+      expect(manifestContent).not.toContain('android.permission.SYSTEM_ALERT_WINDOW');
       expect(manifestContent).toContain('android.permission.FOREGROUND_SERVICE_PHONE_CALL');
       expect(manifestContent).toContain('android.permission.MANAGE_OWN_CALLS');
     });
@@ -63,7 +63,6 @@ describe('WhatsApp-Standard Lockscreen Call Architecture & Integrity', () => {
     it('configures MainActivity with showWhenLocked and turnScreenOn attributes', () => {
       expect(manifestContent).toContain('android:showWhenLocked="true"');
       expect(manifestContent).toContain('android:turnScreenOn="true"');
-      expect(manifestContent).toContain('android:showForAllUsers="true"');
       expect(manifestContent).toContain('android:inheritShowWhenLocked="true"');
     });
   });

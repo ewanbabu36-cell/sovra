@@ -1,14 +1,33 @@
 import http from 'node:http';
 import { sovraDb } from '../database-engine.ts';
+import { sendSecureJson, handleSecureOptionsPreflight, enforceActorOwnership } from './route-security.ts';
+import type { AuthenticatedPrincipal } from '../../packages/identity/dist/index.js';
 
-function sendJson(res: http.ServerResponse, statusCode: number, data: any) {
-  res.writeHead(statusCode, {
-    'Content-Type': 'application/json',
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Sovra-DID, X-Sovra-Signature',
-  });
-  res.end(JSON.stringify(data));
+export interface NotesRouteContext {
+  resolvePrincipal?: (req: http.IncomingMessage, body?: Record<string, any>) => AuthenticatedPrincipal | null;
+  enforceAuth?: (req: http.IncomingMessage, res: http.ServerResponse, body?: Record<string, any>) => AuthenticatedPrincipal | null;
+}
+
+function resolveNotesBearerPrincipal(req: http.IncomingMessage, ctx?: NotesRouteContext, body?: Record<string, any>): AuthenticatedPrincipal | null {
+  if (ctx?.resolvePrincipal) {
+    const p = ctx.resolvePrincipal(req, body);
+    if (p?.did) return p;
+  }
+  const authHeader = String(req.headers.authorization || '').trim();
+  if (authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7).trim();
+    if (token) {
+      const user = sovraDb.findUserBySessionToken(token);
+      if (user) {
+        return { did: user.did, role: (user as any).role || 'USER', sessionId: 'bearer', authMethod: 'session' } as unknown as AuthenticatedPrincipal;
+      }
+    }
+  }
+  return null;
+}
+
+function sendJson(res: http.ServerResponse, statusCode: number, data: any, req?: http.IncomingMessage) {
+  sendSecureJson(res, statusCode, data, req);
 }
 
 function parseJsonBody(req: http.IncomingMessage, maxBytes = 2 * 1024 * 1024): Promise<any> {
@@ -43,7 +62,8 @@ function parseJsonBody(req: http.IncomingMessage, maxBytes = 2 * 1024 * 1024): P
 
 export async function handleNotesRoutes(
   req: http.IncomingMessage,
-  res: http.ServerResponse
+  res: http.ServerResponse,
+  ctx?: NotesRouteContext,
 ): Promise<boolean> {
   const url = req.url || '';
   const method = req.method || 'GET';
@@ -53,13 +73,7 @@ export async function handleNotesRoutes(
   }
 
   if (method === 'OPTIONS') {
-    res.writeHead(200, {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Sovra-DID, X-Sovra-Signature',
-    });
-    res.end();
-    return true;
+    return handleSecureOptionsPreflight(req, res);
   }
 
   // 1. GET /api/notes/post/:postId - Get verified community notes for post
@@ -80,10 +94,20 @@ export async function handleNotesRoutes(
   if (method === 'POST' && url === '/api/notes/submit') {
     try {
       const body = await parseJsonBody(req);
-      const { postId, authorDid, summary, classification, sources } = body;
+      const principal = ctx?.enforceAuth
+        ? ctx.enforceAuth(req, res, body)
+        : resolveNotesBearerPrincipal(req, ctx, body);
+      if (!principal) {
+        if (!ctx?.enforceAuth) sendJson(res, 401, { ok: false, error: 'Unauthorized: Valid session authentication required' }, req);
+        return true;
+      }
+      const { postId, summary, classification, sources } = body;
+      const requestedAuthorDid = typeof body.authorDid === 'string' ? body.authorDid.trim() : '';
+      if (!enforceActorOwnership(res, principal, requestedAuthorDid, req)) return true;
+      const authorDid = principal.did;
 
-      if (!postId || !authorDid || !summary) {
-        sendJson(res, 400, { ok: false, error: 'postId, authorDid, and summary are required' });
+      if (!postId || !summary) {
+        sendJson(res, 400, { ok: false, error: 'postId and summary are required' }, req);
         return true;
       }
 
@@ -116,10 +140,20 @@ export async function handleNotesRoutes(
   if (method === 'POST' && url === '/api/notes/rate') {
     try {
       const body = await parseJsonBody(req);
-      const { noteId, raterDid, clusterId, helpful, reason } = body;
+      const principal = ctx?.enforceAuth
+        ? ctx.enforceAuth(req, res, body)
+        : resolveNotesBearerPrincipal(req, ctx, body);
+      if (!principal) {
+        if (!ctx?.enforceAuth) sendJson(res, 401, { ok: false, error: 'Unauthorized: Valid session authentication required' }, req);
+        return true;
+      }
+      const { noteId, clusterId, helpful, reason } = body;
+      const requestedRaterDid = typeof body.raterDid === 'string' ? body.raterDid.trim() : '';
+      if (!enforceActorOwnership(res, principal, requestedRaterDid, req)) return true;
+      const raterDid = principal.did;
 
-      if (!noteId || !raterDid || typeof helpful !== 'boolean') {
-        sendJson(res, 400, { ok: false, error: 'noteId, raterDid, and boolean helpful are required' });
+      if (!noteId || typeof helpful !== 'boolean') {
+        sendJson(res, 400, { ok: false, error: 'noteId and boolean helpful are required' }, req);
         return true;
       }
 

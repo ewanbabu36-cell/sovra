@@ -7,6 +7,8 @@
  */
 
 import http from 'node:http';
+import crypto from 'node:crypto';
+import { isStrictAuthRequired, hasAuthCredentials, enforceActorOwnership, sendSecureJson } from './route-security.ts';
 
 export interface SovraSpaceParticipant {
   did: string;
@@ -105,10 +107,18 @@ export async function handleSpacesRoutes(ctx: SpacesRouteContext): Promise<boole
     if (!ok) return true;
     try {
       const parsed = JSON.parse(body);
-      const hostDid = parsed.hostDid || resolvePrincipal?.(req)?.did || 'did:sovra:anonymous_host';
-      const hostName = parsed.hostName || 'Sovereign Host';
+      const principal = resolvePrincipal?.(req);
+      if (!principal?.did) {
+        sendSecureJson(res, 401, { ok: false, error: 'Unauthorized: Authentication required to create Space' }, req);
+        return true;
+      }
+      if (!enforceActorOwnership(res, principal, parsed.hostDid, req)) {
+        return true;
+      }
+      const hostDid = principal.did;
+      const hostName = parsed.hostName || principal?.displayName || 'Sovereign Host';
       const topic = parsed.topic || 'Sovereign Decentralized Audio Stage';
-      const spaceId = 'space-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
+      const spaceId = 'space-' + Date.now() + '-' + crypto.randomBytes(4).toString('hex');
 
       const newSpace: SovraSpace = {
         spaceId,
@@ -140,6 +150,14 @@ export async function handleSpacesRoutes(ctx: SpacesRouteContext): Promise<boole
     if (!ok) return true;
     try {
       const parsed = JSON.parse(body);
+      const principal = resolvePrincipal?.(req);
+      if (!principal?.did) {
+        sendSecureJson(res, 401, { ok: false, error: 'Unauthorized: Authentication required to join Space' }, req);
+        return true;
+      }
+      if (!enforceActorOwnership(res, principal, parsed.did, req)) {
+        return true;
+      }
       const space = activeSpaces.get(parsed.spaceId);
       if (!space || space.status !== 'live') {
         res.writeHead(404, { 'Content-Type': 'application/json' });
@@ -147,8 +165,8 @@ export async function handleSpacesRoutes(ctx: SpacesRouteContext): Promise<boole
         return true;
       }
 
-      const participantDid = parsed.did || resolvePrincipal?.(req)?.did || 'did:sovra:guest_' + Date.now();
-      const participantName = parsed.name || 'Sovereign Peer';
+      const participantDid = principal.did;
+      const participantName = parsed.name || principal.displayName || 'Sovereign Peer';
       const avatar = parsed.avatar || '🎧';
 
       const isAlreadySpeaker = space.speakers.some(s => s.did === participantDid);
@@ -177,6 +195,14 @@ export async function handleSpacesRoutes(ctx: SpacesRouteContext): Promise<boole
     if (!ok) return true;
     try {
       const parsed = JSON.parse(body);
+      const principal = resolvePrincipal?.(req);
+      if (!principal?.did) {
+        sendSecureJson(res, 401, { ok: false, error: 'Unauthorized: Authentication required to raise hand in Space' }, req);
+        return true;
+      }
+      if (!enforceActorOwnership(res, principal, parsed.did, req)) {
+        return true;
+      }
       const space = activeSpaces.get(parsed.spaceId);
       if (!space || space.status !== 'live') {
         res.writeHead(404, { 'Content-Type': 'application/json' });
@@ -184,12 +210,7 @@ export async function handleSpacesRoutes(ctx: SpacesRouteContext): Promise<boole
         return true;
       }
 
-      const participantDid = parsed.did || resolvePrincipal?.(req)?.did;
-      if (!participantDid) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: 'User DID required' }));
-        return true;
-      }
+      const participantDid = principal.did;
 
       const isSpeaker = space.speakers.some(s => s.did === participantDid);
       if (isSpeaker) {
@@ -223,10 +244,26 @@ export async function handleSpacesRoutes(ctx: SpacesRouteContext): Promise<boole
     if (!ok) return true;
     try {
       const parsed = JSON.parse(body);
+      const principal = resolvePrincipal?.(req);
+      if (!principal?.did) {
+        sendSecureJson(res, 401, { ok: false, error: 'Unauthorized: Authentication required to grant speaker permission' }, req);
+        return true;
+      }
+      if (!enforceActorOwnership(res, principal, parsed.hostDid, req)) {
+        return true;
+      }
       const space = activeSpaces.get(parsed.spaceId);
       if (!space || space.status !== 'live') {
         res.writeHead(404, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: 'Space not found or ended' }));
+        return true;
+      }
+      const actorHostDid = principal.did;
+      const isHostOrAdmin =
+        (actorHostDid === space.hostDid) ||
+        ['SUPER_ADMIN', 'ADMIN', 'MODERATOR'].includes(String(principal.role || ''));
+      if (!isHostOrAdmin) {
+        sendSecureJson(res, 403, { ok: false, error: 'Forbidden: Only the Space host can grant or revoke speaker permissions' }, req);
         return true;
       }
 
@@ -276,6 +313,14 @@ export async function handleSpacesRoutes(ctx: SpacesRouteContext): Promise<boole
     if (!ok) return true;
     try {
       const parsed = JSON.parse(body);
+      const principal = resolvePrincipal?.(req);
+      if (!principal?.did) {
+        sendSecureJson(res, 401, { ok: false, error: 'Unauthorized: Authentication required to post Space reaction' }, req);
+        return true;
+      }
+      if (!enforceActorOwnership(res, principal, parsed.did, req)) {
+        return true;
+      }
       const space = activeSpaces.get(parsed.spaceId);
       if (!space || space.status !== 'live') {
         res.writeHead(404, { 'Content-Type': 'application/json' });
@@ -285,7 +330,7 @@ export async function handleSpacesRoutes(ctx: SpacesRouteContext): Promise<boole
 
       const reaction: SovraSpaceReaction = {
         emoji: parsed.emoji || '🔥',
-        fromDid: parsed.did || resolvePrincipal?.(req)?.did || 'did:sovra:anonymous',
+        fromDid: principal.did,
         timestamp: Date.now(),
       };
 
@@ -307,10 +352,26 @@ export async function handleSpacesRoutes(ctx: SpacesRouteContext): Promise<boole
     if (!ok) return true;
     try {
       const parsed = JSON.parse(body);
+      const principal = resolvePrincipal?.(req);
+      if (!principal?.did) {
+        sendSecureJson(res, 401, { ok: false, error: 'Unauthorized: Authentication required to end Space' }, req);
+        return true;
+      }
+      if (!enforceActorOwnership(res, principal, parsed.hostDid, req)) {
+        return true;
+      }
       const space = activeSpaces.get(parsed.spaceId);
       if (!space) {
         res.writeHead(404, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: 'Space not found' }));
+        return true;
+      }
+      const actorHostDid = principal.did;
+      const isHostOrAdmin =
+        (actorHostDid === space.hostDid) ||
+        ['SUPER_ADMIN', 'ADMIN', 'MODERATOR'].includes(String(principal.role || ''));
+      if (!isHostOrAdmin) {
+        sendSecureJson(res, 403, { ok: false, error: 'Forbidden: Only the Space host or an administrator can end this Space' }, req);
         return true;
       }
 

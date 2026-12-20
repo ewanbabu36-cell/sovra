@@ -13,6 +13,7 @@
  */
 
 import http from 'node:http';
+import fs from 'node:fs';
 import crypto from 'node:crypto';
 import pg from 'pg';
 import { SecurityMiddleware, type SecurityConfig } from './middleware/security.middleware.js';
@@ -23,6 +24,7 @@ import {
   SharedSecurityStore,
 } from './storage/shared-security-store.js';
 import { dispatchApiRequest } from './routes/index.js';
+import { apiDurableStore } from './storage/api-durable-store.js';
 
 export interface ApiServerOptions {
   port?: number;
@@ -151,7 +153,47 @@ export class DecoupledApiServer {
     } else if (dbUrl) {
       const PoolCtor = (pg as any).Pool || (pg as any).default?.Pool;
       if (PoolCtor) {
-        this.pgPool = new PoolCtor({ connectionString: dbUrl, max: 10, connectionTimeoutMillis: 3000 });
+        const requiresSsl =
+          ((isProduction || strictSecurity) && process.env.PGSSLMODE !== 'disable') ||
+          process.env.SOVRA_PG_SSL === 'true' ||
+          /[?&]sslmode=(require|verify-ca|verify-full)/i.test(dbUrl);
+        const pgCaPath = (process.env.PGSSLROOTCERT || process.env.SOVRA_PG_CA_CERT || '').trim();
+        const pgCa = requiresSsl && pgCaPath
+          ? (() => {
+              if (!fs.existsSync(pgCaPath)) {
+                throw new Error(`CRITICAL_PG_TLS_CONFIG: CA certificate file not found at ${pgCaPath}`);
+              }
+              return fs.readFileSync(pgCaPath, 'utf8');
+            })()
+          : undefined;
+        let effectiveDbUrl = dbUrl;
+        if (requiresSsl) {
+          try {
+            const parsed = new URL(dbUrl);
+            if (parsed.searchParams.has('sslmode')) {
+              parsed.searchParams.delete('sslmode');
+              effectiveDbUrl = parsed.toString();
+            }
+          } catch {}
+        }
+        this.pgPool = new PoolCtor({
+          connectionString: effectiveDbUrl,
+          max: 10,
+          connectionTimeoutMillis: 3000,
+          ...(requiresSsl
+            ? {
+                ssl: {
+                  rejectUnauthorized: process.env.SOVRA_PG_SSL_REJECT_UNAUTHORIZED !== 'false',
+                  ...(pgCa ? { ca: pgCa } : {}),
+                },
+              }
+            : {}),
+        });
+        if (typeof (this.pgPool as any)?.on === 'function') {
+          (this.pgPool as any).on('error', (err: any) => {
+            void err;
+          });
+        }
         this.ownsPgPool = true;
       }
     }
@@ -173,6 +215,20 @@ export class DecoupledApiServer {
     }
 
     this.securityMiddleware = new SecurityMiddleware(secConfig);
+    if (
+      isProduction &&
+      (!this.pgPool || !this.sharedStore?.isRedisConfigured?.()) &&
+      process.env.SOVRA_ALLOW_SINGLE_NODE_SQLITE !== 'true'
+    ) {
+      throw new Error(
+        'CRITICAL_MULTI_REPLICA_CONFIG_ERROR: NODE_ENV=production requires DATABASE_URL (PostgreSQL) and REDIS_URL (Redis), or explicit SOVRA_ALLOW_SINGLE_NODE_SQLITE=true.'
+      );
+    }
+    apiDurableStore.configure({
+      ...(options.sharedDbPath && options.sharedDbPath !== ':memory:' ? { dbPath: options.sharedDbPath } : {}),
+      ...(this.pgPool ? { pgPool: this.pgPool } : {}),
+      sharedStore: this.sharedStore,
+    });
   }
 
   /**
@@ -449,6 +505,63 @@ export class DecoupledApiServer {
           return;
         }
 
+        const parsedUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+        const pathname = parsedUrl.pathname;
+
+        // -----------------------------------------------------------------
+        // SERVICE-TO-SERVICE INTERNAL ROUTING (Authenticate BEFORE Rate Limit)
+        // -----------------------------------------------------------------
+        if (pathname.startsWith('/internal/')) {
+          let bodyBuffer: Buffer | undefined;
+          if (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH') {
+            const chunks: Buffer[] = [];
+            let totalBytes = 0;
+            for await (const chunk of req) {
+              const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+              totalBytes += buf.length;
+              if (totalBytes > 5 * 1024 * 1024) {
+                res.writeHead(413, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ ok: false, error: 'Payload Too Large' }));
+                return;
+              }
+              chunks.push(buf);
+            }
+            bodyBuffer = Buffer.concat(chunks);
+          }
+
+          if (!this.verifyServiceAuth(req, bodyBuffer)) {
+            res.writeHead(401, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: 'Unauthorized internal service call' }));
+            return;
+          }
+
+          if (pathname === '/internal/cluster/nodes' && req.method === 'GET') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true, validatorRpcPool: this.l1RpcUrls }));
+            return;
+          }
+
+          if (pathname === '/internal/cluster/ping' && req.method === 'POST') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true, pong: true, timestamp: Date.now() }));
+            return;
+          }
+
+          if (pathname === '/internal/security/events' && req.method === 'GET') {
+            const events = securityEventCollector.queryEvents();
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true, count: events.length, events }));
+            return;
+          }
+
+          if (pathname === '/internal/secret/rotate' && req.method === 'POST') {
+            const rotated = this.secretManager.rotateSecret();
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true, version: rotated.version, createdAt: rotated.createdAt }));
+            return;
+          }
+        }
+
         // Distributed Rate limiting check
         const allowed = await this.securityMiddleware.checkRateLimitAsync(req);
         if (!allowed) {
@@ -480,8 +593,6 @@ export class DecoupledApiServer {
         });
 
         try {
-          const parsedUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
-          const pathname = parsedUrl.pathname;
 
           // -----------------------------------------------------------------
           // 1. HEALTH CHECKS & OPERATIONAL TELEMETRY
@@ -607,50 +718,7 @@ export class DecoupledApiServer {
           }
 
           // -----------------------------------------------------------------
-          // 2. SECURE SERVICE-TO-SERVICE INTERNAL ROUTING
-          // -----------------------------------------------------------------
-          if (pathname.startsWith('/internal/')) {
-            let bodyBuffer: Buffer | undefined;
-            if (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH') {
-              const chunks: Buffer[] = [];
-              for await (const chunk of req) {
-                chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
-              }
-              bodyBuffer = Buffer.concat(chunks);
-            }
-
-            if (!this.verifyServiceAuth(req, bodyBuffer)) {
-              res.writeHead(401, { 'Content-Type': 'application/json' });
-              res.end(JSON.stringify({ ok: false, error: 'Unauthorized internal service call' }));
-              return;
-            }
-
-            if (pathname === '/internal/cluster/nodes' && req.method === 'GET') {
-              res.writeHead(200, { 'Content-Type': 'application/json' });
-              res.end(JSON.stringify({ ok: true, validatorRpcPool: this.l1RpcUrls }));
-              return;
-            }
-
-            if (pathname === '/internal/cluster/ping' && req.method === 'POST') {
-              res.writeHead(200, { 'Content-Type': 'application/json' });
-              res.end(JSON.stringify({ ok: true, pong: true, timestamp: Date.now() }));
-              return;
-            }
-
-            if (pathname === '/internal/security/events' && req.method === 'GET') {
-              const events = securityEventCollector.queryEvents();
-              res.writeHead(200, { 'Content-Type': 'application/json' });
-              res.end(JSON.stringify({ ok: true, count: events.length, events }));
-              return;
-            }
-
-            if (pathname === '/internal/secret/rotate' && req.method === 'POST') {
-              const rotated = this.secretManager.rotateSecret();
-              res.writeHead(200, { 'Content-Type': 'application/json' });
-              res.end(JSON.stringify({ ok: true, version: rotated.version, createdAt: rotated.createdAt }));
-              return;
-            }
-          }
+          // Internal routes handled prior to public rate limiter
 
           // -----------------------------------------------------------------
           // 3. APPLICATION DISPATCHER
@@ -671,7 +739,7 @@ export class DecoupledApiServer {
             'CRITICAL',
             'UNAUTHORIZED_ACCESS',
             'GATEWAY_UNCAUGHT_ERROR',
-            { message: err.message, stack: err.stack },
+            { message: err.message, ...(process.env.NODE_ENV !== 'production' ? { stack: err.stack } : {}) },
             req.socket?.remoteAddress
           );
           res.writeHead(500, { 'Content-Type': 'application/json' });

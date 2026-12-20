@@ -247,15 +247,14 @@ describe('SOVRA Phase 3.8 — Admin CSP Remediation & Zero-Trust Verification (S
   // 4. DELEGATED EVENT ENGINE FUNCTIONALITY
   // =========================================================================
   describe('4. Centralized Delegated Event Engine Logic', () => {
-    it('executes action handlers bound via data-sovra-onclick', () => {
+    it('executes action handlers bound via data-sovra-onclick without new Function', () => {
       let executedAction: string | null = null;
       const fakeContext = {
         markSuccess: (val: string) => { executedAction = val; }
       };
 
-      const code = 'this.markSuccess("CLICK_ACTION_PROCESSED")';
-      const fn = new Function('event', code);
-      fn.call(fakeContext, { type: 'click' });
+      const code = 'markSuccess("CLICK_ACTION_PROCESSED")';
+      vm.runInNewContext(code, fakeContext);
 
       expect(executedAction).toBe('CLICK_ACTION_PROCESSED');
     });

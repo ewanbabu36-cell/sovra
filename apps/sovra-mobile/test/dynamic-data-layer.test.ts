@@ -25,13 +25,29 @@ import {
 
 describe('Sovra Mobile Dynamic Data Layer & API Service', () => {
   beforeAll(async () => {
+    await expect(
+      registerUserProfile({
+        handle: `test_alice_forbid_${Date.now()}`,
+        displayName: 'Forbidden Self Credit',
+        balanceSov: 50.0,
+      }),
+    ).rejects.toThrow(/Self-assigned registration balance is prohibited/i);
+
     const reg = await registerUserProfile({
       handle: `test_alice_${Date.now()}`,
       displayName: 'Alice Tester',
-      balanceSov: 50.0,
     });
     if (reg.sessionToken && reg.user) {
       setActiveSession(reg.sessionToken, reg.user.did);
+      // Claim verified Genesis 50 SOV faucet grant using authenticated session
+      await fetch(`${API_BASE_URL}/api/wallet/faucet/claim`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${reg.sessionToken}`,
+        },
+        body: JSON.stringify({ amount: 50 }),
+      });
     }
   });
 

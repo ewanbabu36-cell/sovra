@@ -166,7 +166,19 @@ export class L1ChainSupervisor {
   }
 
   /**
-   * Starts or adopts the CometBFT consensus node.
+   * Returns true when production or strict security mode requires real external/native CometBFT consensus
+   * and forbids silently falling back to the single-node in-process JS consensus simulator.
+   */
+  private isStrictConsensusRequired(): boolean {
+    return (
+      (process.env.NODE_ENV === 'production' || process.env.SOVRA_STRICT_AUTH === 'true') &&
+      process.env.SOVRA_ALLOW_JS_CONSENSUS_FALLBACK !== 'true'
+    );
+  }
+
+  /**
+   * Starts the L1 Supervisor using Path A (Native Daemon) or Path B (In-Process CometBFT in non-strict dev/test).
+   * In production or strict mode, fails closed when native CometBFT/sovrad RPC is unavailable.
    */
   public async start(): Promise<boolean> {
     if (this.isStarting) return true;
@@ -193,7 +205,17 @@ export class L1ChainSupervisor {
         }
       }
 
-      // 3. PATH B: Fallback to In-Process CometBFT PBFT Engine
+      // 3. STRICT FAIL-CLOSED GATE: Never silently substitute in-process JS consensus in production/strict mode
+      if (this.isStrictConsensusRequired()) {
+        console.error(
+          '[L1 SUPERVISOR] CRITICAL FAIL-CLOSED: Native sovrad RPC/daemon unavailable and in-process JS consensus fallback is forbidden in production/strict mode.',
+        );
+        this.mode = 'idle';
+        this.isStarting = false;
+        return false;
+      }
+
+      // 4. PATH B (Non-production local dev/test only): Fallback to In-Process CometBFT PBFT Engine
       console.log('[L1 SUPERVISOR] Native Go binary unavailable or failed to launch. Initializing In-Process CometBFT PBFT Engine...');
       await this.startInProcessEngine();
       this.mode = 'in-process-cometbft';
@@ -201,7 +223,11 @@ export class L1ChainSupervisor {
       return true;
     } catch (err) {
       console.error('[L1 SUPERVISOR] Fatal startup exception:', err);
-      // As a fail-safe, start In-Process engine
+      if (this.isStrictConsensusRequired()) {
+        this.mode = 'idle';
+        this.isStarting = false;
+        return false;
+      }
       await this.startInProcessEngine();
       this.mode = 'in-process-cometbft';
       this.isStarting = false;
@@ -214,7 +240,10 @@ export class L1ChainSupervisor {
    */
   public async ensureReady(timeoutMs = 4000): Promise<boolean> {
     if (await this.probeRpc(200)) return true;
-    await this.start();
+    const started = await this.start();
+    if (!started && this.isStrictConsensusRequired()) {
+      return false;
+    }
 
     const start = Date.now();
     while (Date.now() - start < timeoutMs) {
@@ -228,6 +257,19 @@ export class L1ChainSupervisor {
    * Resolves native sovrad executable path if present on host
    */
   private resolveSovradBinary(): string | null {
+    const envBin = process.env.SOVRA_L1_BIN;
+    if (envBin !== undefined) {
+      const trimmed = envBin.trim();
+      if (!trimmed || trimmed === 'false' || trimmed === 'none') return null;
+      if (fs.existsSync(trimmed)) {
+        try {
+          fs.accessSync(trimmed, fs.constants.X_OK || fs.constants.R_OK);
+          return trimmed;
+        } catch (_) {}
+      }
+      return null;
+    }
+
     const candidates = [
       path.resolve(process.cwd(), 'chain/sovrad.exe'),
       path.resolve(process.cwd(), 'chain/sovrad'),
@@ -285,7 +327,11 @@ export class L1ChainSupervisor {
         this.childProc = null;
         if (this.mode === 'native-daemon') {
           this.mode = 'idle';
-          // Fallback to in-process engine if daemon abruptly stopped
+          if (this.isStrictConsensusRequired()) {
+            console.error('[L1 SUPERVISOR FATAL] Native sovrad daemon exited in strict consensus mode — refusing JS fallback.');
+            return;
+          }
+          // Fallback to in-process engine if daemon abruptly stopped (dev/test only)
           this.startInProcessEngine().catch((e) =>
             console.error('[L1 SUPERVISOR] In-process fallback error:', e)
           );
@@ -1030,9 +1076,11 @@ export class L1ChainSupervisor {
 
     if (this.inProcessServer) {
       console.log('[L1 SUPERVISOR] Closing In-Process CometBFT server...');
+      const srv = this.inProcessServer;
+      this.inProcessServer = null;
       await new Promise<void>((res) => {
-        this.inProcessServer?.close(() => res());
-        this.inProcessServer = null;
+        try { srv.closeAllConnections?.(); } catch {}
+        srv.close(() => res());
       });
     }
 

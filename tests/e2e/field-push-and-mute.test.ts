@@ -12,13 +12,35 @@ describe('Real-World Field Testing: VAPID Push Wakeup & WebRTC Mute Resilience',
     expect(data.publicKey.length).toBeGreaterThan(20);
   });
 
-  it('2. POST /api/push/register accepts push tokens and registers device', async () => {
-    const res = await fetch(`${SERVER_URL}/api/push/register`, {
+  it('2. POST /api/push/register requires auth (401) and accepts valid push token when authenticated', async () => {
+    const unauth = await fetch(`${SERVER_URL}/api/push/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         deviceId: 'field_test_device_' + Date.now(),
-        deviceDid: 'did:sovra:field_peer_' + Date.now(),
+        platform: 'web',
+        pushToken: 'https://fcm.googleapis.com/fcm/send/test_field_token_' + Date.now(),
+        blindChannelId: 'field_blind_channel_' + Date.now(),
+      }),
+    });
+    expect(unauth.status).toBe(401);
+
+    const regUser = await fetch(`${SERVER_URL}/api/user/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ handle: `@push_field_${Date.now()}`, name: 'Push Field User' }),
+    });
+    const regData = await regUser.json();
+
+    const res = await fetch(`${SERVER_URL}/api/push/register`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${regData.sessionToken}`,
+      },
+      body: JSON.stringify({
+        deviceId: 'field_test_device_' + Date.now(),
+        deviceDid: regData.user.did,
         platform: 'web',
         pushToken: 'https://fcm.googleapis.com/fcm/send/test_field_token_' + Date.now(),
         blindChannelId: 'field_blind_channel_' + Date.now(),
@@ -75,10 +97,13 @@ describe('Real-World Field Testing: VAPID Push Wakeup & WebRTC Mute Resilience',
     const dataB = await resB.json();
     const bobDid = dataB.user.did;
 
-    // Register Bob's push token with the gateway
-    await fetch(`${SERVER_URL}/api/push/register`, {
+    // Register Bob's push token with the gateway using Bob's authenticated session
+    const bobPushRes = await fetch(`${SERVER_URL}/api/push/register`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${dataB.sessionToken}`,
+      },
       body: JSON.stringify({
         deviceId: 'dev_bob_' + ts,
         deviceDid: bobDid,
@@ -87,6 +112,7 @@ describe('Real-World Field Testing: VAPID Push Wakeup & WebRTC Mute Resilience',
         blindChannelId: 'chan_bob_' + ts,
       }),
     });
+    expect(bobPushRes.status).toBe(200);
 
     // Alice offers a call to Bob
     const offerRes = await fetch(`${SERVER_URL}/api/call/offer`, {

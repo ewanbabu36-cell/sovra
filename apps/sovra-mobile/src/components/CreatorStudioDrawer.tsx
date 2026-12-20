@@ -33,54 +33,54 @@ export const CreatorStudioDrawer: React.FC<CreatorStudioDrawerProps> = ({
   userDid,
 }) => {
   const [activeTab, setActiveTab] = useState<'analytics' | 'content' | 'payouts'>('analytics');
+  const [isLoadingStudio, setIsLoadingStudio] = useState(false);
+  const [studioError, setStudioError] = useState<string | null>(null);
   const [isClaiming, setIsClaiming] = useState(false);
   const [claimReceipt, setClaimReceipt] = useState<{ txHash: string; merkleRoot: string; amount: string } | null>(null);
   const [claimError, setClaimError] = useState<string | null>(null);
 
-  // Studio Mock Live Analytics (48h velocity)
   const [analytics, setAnalytics] = useState({
-    views48h: 24580,
-    watchTimeHours: 1842,
-    subscribersGained: 312,
-    unclaimedRoyaltiesSov: 482.75,
+    views48h: 0,
+    watchTimeHours: 0,
+    subscribersGained: 0,
+    unclaimedRoyaltiesSov: 0,
     pHashShieldActive: true,
   });
 
-  const [studioJobs] = useState<TranscodeJobItem[]>([
-    {
-      jobId: 'job_hls_mesh_99',
-      title: 'Decentralized BLE Mesh Architecture Deep-Dive',
-      resolutions: ['1080p', '720p', '480p'],
-      status: 'completed',
-      views: 14200,
-      pHash: 'a8f3b2c19e44d012',
-      royaltyAccrued: 285.50,
-    },
-    {
-      jobId: 'job_hls_crypto_88',
-      title: 'Zero-Gas BIP-39 Multi-Chain Self Custody',
-      resolutions: ['1080p', '720p', '480p', '360p'],
-      status: 'completed',
-      views: 10380,
-      pHash: 'c74e190ba3ff129d',
-      royaltyAccrued: 197.25,
-    },
-  ]);
+  const [studioJobs, setStudioJobs] = useState<TranscodeJobItem[]>([]);
 
   useEffect(() => {
-    if (isOpen) {
-      // Refresh studio stats from backend if available
-      fetch('/api/studio/my-channels')
-        .then(res => res.json())
-        .then(data => {
-          if (data.ok && Array.isArray(data.channels) && data.channels.length > 0) {
-            // enrich
-          }
-        })
-        .catch(() => {
-          // offline mode graceful fallback
-        });
-    }
+    if (!isOpen) return;
+    let active = true;
+    setIsLoadingStudio(true);
+    setStudioError(null);
+    Promise.all([
+      fetch('/api/studio/my-channels').then(r => (r.ok ? r.json() : null)),
+      fetch('/api/studio/financials').then(r => (r.ok ? r.json() : null)),
+    ])
+      .then(([chData, finData]) => {
+        if (!active) return;
+        const channels = Array.isArray(chData?.channels) ? chData.channels : [];
+        const totalSubs = channels.reduce((acc: number, ch: any) => acc + Number(ch?.subscribersCount || ch?.count || 0), 0);
+        const totalViews = channels.reduce((acc: number, ch: any) => acc + Number(ch?.views48h || ch?.views || 0), 0);
+        const unclaimed = Number(finData?.summary?.unclaimedSov ?? finData?.summary?.totalNetSov ?? 0);
+        setAnalytics(prev => ({
+          ...prev,
+          views48h: totalViews,
+          subscribersGained: totalSubs,
+          unclaimedRoyaltiesSov: Number.isFinite(unclaimed) ? unclaimed : 0,
+        }));
+        if (Array.isArray(chData?.jobs)) {
+          setStudioJobs(chData.jobs);
+        }
+      })
+      .catch((err: any) => {
+        if (active) setStudioError(err?.message || 'Unable to load creator studio telemetry');
+      })
+      .finally(() => {
+        if (active) setIsLoadingStudio(false);
+      });
+    return () => { active = false; };
   }, [isOpen]);
 
   if (!isOpen) return null;
@@ -94,28 +94,21 @@ export const CreatorStudioDrawer: React.FC<CreatorStudioDrawerProps> = ({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          creatorDid: userDid || 'did:sovra:creator_primary',
+          creatorDid: userDid,
           amountSov: analytics.unclaimedRoyaltiesSov,
         }),
       });
       const data = await res.json().catch(() => null);
 
-      if (data && data.ok) {
+      if (res.ok && data && data.ok && data.txHash) {
         setClaimReceipt({
-          txHash: data.txHash || `0x${Math.random().toString(16).substring(2, 18)}`,
-          merkleRoot: data.merkleRoot || '0x4f8a...c93e',
-          amount: `${analytics.unclaimedRoyaltiesSov.toFixed(2)} SOV`,
+          txHash: String(data.txHash),
+          merkleRoot: String(data.merkleRoot || data.receiptHash || ''),
+          amount: `${Number(data.paidSov ?? analytics.unclaimedRoyaltiesSov).toFixed(2)} SOV`,
         });
         setAnalytics(prev => ({ ...prev, unclaimedRoyaltiesSov: 0 }));
       } else {
-        // Fallback optimistic signature confirmation
-        const simHash = `0x${Math.random().toString(16).substring(2, 14)}${Date.now().toString(16)}`;
-        setClaimReceipt({
-          txHash: simHash,
-          merkleRoot: '0x9b11e2f38d4a976c12e840a4',
-          amount: `${analytics.unclaimedRoyaltiesSov.toFixed(2)} SOV`,
-        });
-        setAnalytics(prev => ({ ...prev, unclaimedRoyaltiesSov: 0 }));
+        setClaimError(data?.error || `Payout claim rejected (HTTP ${res.status})`);
       }
     } catch (err: any) {
       setClaimError(err?.message || 'Payout claim failed');
@@ -237,6 +230,14 @@ export const CreatorStudioDrawer: React.FC<CreatorStudioDrawerProps> = ({
 
         {/* Drawer Scrollable Content */}
         <div style={{ padding: 20, overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {isLoadingStudio && (
+            <div style={{ fontSize: 12, color: '#94a3b8', textAlign: 'center' }}>Loading creator studio telemetry...</div>
+          )}
+          {studioError && (
+            <div style={{ padding: 10, backgroundColor: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: 10, color: '#f87171', fontSize: 12 }}>
+              {studioError}
+            </div>
+          )}
           {activeTab === 'analytics' && (
             <>
               {/* 48h Realtime Grid */}
@@ -301,6 +302,11 @@ export const CreatorStudioDrawer: React.FC<CreatorStudioDrawerProps> = ({
 
           {activeTab === 'content' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {studioJobs.length === 0 && (
+                <div style={{ fontSize: 12, color: '#94a3b8', textAlign: 'center', padding: '16px 0' }}>
+                  No published channel transcodes yet.
+                </div>
+              )}
               {studioJobs.map(job => (
                 <div
                   key={job.jobId}

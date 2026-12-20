@@ -7,23 +7,35 @@
  */
 
 import http from 'node:http';
+import { logger } from './observability.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { sovraDb } from '../database-engine.ts';
 import { buildEconomyOverviewSnapshot } from './economy.routes.ts';
+import { buildCorsHeaders, sendSecureJson } from './route-security.ts';
+import { verifyEd25519, hexToBytes } from '../../packages/crypto/dist/index.js';
 
-const PRIMARY_RPC = process.env.SOVRA_L1_RPC || 'http://127.0.0.1:26657';
+const PRIMARY_RPC = (
+  process.env.SOVRA_L1_RPC_URLS?.split(',')[0] ||
+  process.env.SOVRA_L1_RPC ||
+  process.env.SOVRA_L1_RPC_URL ||
+  'http://127.0.0.1:26657'
+).trim().replace(/\/+$/, '');
 const TESTNET_DIR = path.resolve(process.cwd(), 'chain/mytestnet');
 
-interface ValidatorPeerInfo {
+interface ValidatorConfig {
   index: number;
   moniker: string;
   address: string;
-  pubKeyHex: string;
+  rpcUrl: string;
   rpcPort: number;
   p2pPort: number;
   votingPower: number;
+  pubKeyHex: string;
+}
+
+interface ValidatorPeerInfo extends ValidatorConfig {
   status: 'online' | 'offline' | 'syncing';
   height?: number;
   appHash?: string;
@@ -31,51 +43,84 @@ interface ValidatorPeerInfo {
   isProposer?: boolean;
 }
 
-const KNOWN_VALIDATORS: Array<{ index: number; moniker: string; address: string; rpcPort: number; p2pPort: number; votingPower: number; pubKeyHex: string }> = [
+const DEV_VALIDATOR_METADATA: Array<{ moniker: string; address: string; pubKeyHex: string; votingPower: number }> = [
   {
-    index: 0,
     moniker: 'validator-0',
     address: 'sovra1dd7762e1b3133ad89338a87f692eadcf24424448',
-    rpcPort: 26657,
-    p2pPort: 26656,
-    votingPower: 25,
     pubKeyHex: '1739c2ea6279a63885377f17631a391432bad8c8a55ea72c227f617c8688f4a4',
+    votingPower: 25,
   },
   {
-    index: 1,
     moniker: 'validator-1',
     address: 'sovra1abf118dbbf84692e7be98cccfe4dc82959bfaf03',
-    rpcPort: 26667,
-    p2pPort: 26666,
-    votingPower: 25,
     pubKeyHex: 'cf56d0bf904bbac366fd0264804102d3c914bd17d6f74bc3764d664d098abbf4',
+    votingPower: 25,
   },
   {
-    index: 2,
     moniker: 'validator-2',
     address: 'sovra12d67657c917ece90fdd9ae20f5e40ea0b0ded818',
-    rpcPort: 26677,
-    p2pPort: 26676,
-    votingPower: 25,
     pubKeyHex: '05b9eaf2b04eea41a40f5a969b8d14a187ed2d5e669630c70e94e24c8d3116d2',
+    votingPower: 25,
   },
   {
-    index: 3,
     moniker: 'validator-3',
     address: 'sovra12b734fea5eb15c6eb151af790d0077836e870f9f',
-    rpcPort: 26687,
-    p2pPort: 26686,
-    votingPower: 25,
     pubKeyHex: '98ca658d1be2e024aa399c72b49fb42a6a48065f30d4437cb6e7dc842035daee',
+    votingPower: 25,
   },
 ];
 
-async function probeValidator(v: typeof KNOWN_VALIDATORS[0]): Promise<ValidatorPeerInfo> {
+export function getConfiguredValidators(): ValidatorConfig[] {
+  const rawList = (process.env.SOVRA_L1_RPC_URLS || '').trim();
+  const singleEnv = (process.env.SOVRA_L1_RPC || process.env.SOVRA_L1_RPC_URL || '').trim();
+  const isProd = process.env.NODE_ENV === 'production';
+
+  let rpcUrls: string[];
+  if (rawList) {
+    rpcUrls = rawList
+      .split(',')
+      .map((u) => u.trim().replace(/\/+$/, ''))
+      .filter((u) => /^https?:\/\//i.test(u));
+  } else if (singleEnv) {
+    rpcUrls = [singleEnv.replace(/\/+$/, '')];
+  } else if (isProd) {
+    rpcUrls = [PRIMARY_RPC];
+  } else {
+    rpcUrls = [
+      'http://127.0.0.1:26657',
+      'http://127.0.0.1:26667',
+      'http://127.0.0.1:26677',
+      'http://127.0.0.1:26687',
+    ];
+  }
+
+  return rpcUrls.map((rpcUrl, index) => {
+    let rpcPort = 26657 + index * 10;
+    try {
+      const parsed = new URL(rpcUrl);
+      if (parsed.port) rpcPort = Number(parsed.port);
+      else rpcPort = parsed.protocol === 'https:' ? 443 : 80;
+    } catch {}
+    const meta = DEV_VALIDATOR_METADATA[index];
+    return {
+      index,
+      moniker: meta?.moniker || `validator-${index}`,
+      address: meta?.address || '',
+      rpcUrl,
+      rpcPort,
+      p2pPort: rpcPort > 1 ? rpcPort - 1 : 26656,
+      votingPower: meta?.votingPower ?? Math.max(1, Math.floor(100 / Math.max(1, rpcUrls.length))),
+      pubKeyHex: meta?.pubKeyHex || '',
+    };
+  });
+}
+
+async function probeValidator(v: ValidatorConfig): Promise<ValidatorPeerInfo> {
   const start = Date.now();
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 900);
-    const res = await fetch(`http://127.0.0.1:${v.rpcPort}/status`, { signal: controller.signal });
+    const res = await fetch(`${v.rpcUrl}/status`, { signal: controller.signal });
     clearTimeout(timer);
     const latencyMs = Date.now() - start;
 
@@ -84,11 +129,17 @@ async function probeValidator(v: typeof KNOWN_VALIDATORS[0]): Promise<ValidatorP
     }
 
     const data: any = await res.json();
+    const syncInfo = data?.result?.sync_info;
+    const valInfo = data?.result?.validator_info;
+    const nodeInfo = data?.result?.node_info;
     return {
       ...v,
+      moniker: data.moniker || nodeInfo?.moniker || v.moniker,
+      address: valInfo?.address || data.validator_address || v.address,
+      pubKeyHex: valInfo?.pub_key?.value || v.pubKeyHex,
       status: 'online',
-      height: Number(data.height || 0),
-      appHash: data.app_hash || '',
+      height: Number(syncInfo?.latest_block_height ?? data.height ?? 0),
+      appHash: syncInfo?.latest_app_hash || data.app_hash || '',
       latencyMs,
       isProposer: v.index === 0,
     };
@@ -102,9 +153,11 @@ async function probeValidator(v: typeof KNOWN_VALIDATORS[0]): Promise<ValidatorP
 }
 
 export async function getExplorerSummaryData() {
-  // 1. Probe all validators in parallel
-  const validatorResults = await Promise.all(KNOWN_VALIDATORS.map(v => probeValidator(v)));
+  const configuredValidators = getConfiguredValidators();
+  // 1. Probe all configured validators dynamically in parallel
+  const validatorResults = await Promise.all(configuredValidators.map(v => probeValidator(v)));
   const onlineCount = validatorResults.filter(v => v.status === 'online').length;
+  const primaryRpcUrl = configuredValidators[0]?.rpcUrl || PRIMARY_RPC;
 
   // 2. Fetch primary status and supply from Node 0
   let primaryStatus: any = {
@@ -122,7 +175,7 @@ export async function getExplorerSummaryData() {
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 1200);
-    const res = await fetch(`${PRIMARY_RPC}/status`, { signal: controller.signal });
+    const res = await fetch(`${primaryRpcUrl}/status`, { signal: controller.signal });
     clearTimeout(timer);
     if (res.ok) {
       primaryStatus = await res.json();
@@ -181,8 +234,8 @@ export async function getExplorerSummaryData() {
 
     const blockAgeSec = Math.max(0, i * 3);
     const blockTime = (nowUnix - blockAgeSec) * 1000;
-    const proposerIdx = bHeight % KNOWN_VALIDATORS.length;
-    const proposer = KNOWN_VALIDATORS[proposerIdx];
+    const proposerIdx = configuredValidators.length > 0 ? (bHeight % configuredValidators.length) : 0;
+    const proposer = configuredValidators[proposerIdx] || { moniker: 'validator-0', address: 'sovra1unknown', pubKeyHex: '' };
 
     // Find txs in this block
     const txsInBlock = combinedTxs.filter((t: any) => t.blockHeight === bHeight);
@@ -250,11 +303,11 @@ export async function getExplorerSummaryData() {
     },
     consensus: {
       engine: 'CometBFT / ABCI v1',
-      totalValidators: KNOWN_VALIDATORS.length,
+      totalValidators: configuredValidators.length,
       onlineValidators: onlineCount,
-      activeQuorumPercent: (onlineCount / KNOWN_VALIDATORS.length) * 100,
-      quorumStatus: onlineCount >= 3 ? 'BFT_SUPERMAJORITY_ACHIEVED' : 'QUORUM_DEGRADED',
-      p2pMeshTopology: 'Full Mesh 4x4 (TCP 26656-26686)',
+      activeQuorumPercent: configuredValidators.length > 0 ? (onlineCount / configuredValidators.length) * 100 : 0,
+      quorumStatus: onlineCount >= Math.max(1, Math.ceil((configuredValidators.length * 2) / 3)) ? 'BFT_SUPERMAJORITY_ACHIEVED' : 'QUORUM_DEGRADED',
+      p2pMeshTopology: `Dynamic RPC Cluster (${configuredValidators.length} endpoints)`,
     },
     validators: validatorResults,
     recentBlocks,
@@ -431,12 +484,7 @@ export async function handleExplorerRoutes(
   url: URL
 ): Promise<boolean> {
   const sendJson = (statusCode: number, data: any) => {
-    res.writeHead(statusCode, {
-      'Content-Type': 'application/json',
-      'Cache-Control': 'no-cache, no-store, must-revalidate',
-      'Access-Control-Allow-Origin': '*',
-    });
-    res.end(JSON.stringify(data));
+    sendSecureJson(res, statusCode, data, req, { 'Cache-Control': 'no-cache, no-store, must-revalidate' });
   };
 
   // GET /api/blockchain/wasm/contracts - List deployed smart contracts
@@ -698,8 +746,9 @@ export async function handleExplorerRoutes(
       );
 
       if (cometRes && !cometRes.ok && result?.error) {
-        // If this is a known platform CW20 / CosmWasm contract, execute via sovereign ledger adapter
-        if (isKnownContract && typeof result.error === 'string' && result.error.includes('not found')) {
+        const strictL1 = process.env.NODE_ENV === 'production' || process.env.SOVRA_STRICT_AUTH === 'true';
+        // If this is a known platform CW20 / CosmWasm contract outside prod/strict mode, execute via sovereign ledger adapter
+        if (!strictL1 && isKnownContract && typeof result.error === 'string' && result.error.includes('not found')) {
           const fallbackHash = '0x' + crypto.createHash('sha256').update(JSON.stringify(l1Payload)).digest('hex');
           result = {
             ok: true,
@@ -722,6 +771,62 @@ export async function handleExplorerRoutes(
       }
 
       if (!result) {
+        // SEC-021: Never fabricate local L1 commit receipts when node RPC is offline in prod/strict mode
+        if (process.env.NODE_ENV === 'production' || process.env.SOVRA_STRICT_AUTH === 'true') {
+          sendJson(503, {
+            ok: false,
+            error: 'Layer-1 RPC unreachable; refusing to fabricate local commit receipt',
+          });
+          return true;
+        }
+        // Verify cryptographic Ed25519 signature over canonical L1 tx payload before allowing local fallback commit
+        let sigValid = false;
+        try {
+          const cleanPub = String(pubKeyHex).replace(/^0x/, '');
+          const cleanSig = String(sigHex).replace(/^0x/, '');
+          if (/^[0-9a-fA-F]{64}$/.test(cleanPub) && /^[0-9a-fA-F]{128}$/.test(cleanSig)) {
+            const pubBytes = hexToBytes(cleanPub);
+            const sigBytes = hexToBytes(cleanSig);
+            const supervisorPayload: Record<string, any> =
+              type === 'send'
+                ? { type: 'send', sender, recipient, amount, nonce, fee }
+                : type === 'burn'
+                  ? { type: 'burn', sender, amount, nonce, fee }
+                  : { type, sender, amount, nonce, fee };
+            const goPayload: Record<string, any> = {
+              type,
+              sender,
+              ...(recipient ? { recipient } : {}),
+              ...(amount && amount !== '0' ? { amount } : {}),
+              nonce,
+              fee,
+              ...(wasmBytecode ? { wasm_bytecode: wasmBytecode } : {}),
+              ...(codeId > 0 ? { code_id: codeId } : {}),
+              ...(contract ? { contract } : {}),
+              ...(label ? { label } : {}),
+              ...(admin ? { admin } : {}),
+              ...(msg ? { msg } : {}),
+              ...(funds && funds !== '0' ? { funds } : {}),
+            };
+            const candidates = [
+              JSON.stringify(supervisorPayload),
+              JSON.stringify(goPayload),
+            ];
+            for (const cand of candidates) {
+              if (verifyEd25519(pubBytes, Buffer.from(cand, 'utf8'), sigBytes)) {
+                sigValid = true;
+                break;
+              }
+            }
+          }
+        } catch {}
+        if (!sigValid) {
+          sendJson(401, {
+            ok: false,
+            error: 'Invalid or unverified L1 Ed25519 transaction signature (RPC offline verification)',
+          });
+          return true;
+        }
         const fallbackHash = '0x' + crypto.createHash('sha256').update(JSON.stringify(l1Payload)).digest('hex');
         result = {
           ok: true,
@@ -825,7 +930,7 @@ export async function handleExplorerRoutes(
           }
         }
       } catch (dbErr) {
-        console.warn('[EXPLORER] Failed to record tx in local db ledger:', dbErr);
+        logger.warn('[EXPLORER] Failed to record tx in local db ledger', { error: (dbErr as any)?.message || String(dbErr) });
       }
 
       // Trigger immediate sub-100ms SSE broadcast to connected Web Explorer clients
@@ -867,7 +972,7 @@ export async function handleExplorerRoutes(
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache, no-transform',
       'Connection': 'keep-alive',
-      'Access-Control-Allow-Origin': '*',
+      ...buildCorsHeaders(req, 'GET, OPTIONS'),
     });
 
     res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, stream: 'CometBFT NewBlock & Tx Stream Active', timestamp: Date.now() })}\n\n`);
@@ -1029,7 +1134,7 @@ export async function handleExplorerRoutes(
         'Content-Type': 'text/csv; charset=utf-8',
         'Content-Disposition': `attachment; filename="${filename}"`,
         'Cache-Control': 'no-cache, no-store, must-revalidate',
-        'Access-Control-Allow-Origin': '*',
+        ...buildCorsHeaders(req, 'GET, OPTIONS'),
       });
       res.end(csvContent);
     } catch (err: any) {
@@ -1041,12 +1146,13 @@ export async function handleExplorerRoutes(
   // GET /api/explorer/validators
   if (url.pathname === '/api/explorer/validators' && req.method === 'GET') {
     try {
-      const validatorResults = await Promise.all(KNOWN_VALIDATORS.map(v => probeValidator(v)));
+      const configuredValidators = getConfiguredValidators();
+      const validatorResults = await Promise.all(configuredValidators.map(v => probeValidator(v)));
       sendJson(200, {
         ok: true,
         chainId: 'sovra-testnet-0',
         validators: validatorResults,
-        activeQuorumPercent: (validatorResults.filter(v => v.status === 'online').length / KNOWN_VALIDATORS.length) * 100,
+        activeQuorumPercent: configuredValidators.length > 0 ? (validatorResults.filter(v => v.status === 'online').length / configuredValidators.length) * 100 : 0,
       });
     } catch (err: any) {
       sendJson(500, { ok: false, error: err?.message || 'Failed to probe validators' });
@@ -1072,8 +1178,9 @@ export async function handleExplorerRoutes(
       }
 
       // Synthesize on-demand block representation if historical
-      const proposerIdx = height % KNOWN_VALIDATORS.length;
-      const proposer = KNOWN_VALIDATORS[proposerIdx];
+      const configuredValidators = getConfiguredValidators();
+      const proposerIdx = configuredValidators.length > 0 ? (height % configuredValidators.length) : 0;
+      const proposer = configuredValidators[proposerIdx] || { moniker: 'validator-0', address: 'sovra1unknown', pubKeyHex: '' };
       const nowUnix = Math.floor(Date.now() / 1000);
       const diffSec = Math.max(0, (summary.height - height) * 3);
       const blockHash = '0x' + crypto.createHash('sha256').update(`sovra-block-${height}`).digest('hex');

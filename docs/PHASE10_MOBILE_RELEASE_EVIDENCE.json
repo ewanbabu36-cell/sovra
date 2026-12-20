@@ -1,0 +1,29 @@
+{
+  "generatedAtIso": "2026-12-15T13:25:00.000Z",
+  "android": {
+    "compileSdk": 36,
+    "targetSdk": 36,
+    "minSdk": 24,
+    "gradleTestDebugUnitTest": "PASS",
+    "localReleaseKeystoreRemoved": true,
+    "assetSourceMapCount": 0,
+    "deviceInstrumentation": "BLOCKED (0 attached adb devices, 0 local AVD system-images)"
+  },
+  "ios": {
+    "swiftModulesPresent": [
+      "SovraKeychainEnclave.swift",
+      "SovraTlsPinningDelegate.swift",
+      "SovraAppAttestModule.swift",
+      "SovraCallKitBridge.swift"
+    ],
+    "asn1MultiCurveChainPinFixApplied": true,
+    "xcodebuildAndXCTest": "BLOCKED (Windows host; requires macos-latest runner & Apple certificates)"
+  },
+  "jsMobileSuite": {
+    "bundlePath": "apps/sovra-mobile/dist/bundle.js",
+    "bundleBytes": 807569,
+    "vitestFilesPassed": 9,
+    "vitestTestsPassed": 72,
+    "vitestFailed": 0
+  }
+}

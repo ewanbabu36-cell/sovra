@@ -59,12 +59,11 @@ describe('SOVRA Phase 8: Digital Wellbeing & Screen-Time Controls', () => {
       expect(data.limits.tamperProofClock).toBe(true);
     });
 
-    it('retrieves default limits for guest device session without errors', async () => {
+    it('rejects unauthenticated access to wellbeing limits with HTTP 401', async () => {
       const res = await fetch(`${BASE_URL}/api/wellbeing/limits`);
-      expect(res.status).toBe(200);
+      expect(res.status).toBe(401);
       const data = await res.json();
-      expect(data.ok).toBe(true);
-      expect(data.limits.dailyAppLimitMinutes).toBeGreaterThanOrEqual(1);
+      expect(data.ok).toBe(false);
     });
   });
 
@@ -98,7 +97,9 @@ describe('SOVRA Phase 8: Digital Wellbeing & Screen-Time Controls', () => {
       expect(data.limits.quietHoursEnd).toBe('06:30');
 
       // Verify persistence on GET
-      const verifyRes = await fetch(`${BASE_URL}/api/wellbeing/limits?userDid=${encodeURIComponent(userDid)}`);
+      const verifyRes = await fetch(`${BASE_URL}/api/wellbeing/limits?userDid=${encodeURIComponent(userDid)}`, {
+        headers: { Authorization: `Bearer ${userToken}` },
+      });
       const verifyData = await verifyRes.json();
       expect(verifyData.limits.dailyAppLimitMinutes).toBe(45);
       expect(verifyData.limits.feedLimitMinutes).toBe(20);
@@ -109,7 +110,10 @@ describe('SOVRA Phase 8: Digital Wellbeing & Screen-Time Controls', () => {
       for (const badTime of badTimes) {
         const res = await fetch(`${BASE_URL}/api/wellbeing/limits`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${userToken}`,
+          },
           body: JSON.stringify({ userDid, quietHoursStart: badTime }),
         });
         expect(res.status).toBe(400);
@@ -121,7 +125,10 @@ describe('SOVRA Phase 8: Digital Wellbeing & Screen-Time Controls', () => {
     it('rejects negative limit minutes with HTTP 400', async () => {
       const res = await fetch(`${BASE_URL}/api/wellbeing/limits`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${userToken}`,
+        },
         body: JSON.stringify({ userDid, dailyAppLimitMinutes: -15 }),
       });
       expect(res.status).toBe(400);
@@ -135,7 +142,10 @@ describe('SOVRA Phase 8: Digital Wellbeing & Screen-Time Controls', () => {
       // 1. Log Feed usage (60 seconds)
       const feedRes = await fetch(`${BASE_URL}/api/wellbeing/log-usage`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${userToken}`,
+        },
         body: JSON.stringify({ userDid, category: 'feed', seconds: 60 }),
       });
       expect(feedRes.status).toBe(200);
@@ -147,7 +157,10 @@ describe('SOVRA Phase 8: Digital Wellbeing & Screen-Time Controls', () => {
       // 2. Log Reels usage (45 seconds)
       const reelsRes = await fetch(`${BASE_URL}/api/wellbeing/log-usage`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${userToken}`,
+        },
         body: JSON.stringify({ userDid, category: 'reels', seconds: 45 }),
       });
       expect(reelsRes.status).toBe(200);
@@ -159,7 +172,10 @@ describe('SOVRA Phase 8: Digital Wellbeing & Screen-Time Controls', () => {
       // 3. Log Explore usage (30 seconds)
       const expRes = await fetch(`${BASE_URL}/api/wellbeing/log-usage`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${userToken}`,
+        },
         body: JSON.stringify({ userDid, category: 'explore', seconds: 30 }),
       });
       expect(expRes.status).toBe(200);
@@ -172,7 +188,10 @@ describe('SOVRA Phase 8: Digital Wellbeing & Screen-Time Controls', () => {
     it('rejects invalid usage categories with HTTP 400', async () => {
       const res = await fetch(`${BASE_URL}/api/wellbeing/log-usage`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${userToken}`,
+        },
         body: JSON.stringify({ userDid, category: 'bitcoin_miner', seconds: 60 }),
       });
       expect(res.status).toBe(400);
@@ -185,7 +204,10 @@ describe('SOVRA Phase 8: Digital Wellbeing & Screen-Time Controls', () => {
       for (const sec of badSeconds) {
         const res = await fetch(`${BASE_URL}/api/wellbeing/log-usage`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${userToken}`,
+          },
           body: JSON.stringify({ userDid, category: 'feed', seconds: sec }),
         });
         expect(res.status).toBe(400);
@@ -195,7 +217,9 @@ describe('SOVRA Phase 8: Digital Wellbeing & Screen-Time Controls', () => {
 
   describe('4. Quiet Hours & Usage Summary', () => {
     it('returns usage summary with quiet hours status and limits', async () => {
-      const res = await fetch(`${BASE_URL}/api/wellbeing/usage?userDid=${encodeURIComponent(userDid)}`);
+      const res = await fetch(`${BASE_URL}/api/wellbeing/usage?userDid=${encodeURIComponent(userDid)}`, {
+        headers: { Authorization: `Bearer ${userToken}` },
+      });
       expect(res.status).toBe(200);
       const data = await res.json();
       expect(data.ok).toBe(true);
@@ -208,13 +232,26 @@ describe('SOVRA Phase 8: Digital Wellbeing & Screen-Time Controls', () => {
   });
 
   describe('5. Lockout Enforcement & Mindful Break Challenge', () => {
-    const lockoutUserDid = `did:sovra:lockout_test_${Date.now()}`;
+    let lockoutUserDid = '';
+    let lockoutToken = '';
 
     it('triggers device-side lockout when category exceeds configured limit', async () => {
+      const lReg = await fetch(`${BASE_URL}/api/user/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ handle: `@wb_lockout_${Date.now()}`, name: 'Wellbeing Lockout User' }),
+      });
+      const lData = await lReg.json();
+      lockoutUserDid = lData.user.did;
+      lockoutToken = lData.sessionToken;
+
       // 1. Configure strict limit: 1 minute (60 seconds) for reels
       await fetch(`${BASE_URL}/api/wellbeing/limits`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${lockoutToken}`,
+        },
         body: JSON.stringify({
           userDid: lockoutUserDid,
           dailyAppLimitMinutes: 10,
@@ -226,7 +263,10 @@ describe('SOVRA Phase 8: Digital Wellbeing & Screen-Time Controls', () => {
       // 2. Log 75 seconds of Reels usage (exceeds 60s limit)
       const logRes = await fetch(`${BASE_URL}/api/wellbeing/log-usage`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${lockoutToken}`,
+        },
         body: JSON.stringify({
           userDid: lockoutUserDid,
           category: 'reels',
@@ -243,7 +283,10 @@ describe('SOVRA Phase 8: Digital Wellbeing & Screen-Time Controls', () => {
     it('completes mindful break challenge and grants temporary grace period unlock', async () => {
       const breakRes = await fetch(`${BASE_URL}/api/wellbeing/break-challenge/complete`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${lockoutToken}`,
+        },
         body: JSON.stringify({
           userDid: lockoutUserDid,
           graceMinutes: 5,
@@ -257,7 +300,9 @@ describe('SOVRA Phase 8: Digital Wellbeing & Screen-Time Controls', () => {
       expect(breakData.breaksTaken).toBeGreaterThanOrEqual(1);
 
       // Verify that lockout is deactivated during the grace window
-      const usageRes = await fetch(`${BASE_URL}/api/wellbeing/usage?userDid=${encodeURIComponent(lockoutUserDid)}`);
+      const usageRes = await fetch(`${BASE_URL}/api/wellbeing/usage?userDid=${encodeURIComponent(lockoutUserDid)}`, {
+        headers: { Authorization: `Bearer ${lockoutToken}` },
+      });
       const usageData = await usageRes.json();
       expect(usageData.isLockoutActive).toBe(false);
       expect(usageData.gracePeriodRemainingMs).toBeGreaterThan(0);

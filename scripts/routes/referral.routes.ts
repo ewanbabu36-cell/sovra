@@ -11,9 +11,11 @@
  */
 
 import http from 'node:http';
+import { logger } from './observability.ts';
 import crypto from 'node:crypto';
 import { sovraDb } from '../database-engine.ts';
 import { riskManagementEngine } from '../risk-management-engine.ts';
+import { isStrictAuthRequired, hasAuthCredentials, enforceActorOwnership, sendSecureJson } from './route-security.ts';
 import type { AuthenticatedPrincipal } from '../../packages/identity/dist/index.js';
 
 export const REWARD_INVITER_SOV = 50.0;
@@ -76,7 +78,7 @@ export function findInviterByCode(code: string): any | null {
  * Main HTTP Handler for Referral Routes.
  */
 export async function handleReferralRoutes(ctx: ReferralRouteContext): Promise<boolean> {
-  const { req, res, url, readBoundedBody } = ctx;
+  const { req, res, url, readBoundedBody, resolvePrincipal, enforceAuth } = ctx;
 
   // Ensure referrals collection exists in database
   const dbAny = sovraDb as any;
@@ -154,20 +156,34 @@ export async function handleReferralRoutes(ctx: ReferralRouteContext): Promise<b
 
     const { referralCode, inviteeDid, inviteeHandle, deviceId } = payload;
 
+    const principal = enforceAuth
+      ? enforceAuth(req, res, payload)
+      : (resolvePrincipal ? resolvePrincipal(req, payload) : null);
+    if (!principal) {
+      if (!res.writableEnded) {
+        sendSecureJson(res, 401, { ok: false, error: 'Unauthorized: Authentication required to claim referral' }, req);
+      }
+      return true;
+    }
+    if (!enforceActorOwnership(res, principal, inviteeDid, req)) {
+      return true;
+    }
+
     if (!referralCode || typeof referralCode !== 'string' || referralCode.trim().length === 0) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: false, error: 'Missing or invalid referralCode' }));
       return true;
     }
 
-    if (!inviteeDid || typeof inviteeDid !== 'string' || inviteeDid.trim().length === 0) {
+    const effectiveInviteeDid = principal.did || String(inviteeDid || '').trim();
+    if (!effectiveInviteeDid) {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: false, error: 'Missing or invalid inviteeDid' }));
       return true;
     }
 
     const cleanCode = referralCode.trim().toUpperCase();
-    const cleanInviteeDid = inviteeDid.trim();
+    const cleanInviteeDid = effectiveInviteeDid;
     const cleanInviteeHandle = (inviteeHandle && typeof inviteeHandle === 'string')
       ? inviteeHandle.trim()
       : `@peer_${cleanInviteeDid.slice(-6)}`;
@@ -253,7 +269,7 @@ export async function handleReferralRoutes(ctx: ReferralRouteContext): Promise<b
         sourceTx: `referral_reward_${claimId}`,
       });
     } catch (err) {
-      console.warn('[Referral] Could not credit inviter:', err);
+      logger.warn('[Referral] Could not credit inviter', { error: (err as any)?.message || String(err) });
     }
 
     // Auto-credit +25 SOV to Invitee
@@ -277,7 +293,7 @@ export async function handleReferralRoutes(ctx: ReferralRouteContext): Promise<b
         newInviteeBalance = dep.ok ? dep.newBalance : REWARD_INVITEE_SOV;
       }
     } catch (err) {
-      console.warn('[Referral] Could not credit invitee:', err);
+      logger.warn('[Referral] Could not credit invitee', { error: (err as any)?.message || String(err) });
     }
 
     // Record verified referral in ledger

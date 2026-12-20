@@ -100,13 +100,32 @@ describe('🚀 Sovra Enterprise Zero-Mock Production Hardening Suite (Phases 1 -
       expect(typeof data.count).toBe('number');
     });
 
-    it('POST /api/calls/log records a real call and GET /api/calls/history retrieves it', async () => {
-      const calleeDid = 'did:sovra:peer_e2e_' + Date.now();
-      const logRes = await fetch(`${BASE_URL}/api/calls/log`, {
+    it('POST /api/calls/log & GET /api/calls/history reject unauth (401) and record calls for authenticated caller', async () => {
+      const regRes = await fetch(`${BASE_URL}/api/user/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ handle: '@call_probe_' + Date.now(), name: 'Call Probe' })
+      });
+      const regData = await regRes.json();
+      const token = regData.sessionToken;
+      const callerDid = regData.user.did;
+      const calleeDid = 'did:sovra:peer_e2e_' + Date.now();
+
+      const unauthLogRes = await fetch(`${BASE_URL}/api/calls/log`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ callerDid, calleeDid, callType: 'audio' })
+      });
+      expect(unauthLogRes.status).toBe(401);
+
+      const logRes = await fetch(`${BASE_URL}/api/calls/log`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
         body: JSON.stringify({
-          callerDid: 'did:sovra:host',
+          callerDid,
           calleeDid,
           callType: 'audio',
           status: 'completed',
@@ -118,7 +137,12 @@ describe('🚀 Sovra Enterprise Zero-Mock Production Hardening Suite (Phases 1 -
       expect(logData.ok).toBe(true);
       expect(logData.id).toBeTruthy();
 
-      const histRes = await fetch(`${BASE_URL}/api/calls/history?did=${calleeDid}`);
+      const unauthHistRes = await fetch(`${BASE_URL}/api/calls/history?did=${calleeDid}`);
+      expect(unauthHistRes.status).toBe(401);
+
+      const histRes = await fetch(`${BASE_URL}/api/calls/history?did=${calleeDid}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
       expect(histRes.status).toBe(200);
       const histData = await histRes.json();
       expect(histData.ok).toBe(true);

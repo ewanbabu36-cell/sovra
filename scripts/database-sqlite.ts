@@ -198,6 +198,7 @@ export class WriteRingBuffer {
 
 export class SqliteSocialDatabaseEngine {
   private db: DatabaseSync;
+  private activeTxDepth = 0;
   private readonly dbPath: string;
   private readonly storageDir: string;
   private stmtCache = new Map<string, StatementSync>();
@@ -219,14 +220,23 @@ export class SqliteSocialDatabaseEngine {
 
   constructor(storageDir?: string) {
     this.storageDir = storageDir || process.env.SOVRA_STORAGE_DIR || './.sovra-storage-dev';
-    fs.mkdirSync(this.storageDir, { recursive: true });
+    fs.mkdirSync(this.storageDir, { recursive: true, mode: 0o700 });
+    try { fs.chmodSync(this.storageDir, 0o700); } catch {}
     this.dbPath = path.join(this.storageDir, 'sovra-social.sqlite');
     this.db = new DatabaseSync(this.dbPath);
+    try { fs.chmodSync(this.dbPath, 0o600); } catch {}
     this.initSchema();
     this.migrationRunner = new SqliteMigrationRunner(this.db);
     this.migrationRunner.applyPending();
     this.writeRingBuffer = new WriteRingBuffer(this, 500);
     this.moderation = new ModerationEngine(this.db, this);
+    for (const suffix of ['', '-wal', '-shm']) {
+      try {
+        if (fs.existsSync(this.dbPath + suffix)) {
+          fs.chmodSync(this.dbPath + suffix, 0o600);
+        }
+      } catch {}
+    }
   }
 
   public getModerationEngine(): ModerationEngine {
@@ -323,6 +333,7 @@ export class SqliteSocialDatabaseEngine {
         updated_at INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_users_handle ON users(handle);
+      CREATE INDEX IF NOT EXISTS idx_users_lower_handle ON users(lower(handle));
       CREATE INDEX IF NOT EXISTS idx_users_token ON users(session_token);
 
       -- 2. USER SESSIONS & HARDWARE DEVICES
@@ -498,6 +509,17 @@ export class SqliteSocialDatabaseEngine {
         reason TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_revoked_tokens ON revoked_tokens(token);
+
+      -- 11B. GDPR CONSENT AUDIT LOG
+      CREATE TABLE IF NOT EXISTS user_consents (
+        id TEXT PRIMARY KEY,
+        user_did TEXT NOT NULL,
+        terms_version TEXT NOT NULL,
+        privacy_version TEXT NOT NULL,
+        accepted_at INTEGER NOT NULL,
+        ip_hash TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_user_consents_did ON user_consents(user_did, accepted_at DESC);
 
       -- 12. COMMUNITY JURY CASES & 24H MODERATION
       CREATE TABLE IF NOT EXISTS jury_cases (
@@ -1189,7 +1211,7 @@ export class SqliteSocialDatabaseEngine {
       -- 57. BRIDGE TRANSFERS
       CREATE TABLE IF NOT EXISTS bridge_transfers (
         id TEXT PRIMARY KEY,
-        tx_hash TEXT UNIQUE NOT NULL,
+        tx_hash TEXT UNIQUE,
         sender_address TEXT,
         sender_did TEXT NOT NULL,
         target_chain TEXT NOT NULL,
@@ -1570,6 +1592,9 @@ export class SqliteSocialDatabaseEngine {
       this.db.exec('CREATE INDEX IF NOT EXISTS idx_transfers_idempotency ON token_transfers(idempotency_key);');
     } catch (_) {}
     try {
+      this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_token_transfers_idem ON token_transfers(idempotency_key) WHERE idempotency_key IS NOT NULL;');
+    } catch (_) {}
+    try {
       this.db.exec(`
         -- 30b-3. RISK MANAGEMENT POLICIES & P&L LEDGER
         CREATE TABLE IF NOT EXISTS risk_management_policies (
@@ -1655,6 +1680,237 @@ export class SqliteSocialDatabaseEngine {
         CREATE INDEX IF NOT EXISTS idx_fiat_payouts_user ON fiat_payouts(user_did, created_at);
       `);
     } catch (_) {}
+    try {
+      this.db.exec(`
+        -- 30e. NORMALIZED ECONOMY, STAKING, UNBONDING & TOKENOMICS TABLES (SINGLE SOURCE OF TRUTH)
+        CREATE TABLE IF NOT EXISTS staking_delegations (
+          delegator_did TEXT NOT NULL,
+          validator_address TEXT NOT NULL,
+          amount_sov REAL NOT NULL DEFAULT 0,
+          lock_days INTEGER NOT NULL DEFAULT 0,
+          lock_tier TEXT NOT NULL DEFAULT 'FLEX',
+          multiplier REAL NOT NULL DEFAULT 1.0,
+          locked_at INTEGER NOT NULL,
+          unlock_at INTEGER NOT NULL DEFAULT 0,
+          updated_at INTEGER NOT NULL,
+          PRIMARY KEY (delegator_did, validator_address)
+        );
+        CREATE INDEX IF NOT EXISTS idx_st_deleg_did ON staking_delegations(delegator_did);
+
+        CREATE TABLE IF NOT EXISTS unbonding_queue (
+          id TEXT PRIMARY KEY,
+          owner_did TEXT NOT NULL,
+          target TEXT NOT NULL,
+          pool_kind TEXT NOT NULL,
+          amount_sov REAL NOT NULL,
+          created_at INTEGER NOT NULL,
+          completion_time INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_unbond_owner ON unbonding_queue(owner_did, completion_time);
+
+        CREATE TABLE IF NOT EXISTS seeder_bonds (
+          did TEXT PRIMARY KEY,
+          bonded_sov REAL NOT NULL DEFAULT 0,
+          storage_capacity_gb INTEGER NOT NULL DEFAULT 10,
+          slashed_sov REAL NOT NULL DEFAULT 0,
+          earned_sov REAL NOT NULL DEFAULT 0,
+          claimed_epochs_json TEXT NOT NULL DEFAULT '[]',
+          bonded_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS seeder_epoch_claims (
+          seeder_did TEXT NOT NULL,
+          epoch_id TEXT NOT NULL,
+          reward_sov REAL NOT NULL,
+          claimed_at INTEGER NOT NULL,
+          PRIMARY KEY (seeder_did, epoch_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS patron_stakes (
+          fan_did TEXT NOT NULL,
+          creator_did TEXT NOT NULL,
+          amount_sov REAL NOT NULL DEFAULT 0,
+          lock_days INTEGER NOT NULL DEFAULT 0,
+          multiplier REAL NOT NULL DEFAULT 1.0,
+          unlock_at INTEGER NOT NULL DEFAULT 0,
+          staked_at INTEGER NOT NULL,
+          PRIMARY KEY (fan_did, creator_did)
+        );
+
+        CREATE TABLE IF NOT EXISTS vesting_schedules (
+          did TEXT PRIMARY KEY,
+          address TEXT,
+          original_amount_sov REAL NOT NULL DEFAULT 0,
+          cliff_at INTEGER NOT NULL DEFAULT 0,
+          end_at INTEGER NOT NULL DEFAULT 0,
+          label TEXT,
+          updated_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS claimable_staking_rewards (
+          did TEXT PRIMARY KEY,
+          amount_sov REAL NOT NULL DEFAULT 0,
+          updated_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS pol_locks (
+          id TEXT PRIMARY KEY,
+          owner_did TEXT,
+          sov_locked_approx REAL NOT NULL DEFAULT 0,
+          permanent INTEGER NOT NULL DEFAULT 0,
+          unlock_at INTEGER NOT NULL DEFAULT 0,
+          metadata_json TEXT NOT NULL DEFAULT '{}',
+          created_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS paid_handles (
+          handle TEXT PRIMARY KEY,
+          owner_did TEXT NOT NULL,
+          fee_sov REAL NOT NULL,
+          burned_sov REAL NOT NULL,
+          registered_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS storage_rent_logs (
+          id TEXT PRIMARY KEY,
+          payer_did TEXT NOT NULL,
+          seeder_did TEXT,
+          storage_gb REAL NOT NULL,
+          months INTEGER NOT NULL,
+          fee_sov REAL NOT NULL,
+          burned_sov REAL NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS economy_totals (
+          id TEXT PRIMARY KEY,
+          fee_pool_sov REAL NOT NULL DEFAULT 0,
+          burned_extra_sov REAL NOT NULL DEFAULT 0,
+          daily_burned_sov REAL NOT NULL DEFAULT 0,
+          last_burn_reset_at INTEGER NOT NULL
+        );
+
+        -- 30f. LAYER-1 DEPOSIT LISTENER & RECONCILIATION CURSOR
+        CREATE TABLE IF NOT EXISTS l1_chain_deposits (
+          tx_hash TEXT PRIMARY KEY,
+          block_height INTEGER NOT NULL,
+          sender_address TEXT NOT NULL,
+          recipient_address TEXT NOT NULL,
+          recipient_did TEXT NOT NULL,
+          amount_usov TEXT NOT NULL,
+          amount_sov REAL NOT NULL,
+          memo TEXT,
+          indexed_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_l1_dep_did ON l1_chain_deposits(recipient_did, indexed_at);
+
+        CREATE TABLE IF NOT EXISTS l1_indexer_cursor (
+          chain_id TEXT PRIMARY KEY,
+          last_height INTEGER NOT NULL DEFAULT 0,
+          updated_at INTEGER NOT NULL
+        );
+
+        -- 58. DAO GOVERNANCE, MULTI-SIG & CIRCUIT BREAKER DURABLE STATE
+        CREATE TABLE IF NOT EXISTS governance_proposals (
+          id TEXT PRIMARY KEY,
+          title TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          creator_did TEXT NOT NULL,
+          category TEXT NOT NULL DEFAULT 'general',
+          options_json TEXT NOT NULL,
+          quorum_threshold REAL NOT NULL DEFAULT 50,
+          duration_days INTEGER NOT NULL DEFAULT 7,
+          status TEXT NOT NULL DEFAULT 'ACTIVE',
+          votes_json TEXT NOT NULL DEFAULT '[]',
+          votes_count INTEGER NOT NULL DEFAULT 0,
+          quadratic_tallies_json TEXT NOT NULL DEFAULT '{}',
+          leading_option TEXT NOT NULL DEFAULT 'YES',
+          created_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS governance_multisig_proposals (
+          id TEXT PRIMARY KEY,
+          action TEXT NOT NULL,
+          payload_json TEXT NOT NULL,
+          payload_hash TEXT,
+          proposer_did TEXT NOT NULL,
+          proposer_role TEXT NOT NULL,
+          required_signatures INTEGER NOT NULL DEFAULT 3,
+          signatures_json TEXT NOT NULL DEFAULT '[]',
+          status TEXT NOT NULL DEFAULT 'PENDING',
+          created_at INTEGER NOT NULL,
+          expires_at INTEGER,
+          ready_at INTEGER,
+          timelock_duration_ms INTEGER,
+          timelock_expires_at INTEGER,
+          executed_at INTEGER,
+          rejection_reason TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS governance_circuit_breaker (
+          id TEXT PRIMARY KEY,
+          active INTEGER NOT NULL DEFAULT 0,
+          paused_scopes_json TEXT NOT NULL DEFAULT '[]',
+          triggered_by_did TEXT NOT NULL,
+          triggered_by_role TEXT NOT NULL,
+          reason TEXT NOT NULL DEFAULT '',
+          timestamp INTEGER NOT NULL,
+          expires_at INTEGER
+        );
+
+        -- 59. TRADING ENGINE ORDERS & EXECUTED TRADES
+        CREATE TABLE IF NOT EXISTS trading_orders (
+          order_id TEXT PRIMARY KEY,
+          user_did TEXT NOT NULL,
+          side TEXT NOT NULL,
+          order_type TEXT NOT NULL,
+          price_scaled TEXT NOT NULL,
+          quantity_usov TEXT NOT NULL,
+          remaining_usov TEXT NOT NULL,
+          filled_usov TEXT NOT NULL,
+          locked_amount TEXT NOT NULL,
+          remaining_locked_scaled TEXT,
+          status TEXT NOT NULL,
+          client_nonce TEXT UNIQUE,
+          is_demo INTEGER NOT NULL DEFAULT 0,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_trading_orders_user ON trading_orders(user_did, status);
+
+        CREATE TABLE IF NOT EXISTS trading_trades (
+          trade_id TEXT PRIMARY KEY,
+          buy_order_id TEXT NOT NULL,
+          sell_order_id TEXT NOT NULL,
+          buyer_did TEXT NOT NULL,
+          seller_did TEXT NOT NULL,
+          price_scaled TEXT NOT NULL,
+          quantity_usov TEXT NOT NULL,
+          gross_fiat_scaled TEXT NOT NULL,
+          maker_fee_scaled TEXT NOT NULL,
+          taker_fee_scaled TEXT NOT NULL,
+          tds_withheld_scaled TEXT NOT NULL,
+          is_maker_buyer INTEGER NOT NULL DEFAULT 0,
+          created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_trading_trades_created ON trading_trades(created_at);
+      `);
+    } catch (_) {}
+    try {
+      this.db.exec('ALTER TABLE users ADD COLUMN l1_address TEXT;');
+    } catch (_) {}
+    // SEC-026: Persist PIN, TOTP 2FA secret/enabled/replay step, and BIP-39 recovery verifier authoritatively in SQLite
+    for (const colDef of [
+      'ALTER TABLE users ADD COLUMN security_pin_hash TEXT;',
+      'ALTER TABLE users ADD COLUMN totp_secret TEXT;',
+      'ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0;',
+      'ALTER TABLE users ADD COLUMN totp_last_used_step INTEGER;',
+      'ALTER TABLE users ADD COLUMN recovery_phrase_hash TEXT;',
+      'ALTER TABLE users ADD COLUMN recovery_phrase_salt TEXT;',
+    ]) {
+      try { this.db.exec(colDef); } catch (_) {}
+    }
     try {
       this.db.exec("ALTER TABLE direct_messages ADD COLUMN is_e2ee INTEGER NOT NULL DEFAULT 1;");
     } catch (_) {}
@@ -2395,7 +2651,7 @@ this.db.exec('COMMIT;');
         `);
         for (const b of state.bridge_transfers) {
           stmt.run(
-            b.id, b.txHash, b.senderAddress || null, b.senderDid, b.targetChain, b.targetAddress,
+            b.id, b.txHash ?? null, b.senderAddress || null, b.senderDid, b.targetChain, b.targetAddress,
             String(b.amount || '0'), b.sourceAsset || 'SOV', b.destinationAsset || 'OSMO',
             b.stages ? JSON.stringify(b.stages) : '[]', b.status || 'PENDING',
             b.relayerFee || null, b.createdAt || Date.now(), b.settledAt || null
@@ -2430,20 +2686,22 @@ this.db.exec('COMMIT;');
   }
 
   // --- USER REPOSITORY ---
-  public registerUser(user: Partial<UserRecord>): { ok: boolean; user?: UserRecord; error?: string; code?: number } {
+  public registerUser(user: Partial<UserRecord> & { skipSessionInsert?: boolean; skipPreCheck?: boolean }): { ok: boolean; user?: UserRecord; error?: string; code?: number } {
     if (!user.did || !user.handle) {
       return { ok: false, error: 'DID and handle are required', code: 400 };
     }
     const cleanHandle = user.handle.startsWith('@') ? user.handle.toLowerCase() : '@' + user.handle.toLowerCase();
 
-    // Check uniqueness
-    const existingHandle = this.findUserByHandle(cleanHandle);
-    if (existingHandle) {
-      return { ok: false, error: `Handle ${cleanHandle} is already taken`, code: 409 };
-    }
-    const existingDid = this.findUserByDid(user.did);
-    if (existingDid) {
-      return { ok: false, error: 'DID is already registered', code: 409 };
+    if (!user.skipPreCheck) {
+      // Check uniqueness
+      const existingHandle = this.findUserByHandle(cleanHandle);
+      if (existingHandle) {
+        return { ok: false, error: `Handle ${cleanHandle} is already taken`, code: 409 };
+      }
+      const existingDid = this.findUserByDid(user.did);
+      if (existingDid) {
+        return { ok: false, error: 'DID is already registered', code: 409 };
+      }
     }
 
     const now = Date.now();
@@ -2475,29 +2733,46 @@ this.db.exec('COMMIT;');
       updatedAt: now,
     };
 
-    const stmt = this.db.prepare(`
+    const stmt = this.prepareCached(`
       INSERT INTO users (
         did, handle, display_name, name, avatar, avatar_data_url, avatar_bg,
         bio, website, website_url, cover_data_url, device_type, public_key,
-        session_token, balance_sov, privacy_settings_json, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        session_token, balance_sov, privacy_settings_json,
+        security_pin_hash, totp_secret, totp_enabled, totp_last_used_step,
+        recovery_phrase_hash, recovery_phrase_salt, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
-    stmt.run(
-      record.did, record.handle, record.displayName, record.name || null,
-      record.avatar, record.avatarDataUrl || null, record.avatarBg,
-      record.bio, record.website, record.websiteUrl, record.coverDataUrl || null,
-      record.deviceType, record.publicKey || null, record.sessionToken || null,
-      typeof record.balanceSov === 'number' ? record.balanceSov : 0.0, JSON.stringify(record.privacySettings),
-      record.createdAt, record.updatedAt
-    );
+    try {
+      stmt.run(
+        record.did, record.handle, record.displayName, record.name || null,
+        record.avatar, record.avatarDataUrl || null, record.avatarBg,
+        record.bio, record.website, record.websiteUrl, record.coverDataUrl || null,
+        record.deviceType, record.publicKey || null, record.sessionToken || null,
+        typeof record.balanceSov === 'number' ? record.balanceSov : 0.0, JSON.stringify(record.privacySettings),
+        (user as any).securityPinHash || null,
+        (user as any).totpSecret || null,
+        (user as any).totpEnabled ? 1 : 0,
+        typeof (user as any).totpLastUsedStep === 'number' ? (user as any).totpLastUsedStep : null,
+        (user as any).recoveryPhraseHash || null,
+        (user as any).recoveryPhraseSalt || null,
+        record.createdAt, record.updatedAt
+      );
+    } catch (sqlErr: any) {
+      if (String(sqlErr?.message || '').includes('UNIQUE')) {
+        return { ok: false, error: `DID or handle ${cleanHandle} is already registered`, code: 409 };
+      }
+      throw sqlErr;
+    }
 
-    this.createSession({
-      userDid: record.did,
-      token,
-      deviceName: record.deviceType === 'Mobile' ? 'Mobile Node' : 'Primary Workstation',
-      deviceType: record.deviceType as any,
-    });
+    if (!user.skipSessionInsert) {
+      this.createSession({
+        userDid: record.did,
+        token,
+        deviceName: record.deviceType === 'Mobile' ? 'Mobile Node' : 'Primary Workstation',
+        deviceType: record.deviceType as any,
+      });
+    }
 
     return { ok: true, user: record };
   }
@@ -2516,20 +2791,58 @@ this.db.exec('COMMIT;');
         UPDATE users SET
           display_name = ?, name = ?, avatar = ?, avatar_data_url = ?, avatar_bg = ?,
           bio = ?, website = ?, website_url = ?, cover_data_url = ?, device_type = ?,
-          public_key = ?, session_token = ?, balance_sov = ?, privacy_settings_json = ?, updated_at = ?
+          public_key = ?, session_token = ?, balance_sov = ?, privacy_settings_json = ?,
+          security_pin_hash = COALESCE(?, security_pin_hash),
+          totp_secret = COALESCE(?, totp_secret),
+          totp_enabled = ?,
+          totp_last_used_step = COALESCE(?, totp_last_used_step),
+          recovery_phrase_hash = COALESCE(?, recovery_phrase_hash),
+          recovery_phrase_salt = COALESCE(?, recovery_phrase_salt),
+          updated_at = ?
         WHERE did = ?
       `);
       stmt.run(
         merged.displayName, merged.name || merged.displayName, merged.avatar, merged.avatarDataUrl || null, merged.avatarBg,
         merged.bio, merged.website || '', merged.websiteUrl || '', merged.coverDataUrl || null, merged.deviceType,
         merged.publicKey || null, merged.sessionToken || null, merged.balanceSov ?? 0.0,
-        merged.privacySettings ? JSON.stringify(merged.privacySettings) : null, merged.updatedAt, merged.did
+        merged.privacySettings ? JSON.stringify(merged.privacySettings) : null,
+        (user as any).securityPinHash ?? null,
+        (user as any).totpSecret ?? null,
+        merged.totpEnabled ? 1 : 0,
+        typeof (user as any).totpLastUsedStep === 'number' ? (user as any).totpLastUsedStep : null,
+        (user as any).recoveryPhraseHash ?? null,
+        (user as any).recoveryPhraseSalt ?? null,
+        merged.updatedAt, merged.did
       );
       return merged;
     } else {
       const res = this.registerUser(user);
       return res.user!;
     }
+  }
+
+  public updateUserAuthCredentials(did: string, creds: {
+    securityPinHash?: string;
+    totpSecret?: string;
+    totpEnabled?: boolean;
+    totpLastUsedStep?: number;
+    recoveryPhraseHash?: string;
+    recoveryPhraseSalt?: string;
+  }): void {
+    try {
+      const sets: string[] = ['updated_at = ?'];
+      const vals: any[] = [Date.now()];
+      if (creds.securityPinHash !== undefined) { sets.push('security_pin_hash = ?'); vals.push(creds.securityPinHash); }
+      if (creds.totpSecret !== undefined) { sets.push('totp_secret = ?'); vals.push(creds.totpSecret); }
+      if (creds.totpEnabled !== undefined) { sets.push('totp_enabled = ?'); vals.push(creds.totpEnabled ? 1 : 0); }
+      if (creds.totpLastUsedStep !== undefined) { sets.push('totp_last_used_step = ?'); vals.push(creds.totpLastUsedStep); }
+      if (creds.recoveryPhraseHash !== undefined) { sets.push('recovery_phrase_hash = ?'); vals.push(creds.recoveryPhraseHash); }
+      if (creds.recoveryPhraseSalt !== undefined) { sets.push('recovery_phrase_salt = ?'); vals.push(creds.recoveryPhraseSalt); }
+      if (sets.length > 1) {
+        vals.push(did);
+        this.db.prepare(`UPDATE users SET ${sets.join(', ')} WHERE did = ?`).run(...vals);
+      }
+    } catch (_) {}
   }
 
   public getUserByDid(did: string): UserRecord | undefined {
@@ -2615,7 +2928,7 @@ this.db.exec('COMMIT;');
     };
 
     try {
-      this.db.prepare(`
+      this.prepareCached(`
         INSERT INTO user_sessions (
           session_id, user_did, token, device_name, device_type,
           ip_address, user_agent, created_at, last_active_at, expires_at, is_revoked, refresh_token
@@ -2625,7 +2938,7 @@ this.db.exec('COMMIT;');
         rec.ipAddress, rec.userAgent, rec.createdAt, rec.lastActiveAt, rec.expiresAt, 0, rec.refreshToken || null
       );
     } catch (_) {
-      this.db.prepare(`
+      this.prepareCached(`
         INSERT INTO user_sessions (
           session_id, user_did, token, device_name, device_type,
           ip_address, user_agent, created_at, last_active_at, expires_at, is_revoked
@@ -3282,7 +3595,7 @@ this.db.exec('COMMIT;');
       authorName: r.author_name,
       authorAvatar: r.author_avatar,
       authorAvatarBg: r.author_avatar_bg,
-      caption: r.caption,
+      caption: r.caption ?? '',
       postType: r.post_type,
       mediaImage: r.media_image || undefined,
       mediaVideo: r.media_video || undefined,
@@ -3427,6 +3740,12 @@ this.db.exec('COMMIT;');
       isVerified: Boolean(r.is_verified),
       isCreator: Boolean(r.is_creator),
       monetizationStatus: r.monetization_status || 'ACTIVE',
+      securityPinHash: r.security_pin_hash || undefined,
+      totpSecret: r.totp_secret || undefined,
+      totpEnabled: Boolean(r.totp_enabled),
+      ...(typeof r.totp_last_used_step === 'number' ? { totpLastUsedStep: r.totp_last_used_step } : {}),
+      recoveryPhraseHash: r.recovery_phrase_hash || undefined,
+      recoveryPhraseSalt: r.recovery_phrase_salt || undefined,
       createdAt: r.created_at,
       updatedAt: r.updated_at,
     };
@@ -3437,8 +3756,23 @@ this.db.exec('COMMIT;');
     return rows.map(r => Object.values(r)[0] as string);
   }
 
+  private validateVacuumTargetPath(targetPath: string, expectedParentDir?: string): string {
+    const raw = String(targetPath || '');
+    if (!raw || /[\0;'"`\r\n]/.test(raw)) {
+      throw new Error('SECURITY_VIOLATION: Invalid characters in SQLite backup destination path');
+    }
+    const resolved = path.resolve(raw);
+    if (expectedParentDir) {
+      const parentResolved = path.resolve(expectedParentDir);
+      if (resolved !== parentResolved && !resolved.startsWith(parentResolved + path.sep)) {
+        throw new Error('SECURITY_VIOLATION: SQLite snapshot destination escapes authorized directory');
+      }
+    }
+    return resolved.replace(/\\/g, '/');
+  }
+
   public backup(destinationPath: string): void {
-    const sanitized = destinationPath.replace(/\\/g, '/').replace(/'/g, "''");
+    const sanitized = this.validateVacuumTargetPath(destinationPath);
     this.db.exec(`VACUUM INTO '${sanitized}'`);
   }
 
@@ -4689,7 +5023,7 @@ this.db.exec('COMMIT;');
     const now = Date.now();
     const cleanLabel = label.replace(/[^a-zA-Z0-9_-]/g, '_');
     const snapshotFile = path.join(snapshotsDir, `snapshot_${now}_${cleanLabel}.sqlite`);
-    const sanitizedPath = snapshotFile.replace(/\\/g, '/').replace(/'/g, "''");
+    const sanitizedPath = this.validateVacuumTargetPath(snapshotFile, snapshotsDir);
 
     this.db.exec(`VACUUM INTO '${sanitizedPath}'`);
 
@@ -5050,8 +5384,18 @@ this.db.exec('COMMIT;');
     if (amountSov <= 0) {
       throw new Error('Transfer amount must be strictly positive');
     }
+    if (params.fromDid === params.toDid) {
+      throw new Error('Self-transfer prohibited: sender and recipient cannot be identical');
+    }
 
-    this.db.exec('BEGIN IMMEDIATE');
+    const ownsTx = this.activeTxDepth === 0 && !(this.db as any).isTransaction;
+    const spName = ownsTx ? null : `sp_ledger_${this.activeTxDepth}`;
+    this.activeTxDepth++;
+    if (ownsTx) {
+      this.db.exec('BEGIN IMMEDIATE');
+    } else {
+      this.db.exec(`SAVEPOINT ${spName}`);
+    }
     try {
       let fromBalance = 0;
       if (params.fromDid !== 'did:sov:treasury_genesis' && !params.fromDid.startsWith('did:sov:mint:')) {
@@ -5063,8 +5407,11 @@ this.db.exec('COMMIT;');
         if (fromBalance < (amountSov + feeSov)) {
           throw new Error(`Insufficient balance: sender has ${fromBalance} SOV, requested ${amountSov + feeSov} SOV`);
         }
-        this.db.prepare('UPDATE users SET balance_sov = balance_sov - ?, updated_at = ? WHERE did = ?')
-          .run(amountSov + feeSov, Date.now(), params.fromDid);
+        const debitRes = this.db.prepare('UPDATE users SET balance_sov = balance_sov - ?, updated_at = ? WHERE did = ? AND balance_sov >= ?')
+          .run(amountSov + feeSov, Date.now(), params.fromDid, amountSov + feeSov);
+        if (debitRes.changes !== 1) {
+          throw new Error('Concurrent debit conflict or insufficient balance');
+        }
         fromBalance = fromBalance - (amountSov + feeSov);
       }
 
@@ -5114,12 +5461,18 @@ this.db.exec('COMMIT;');
         throw new Error(`Solvency invariant violation detected! Delta: ${audit.solvencyDeltaSov} SOV. Transaction aborted.`);
       }
 
-      this.db.exec('COMMIT');
+      if (ownsTx) {
+        this.db.exec('COMMIT');
+      } else if (spName) {
+        this.db.exec(`RELEASE ${spName}`);
+      }
+      this.activeTxDepth--;
 
       // Record tamper-evident audit log
+      const effectiveActor = adminDid || params.fromDid || 'SYSTEM';
       this.recordTamperProofAuditEntry({
-        adminDid,
-        role: this.getRbacRole(adminDid)?.role || 'ADMIN',
+        adminDid: effectiveActor,
+        role: this.getRbacRole(effectiveActor)?.role || 'USER',
         actionType: 'ATOMIC_LEDGER_TRANSFER',
         targetResource: txId,
         payload: {
@@ -5143,7 +5496,12 @@ this.db.exec('COMMIT;');
         invariantDeltaSov: audit.solvencyDeltaSov,
       };
     } catch (err) {
-      this.db.exec('ROLLBACK');
+      this.activeTxDepth = Math.max(0, this.activeTxDepth - 1);
+      if (ownsTx) {
+        try { this.db.exec('ROLLBACK'); } catch (_) {}
+      } else if (spName) {
+        try { this.db.exec(`ROLLBACK TO ${spName}`); this.db.exec(`RELEASE ${spName}`); } catch (_) {}
+      }
       throw err;
     }
   }
@@ -5781,23 +6139,49 @@ this.db.exec('COMMIT;');
     decryptionKey?: string;
     error?: string;
   } {
-    const product = this.db.prepare('SELECT * FROM store_products WHERE id = ?').get(params.productId) as any;
-    if (!product) {
-      return { ok: false, error: 'Product not found in sovereign store catalog' };
-    }
-    if (product.inventory_count <= 0) {
-      return { ok: false, error: 'Product out of stock' };
-    }
-
-    const priceSov = Number(product.price_sov);
-    const escrowFeeSov = Math.round(priceSov * 0.05 * 100) / 100;
-    const sellerPayoutSov = Math.round((priceSov - escrowFeeSov) * 100) / 100;
     const orderId = 'ord_' + crypto.randomUUID().slice(0, 12);
     const decryptionKey = 'sov_key_' + crypto.randomBytes(16).toString('hex');
     const now = Date.now();
 
+    const ownsTx = this.activeTxDepth === 0 && !(this.db as any).isTransaction;
+    const spName = ownsTx ? null : `sp_store_${this.activeTxDepth}`;
+    this.activeTxDepth++;
+    if (ownsTx) {
+      this.db.exec('BEGIN IMMEDIATE');
+    } else {
+      this.db.exec(`SAVEPOINT ${spName}`);
+    }
     try {
-      // Execute 4-column atomic double-entry transfer to seller with protocol take rate
+      const product = this.db.prepare('SELECT * FROM store_products WHERE id = ?').get(params.productId) as any;
+      if (!product) {
+        if (ownsTx) this.db.exec('ROLLBACK');
+        else if (spName) { this.db.exec(`ROLLBACK TO ${spName}`); this.db.exec(`RELEASE ${spName}`); }
+        this.activeTxDepth--;
+        return { ok: false, error: 'Product not found in sovereign store catalog' };
+      }
+      if (Number(product.inventory_count) <= 0) {
+        if (ownsTx) this.db.exec('ROLLBACK');
+        else if (spName) { this.db.exec(`ROLLBACK TO ${spName}`); this.db.exec(`RELEASE ${spName}`); }
+        this.activeTxDepth--;
+        return { ok: false, error: 'Product out of stock' };
+      }
+
+      const priceSov = Number(product.price_sov);
+      const escrowFeeSov = Math.round(priceSov * 0.05 * 100) / 100;
+      const sellerPayoutSov = Math.round((priceSov - escrowFeeSov) * 100) / 100;
+
+      // Reserve inventory conditionally inside same transaction before settling transfer
+      const invUpdate = this.db
+        .prepare('UPDATE store_products SET inventory_count = inventory_count - 1 WHERE id = ? AND inventory_count > 0')
+        .run(product.id);
+      if (invUpdate.changes !== 1) {
+        if (ownsTx) this.db.exec('ROLLBACK');
+        else if (spName) { this.db.exec(`ROLLBACK TO ${spName}`); this.db.exec(`RELEASE ${spName}`); }
+        this.activeTxDepth--;
+        return { ok: false, error: 'Product out of stock' };
+      }
+
+      // Execute 4-column atomic double-entry transfer to seller with protocol take rate (shares enclosing tx)
       const transfer = this.executeAtomicLedgerTransfer({
         fromDid: params.buyerDid,
         toDid: product.creator_did,
@@ -5827,8 +6211,12 @@ this.db.exec('COMMIT;');
         transfer.txId
       );
 
-      // Decrement inventory
-      this.db.prepare('UPDATE store_products SET inventory_count = inventory_count - 1 WHERE id = ?').run(product.id);
+      if (ownsTx) {
+        this.db.exec('COMMIT');
+      } else if (spName) {
+        this.db.exec(`RELEASE ${spName}`);
+      }
+      this.activeTxDepth--;
 
       return {
         ok: true,
@@ -5839,6 +6227,12 @@ this.db.exec('COMMIT;');
         decryptionKey,
       };
     } catch (err: any) {
+      this.activeTxDepth = Math.max(0, this.activeTxDepth - 1);
+      if (ownsTx) {
+        try { this.db.exec('ROLLBACK'); } catch (_) {}
+      } else if (spName) {
+        try { this.db.exec(`ROLLBACK TO ${spName}`); this.db.exec(`RELEASE ${spName}`); } catch (_) {}
+      }
       return {
         ok: false,
         error: err?.message || 'Escrow transfer failed',
@@ -7344,6 +7738,10 @@ this.db.exec('COMMIT;');
             this.db.exec('ROLLBACK');
             return { ok: false, statusCode: 403, error: `Ownership violation: Idempotency key '${rawKey}' does not belong to sender` };
           }
+          if (existing.recipient_did !== params.recipientDid || Math.abs(Number(existing.amount_sov) - amountSov) > 1e-6) {
+            this.db.exec('ROLLBACK');
+            return { ok: false, statusCode: 409, error: `Idempotency key conflict: parameters differ from original settlement intent` };
+          }
           if (existing.state === 'COMMITTED' || existing.state === 'RECONCILIATION_REQUIRED') {
             this.db.exec('ROLLBACK');
             return {
@@ -7474,14 +7872,35 @@ this.db.exec('COMMIT;');
         const r = this.db.prepare('SELECT balance_sov FROM users WHERE did = ?').get(intent.recipient_did) as any;
         return { ok: true, isReplay: true, fromBalance: s?.balance_sov, toBalance: r?.balance_sov };
       }
+      if (!['RESERVED', 'SUBMITTED', 'RECONCILIATION_REQUIRED'].includes(intent.state)) {
+        this.db.exec('ROLLBACK');
+        return { ok: false, error: `Cannot commit settlement intent in state ${String(intent.state)}` };
+      }
+
+      // Transition state to COMMITTED conditionally FIRST so concurrent / terminal states cannot double credit
+      const stateUpd = this.db.prepare(`
+        UPDATE financial_settlement_intents
+        SET state = 'COMMITTED', l1_tx_hash = ?, l1_block_height = ?, committed_at = ?, updated_at = ?
+        WHERE id = ? AND state IN ('RESERVED', 'SUBMITTED', 'RECONCILIATION_REQUIRED')
+      `).run(
+        params.l1TxHash || intent.id,
+        params.l1BlockHeight || 0,
+        now,
+        now,
+        intent.id
+      );
+      if (stateUpd.changes !== 1) {
+        this.db.exec('ROLLBACK');
+        return { ok: false, error: `Settlement intent ${intent.id} is no longer eligible for commit` };
+      }
 
       // Credit recipient
       this.db.prepare('UPDATE users SET balance_sov = balance_sov + ?, updated_at = ? WHERE did = ?')
         .run(intent.amount_sov, now, intent.recipient_did);
 
-      // Record double-entry ledger entry in token_transfers
+      // Record double-entry ledger entry in token_transfers (ignore duplicate ID if retried)
       this.db.prepare(`
-        INSERT INTO token_transfers (id, from_did, to_did, amount_sov, fee_sov, tx_type, created_at, idempotency_key)
+        INSERT OR IGNORE INTO token_transfers (id, from_did, to_did, amount_sov, fee_sov, tx_type, created_at, idempotency_key)
         VALUES (?, ?, ?, ?, ?, 'P2P_TRANSFER', ?, ?)
       `).run(
         intent.id,
@@ -7491,19 +7910,6 @@ this.db.exec('COMMIT;');
         intent.fee_sov,
         now,
         intent.idempotency_key
-      );
-
-      // Mark COMMITTED
-      this.db.prepare(`
-        UPDATE financial_settlement_intents
-        SET state = 'COMMITTED', l1_tx_hash = ?, l1_block_height = ?, committed_at = ?, updated_at = ?
-        WHERE id = ?
-      `).run(
-        params.l1TxHash || intent.id,
-        params.l1BlockHeight || 0,
-        now,
-        now,
-        intent.id
       );
 
       // Record in financial_idempotency_keys if key exists
@@ -7549,17 +7955,21 @@ this.db.exec('COMMIT;');
         return { ok: false, error: 'Cannot refund an already-committed transaction' };
       }
 
+      // Transition state to FAILED conditionally FIRST so concurrent refunds cannot double-credit
+      const failUpd = this.db.prepare(`
+        UPDATE financial_settlement_intents
+        SET state = 'FAILED', last_error = ?, failed_at = ?, updated_at = ?
+        WHERE id = ? AND state IN ('CREATED', 'RESERVED', 'SUBMITTED', 'RECONCILIATION_REQUIRED')
+      `).run(params.errorReason, now, now, intent.id);
+      if (failUpd.changes !== 1) {
+        this.db.exec('ROLLBACK');
+        return { ok: false, error: `Settlement intent ${intent.id} could not transition to FAILED` };
+      }
+
       // Refund sender the full reserved amount (amount + fee)
       const totalRefund = Number(intent.amount_sov) + Number(intent.fee_sov || 0);
       this.db.prepare('UPDATE users SET balance_sov = balance_sov + ?, updated_at = ? WHERE did = ?')
         .run(totalRefund, now, intent.sender_did);
-
-      // Mark state = FAILED
-      this.db.prepare(`
-        UPDATE financial_settlement_intents
-        SET state = 'FAILED', last_error = ?, failed_at = ?, updated_at = ?
-        WHERE id = ?
-      `).run(params.errorReason, now, now, intent.id);
 
       this.db.exec('COMMIT');
       return { ok: true, refunded: true };
@@ -7610,6 +8020,408 @@ this.db.exec('COMMIT;');
     }
   }
 
+  public getUsersCount(): number {
+    try {
+      return Number((this.db.prepare('SELECT COUNT(*) as c FROM users').get() as any)?.c || 0);
+    } catch {
+      return 0;
+    }
+  }
+
+  public listAllUsers(): any[] {
+    return this.db.prepare('SELECT * FROM users').all() as any[];
+  }
+
+  public hasEconomyState(): boolean {
+    try {
+      const checks = [
+        'staking_delegations',
+        'unbonding_queue',
+        'seeder_bonds',
+        'patron_stakes',
+        'vesting_schedules',
+        'claimable_staking_rewards',
+        'pol_locks',
+        'paid_handles',
+        'storage_rent_logs',
+        'economy_totals',
+      ];
+      for (const tbl of checks) {
+        const cnt = Number((this.db.prepare(`SELECT COUNT(*) as c FROM ${tbl}`).get() as any)?.c || 0);
+        if (cnt > 0) return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
+  public loadEconomyState(): {
+    staking_delegations: any[];
+    unbonding_queue: any[];
+    seeder_bonds: any[];
+    patron_stakes: any[];
+    vesting_schedules: any[];
+    claimable_staking_rewards: Record<string, number>;
+    pol_locks: any[];
+    paid_handles: any[];
+    storage_rent_logs: any[];
+    economy_totals: { feePoolSov: number; burnedExtraSov: number; dailyBurnedSov: number; lastBurnResetAt: number } | null;
+  } {
+    const delegs = (this.db.prepare('SELECT * FROM staking_delegations ORDER BY locked_at ASC').all() as any[]).map((r) => ({
+      delegatorDid: r.delegator_did,
+      validatorAddress: r.validator_address,
+      amountSov: Number(r.amount_sov || 0),
+      lockDays: Number(r.lock_days || 0),
+      lockTier: r.lock_tier || 'FLEX',
+      multiplier: Number(r.multiplier || 1),
+      lockedAt: Number(r.locked_at || 0),
+      unlockAt: Number(r.unlock_at || 0),
+      updatedAt: Number(r.updated_at || 0),
+    }));
+
+    const unbonding = (this.db.prepare('SELECT * FROM unbonding_queue ORDER BY created_at ASC').all() as any[]).map((r) => ({
+      id: r.id,
+      ownerDid: r.owner_did,
+      target: r.target,
+      poolKind: r.pool_kind,
+      amountSov: Number(r.amount_sov || 0),
+      createdAt: Number(r.created_at || 0),
+      completionTime: Number(r.completion_time || 0),
+    }));
+
+    const epochClaimsRows = this.db.prepare('SELECT seeder_did, epoch_id FROM seeder_epoch_claims').all() as any[];
+    const epochClaimsBySeeder = new Map<string, string[]>();
+    for (const ec of epochClaimsRows) {
+      const list = epochClaimsBySeeder.get(ec.seeder_did) || [];
+      list.push(ec.epoch_id);
+      epochClaimsBySeeder.set(ec.seeder_did, list);
+    }
+
+    const seederBonds = (this.db.prepare('SELECT * FROM seeder_bonds ORDER BY bonded_at ASC').all() as any[]).map((r) => {
+      let claimedEpochs: string[] = [];
+      try {
+        const parsed = JSON.parse(r.claimed_epochs_json || '[]');
+        if (Array.isArray(parsed)) claimedEpochs = parsed;
+      } catch {}
+      const extraEpochs = epochClaimsBySeeder.get(r.did) || [];
+      for (const e of extraEpochs) {
+        if (!claimedEpochs.includes(e)) claimedEpochs.push(e);
+      }
+      return {
+        did: r.did,
+        bondedSov: Number(r.bonded_sov || 0),
+        storageCapacityGb: Number(r.storage_capacity_gb || 10),
+        slashedSov: Number(r.slashed_sov || 0),
+        earnedSov: Number(r.earned_sov || 0),
+        claimedEpochs,
+        bondedAt: Number(r.bonded_at || 0),
+        updatedAt: Number(r.updated_at || 0),
+      };
+    });
+
+    const patronStakes = (this.db.prepare('SELECT * FROM patron_stakes ORDER BY staked_at ASC').all() as any[]).map((r) => ({
+      fanDid: r.fan_did,
+      creatorDid: r.creator_did,
+      amountSov: Number(r.amount_sov || 0),
+      lockDays: Number(r.lock_days || 0),
+      multiplier: Number(r.multiplier || 1),
+      unlockAt: Number(r.unlock_at || 0),
+      stakedAt: Number(r.staked_at || 0),
+    }));
+
+    const vesting = (this.db.prepare('SELECT * FROM vesting_schedules').all() as any[]).map((r) => ({
+      did: r.did,
+      address: r.address || r.did,
+      originalAmountSov: Number(r.original_amount_sov || 0),
+      cliffAt: Number(r.cliff_at || 0),
+      endAt: Number(r.end_at || 0),
+      label: r.label || undefined,
+      updatedAt: Number(r.updated_at || 0),
+    }));
+
+    const rewardsMap: Record<string, number> = {};
+    for (const r of this.db.prepare('SELECT did, amount_sov FROM claimable_staking_rewards').all() as any[]) {
+      rewardsMap[r.did] = Number(r.amount_sov || 0);
+    }
+
+    const polLocks = (this.db.prepare('SELECT * FROM pol_locks ORDER BY created_at ASC').all() as any[]).map((r) => {
+      let extra: any = {};
+      try {
+        extra = JSON.parse(r.metadata_json || '{}') || {};
+      } catch {}
+      return {
+        ...extra,
+        id: r.id,
+        ownerDid: r.owner_did || undefined,
+        sovLockedApprox: Number(r.sov_locked_approx || 0),
+        permanent: Boolean(r.permanent),
+        unlockAt: Number(r.unlock_at || 0),
+        createdAt: Number(r.created_at || 0),
+      };
+    });
+
+    const paidHandles = (this.db.prepare('SELECT * FROM paid_handles ORDER BY registered_at ASC').all() as any[]).map((r) => ({
+      handle: r.handle,
+      ownerDid: r.owner_did,
+      feeSov: Number(r.fee_sov || 0),
+      burnedSov: Number(r.burned_sov || 0),
+      registeredAt: Number(r.registered_at || 0),
+    }));
+
+    const rentLogs = (this.db.prepare('SELECT * FROM storage_rent_logs ORDER BY created_at ASC').all() as any[]).map((r) => ({
+      id: r.id,
+      payerDid: r.payer_did,
+      seederDid: r.seeder_did || undefined,
+      storageGb: Number(r.storage_gb || 0),
+      months: Number(r.months || 0),
+      feeSov: Number(r.fee_sov || 0),
+      burnedSov: Number(r.burned_sov || 0),
+      createdAt: Number(r.created_at || 0),
+    }));
+
+    const totRow = this.db.prepare("SELECT * FROM economy_totals WHERE id = 'global'").get() as any;
+    const economyTotals = totRow
+      ? {
+          feePoolSov: Number(totRow.fee_pool_sov || 0),
+          burnedExtraSov: Number(totRow.burned_extra_sov || 0),
+          dailyBurnedSov: Number(totRow.daily_burned_sov || 0),
+          lastBurnResetAt: Number(totRow.last_burn_reset_at || Date.now()),
+        }
+      : null;
+
+    return {
+      staking_delegations: delegs,
+      unbonding_queue: unbonding,
+      seeder_bonds: seederBonds,
+      patron_stakes: patronStakes,
+      vesting_schedules: vesting,
+      claimable_staking_rewards: rewardsMap,
+      pol_locks: polLocks,
+      paid_handles: paidHandles,
+      storage_rent_logs: rentLogs,
+      economy_totals: economyTotals,
+    };
+  }
+
+  public saveEconomyState(state: Record<string, any>): void {
+    if (!state) return;
+    const now = Date.now();
+    const ownsTx = this.activeTxDepth === 0 && !(this.db as any).isTransaction;
+    const spName = ownsTx ? null : `sp_econ_${this.activeTxDepth}`;
+    this.activeTxDepth++;
+    if (ownsTx) this.db.exec('BEGIN IMMEDIATE');
+    else this.db.exec(`SAVEPOINT ${spName}`);
+
+    try {
+      if (Array.isArray(state.staking_delegations)) {
+        this.db.exec('DELETE FROM staking_delegations');
+        const ins = this.db.prepare(
+          `INSERT OR REPLACE INTO staking_delegations (delegator_did, validator_address, amount_sov, lock_days, lock_tier, multiplier, locked_at, unlock_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        );
+        for (const d of state.staking_delegations) {
+          if (!d?.delegatorDid || !d?.validatorAddress) continue;
+          ins.run(
+            String(d.delegatorDid),
+            String(d.validatorAddress),
+            Number(d.amountSov || 0),
+            Number(d.lockDays || 0),
+            String(d.lockTier || 'FLEX'),
+            Number(d.multiplier || 1),
+            Number(d.lockedAt || now),
+            Number(d.unlockAt || 0),
+            Number(d.updatedAt || now),
+          );
+        }
+      }
+
+      if (Array.isArray(state.unbonding_queue)) {
+        this.db.exec('DELETE FROM unbonding_queue');
+        const ins = this.db.prepare(
+          `INSERT OR REPLACE INTO unbonding_queue (id, owner_did, target, pool_kind, amount_sov, created_at, completion_time)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        );
+        for (const u of state.unbonding_queue) {
+          if (!u?.id || !u?.ownerDid) continue;
+          ins.run(
+            String(u.id),
+            String(u.ownerDid),
+            String(u.target || ''),
+            String(u.poolKind || 'delegation'),
+            Number(u.amountSov || 0),
+            Number(u.createdAt || now),
+            Number(u.completionTime || 0),
+          );
+        }
+      }
+
+      if (Array.isArray(state.seeder_bonds)) {
+        this.db.exec('DELETE FROM seeder_bonds');
+        const ins = this.db.prepare(
+          `INSERT OR REPLACE INTO seeder_bonds (did, bonded_sov, storage_capacity_gb, slashed_sov, earned_sov, claimed_epochs_json, bonded_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        );
+        const insEpoch = this.db.prepare(
+          `INSERT OR IGNORE INTO seeder_epoch_claims (seeder_did, epoch_id, reward_sov, claimed_at) VALUES (?, ?, 0, ?)`,
+        );
+        for (const b of state.seeder_bonds) {
+          if (!b?.did) continue;
+          const epochs = Array.isArray(b.claimedEpochs) ? b.claimedEpochs : [];
+          ins.run(
+            String(b.did),
+            Number(b.bondedSov || 0),
+            Number(b.storageCapacityGb || 10),
+            Number(b.slashedSov || 0),
+            Number(b.earnedSov || 0),
+            JSON.stringify(epochs),
+            Number(b.bondedAt || now),
+            Number(b.updatedAt || now),
+          );
+          for (const ep of epochs) {
+            insEpoch.run(String(b.did), String(ep), now);
+          }
+        }
+      }
+
+      if (Array.isArray(state.patron_stakes)) {
+        this.db.exec('DELETE FROM patron_stakes');
+        const ins = this.db.prepare(
+          `INSERT OR REPLACE INTO patron_stakes (fan_did, creator_did, amount_sov, lock_days, multiplier, unlock_at, staked_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        );
+        for (const p of state.patron_stakes) {
+          if (!p?.fanDid || !p?.creatorDid) continue;
+          ins.run(
+            String(p.fanDid),
+            String(p.creatorDid),
+            Number(p.amountSov || 0),
+            Number(p.lockDays || 0),
+            Number(p.multiplier || 1),
+            Number(p.unlockAt || 0),
+            Number(p.stakedAt || now),
+          );
+        }
+      }
+
+      if (Array.isArray(state.vesting_schedules)) {
+        this.db.exec('DELETE FROM vesting_schedules');
+        const ins = this.db.prepare(
+          `INSERT OR REPLACE INTO vesting_schedules (did, address, original_amount_sov, cliff_at, end_at, label, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        );
+        for (const v of state.vesting_schedules) {
+          const did = String(v?.did || v?.address || '');
+          if (!did) continue;
+          ins.run(
+            did,
+            String(v?.address || did),
+            Number(v?.originalAmountSov || 0),
+            Number(v?.cliffAt || 0),
+            Number(v?.endAt || 0),
+            v?.label ? String(v.label) : null,
+            now,
+          );
+        }
+      }
+
+      if (state.claimable_staking_rewards && typeof state.claimable_staking_rewards === 'object') {
+        this.db.exec('DELETE FROM claimable_staking_rewards');
+        const ins = this.db.prepare(
+          `INSERT OR REPLACE INTO claimable_staking_rewards (did, amount_sov, updated_at) VALUES (?, ?, ?)`,
+        );
+        for (const [did, amt] of Object.entries(state.claimable_staking_rewards)) {
+          ins.run(String(did), Number(amt || 0), now);
+        }
+      }
+
+      if (Array.isArray(state.pol_locks)) {
+        this.db.exec('DELETE FROM pol_locks');
+        const ins = this.db.prepare(
+          `INSERT OR REPLACE INTO pol_locks (id, owner_did, sov_locked_approx, permanent, unlock_at, metadata_json, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        );
+        for (let i = 0; i < state.pol_locks.length; i++) {
+          const l = state.pol_locks[i];
+          const id = String(l?.id || `pol_${i}_${l?.createdAt || now}`);
+          ins.run(
+            id,
+            l?.ownerDid ? String(l.ownerDid) : null,
+            Number(l?.sovLockedApprox || 0),
+            l?.permanent ? 1 : 0,
+            Number(l?.unlockAt || 0),
+            JSON.stringify(l || {}),
+            Number(l?.createdAt || now),
+          );
+        }
+      }
+
+      if (Array.isArray(state.paid_handles)) {
+        this.db.exec('DELETE FROM paid_handles');
+        const ins = this.db.prepare(
+          `INSERT OR REPLACE INTO paid_handles (handle, owner_did, fee_sov, burned_sov, registered_at)
+           VALUES (?, ?, ?, ?, ?)`,
+        );
+        for (const h of state.paid_handles) {
+          if (!h?.handle) continue;
+          ins.run(
+            String(h.handle),
+            String(h.ownerDid || ''),
+            Number(h.feeSov || 0),
+            Number(h.burnedSov || 0),
+            Number(h.registeredAt || now),
+          );
+        }
+      }
+
+      if (Array.isArray(state.storage_rent_logs)) {
+        this.db.exec('DELETE FROM storage_rent_logs');
+        const ins = this.db.prepare(
+          `INSERT OR REPLACE INTO storage_rent_logs (id, payer_did, seeder_did, storage_gb, months, fee_sov, burned_sov, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        );
+        for (let i = 0; i < state.storage_rent_logs.length; i++) {
+          const r = state.storage_rent_logs[i];
+          const id = String(r?.id || `rent_${i}_${r?.createdAt || now}`);
+          ins.run(
+            id,
+            String(r?.payerDid || ''),
+            r?.seederDid ? String(r.seederDid) : null,
+            Number(r?.storageGb || 0),
+            Number(r?.months || 1),
+            Number(r?.feeSov || 0),
+            Number(r?.burnedSov || 0),
+            Number(r?.createdAt || now),
+          );
+        }
+      }
+
+      if (state.economy_totals && typeof state.economy_totals === 'object') {
+        this.db.prepare(
+          `INSERT OR REPLACE INTO economy_totals (id, fee_pool_sov, burned_extra_sov, daily_burned_sov, last_burn_reset_at)
+           VALUES ('global', ?, ?, ?, ?)`,
+        ).run(
+          Number(state.economy_totals.feePoolSov || 0),
+          Number(state.economy_totals.burnedExtraSov || 0),
+          Number(state.economy_totals.dailyBurnedSov || 0),
+          Number(state.economy_totals.lastBurnResetAt || now),
+        );
+      }
+
+      if (ownsTx) this.db.exec('COMMIT');
+      else if (spName) this.db.exec(`RELEASE ${spName}`);
+      this.activeTxDepth--;
+    } catch (err) {
+      this.activeTxDepth = Math.max(0, this.activeTxDepth - 1);
+      if (ownsTx) {
+        try { this.db.exec('ROLLBACK'); } catch (_) {}
+      } else if (spName) {
+        try { this.db.exec(`ROLLBACK TO ${spName}`); this.db.exec(`RELEASE ${spName}`); } catch (_) {}
+      }
+      throw err;
+    }
+  }
+
   public getRiskPolicies(): Record<string, any> | null {
     try {
       const row = this.db.prepare("SELECT policy_json FROM risk_management_policies WHERE policy_key = 'default'").get() as any;
@@ -7632,6 +8444,67 @@ this.db.exec('COMMIT;');
     } catch (_) {
       return false;
     }
+  }
+
+  public recordUserConsent(entry: { did: string; termsVersion: string; privacyVersion: string; acceptedAt: number; ipHash: string }): void {
+    try {
+      this.prepareCached(`
+        INSERT INTO user_consents (id, user_did, terms_version, privacy_version, accepted_at, ip_hash)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(crypto.randomUUID(), entry.did, entry.termsVersion, entry.privacyVersion, entry.acceptedAt, entry.ipHash);
+    } catch (_) {}
+  }
+
+  public getUserConsents(did: string): Array<{ termsVersion: string; privacyVersion: string; acceptedAt: number }> {
+    try {
+      const rows = this.db.prepare('SELECT terms_version, privacy_version, accepted_at FROM user_consents WHERE user_did = ? ORDER BY accepted_at DESC').all(did) as any[];
+      return rows.map((r) => ({
+        termsVersion: String(r.terms_version),
+        privacyVersion: String(r.privacy_version),
+        acceptedAt: Number(r.accepted_at),
+      }));
+    } catch (_) {
+      return [];
+    }
+  }
+
+  public exportUserDsarBundle(did: string): Record<string, any> {
+    const safeAll = (sql: string, ...args: any[]) => {
+      try { return this.db.prepare(sql).all(...args) as any[]; } catch { return []; }
+    };
+    const userRow = (() => {
+      try {
+        return this.db.prepare(
+          'SELECT did, handle, display_name, name, avatar, bio, website, device_type, balance_sov, status, created_at, updated_at FROM users WHERE did = ?',
+        ).get(did) as any;
+      } catch { return null; }
+    })();
+    return {
+      did,
+      exportedAt: new Date().toISOString(),
+      user: userRow || null,
+      consents: this.getUserConsents(did),
+      sessions: safeAll('SELECT session_id, device_name, device_type, created_at, last_active_at, is_revoked FROM user_sessions WHERE user_did = ?', did),
+      posts: safeAll('SELECT id, caption, post_type, created_at, moderation_state FROM posts WHERE author_did = ? ORDER BY created_at DESC LIMIT 500', did),
+      transfers: safeAll('SELECT id, from_did, to_did, amount_sov, fee_sov, tx_type, status, created_at FROM transfers WHERE from_did = ? OR to_did = ? ORDER BY created_at DESC LIMIT 500', did, did),
+      notifications: safeAll('SELECT id, type, title, body, created_at FROM notifications WHERE recipient_did = ? ORDER BY created_at DESC LIMIT 200', did),
+    };
+  }
+
+  public purgeExpiredRetentionData(retentionDays = 90): { purgedAuditLogs: number; purgedNotifications: number } {
+    const days = Math.max(1, Number(retentionDays || 90));
+    const cutoff = Date.now() - days * 86_400_000;
+    let purgedAuditLogs = 0;
+    let purgedNotifications = 0;
+    try {
+      const a = this.db.prepare('DELETE FROM audit_logs WHERE timestamp < ?').run(cutoff);
+      purgedAuditLogs = Number(a.changes || 0);
+    } catch {}
+    try {
+      const n = this.db.prepare('DELETE FROM notifications WHERE created_at < ? AND is_read = 1').run(cutoff);
+      purgedNotifications = Number(n.changes || 0);
+    } catch {}
+    return { purgedAuditLogs, purgedNotifications };
   }
 
   public close(): void {

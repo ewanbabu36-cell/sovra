@@ -7,12 +7,14 @@
  */
 
 import http from 'node:http';
+import { logger, logRouteError } from './observability.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { sovraDb, type ReelRecord, type YoutubeVideoRecord } from '../database-engine.ts';
 import { VideoTranscodePipeline } from '../video-transcode-pipeline.ts';
 import type { AuthenticatedPrincipal } from '../../packages/identity/dist/index.js';
+import { buildCorsHeaders, isStrictAuthRequired, hasAuthCredentials, enforceActorOwnership, sendSecureJson } from './route-security.ts';
 
 export interface ActiveResumableUpload {
   uploadId: string;
@@ -385,7 +387,12 @@ export async function handleVideoRoutes(ctx: VideoRouteContext): Promise<boolean
     if (!ok) return true;
     try {
       const parsed = JSON.parse(body || '{}');
-      let principal = ctx.resolvePrincipal(req, parsed);
+      const requireAuth = isStrictAuthRequired(req) || hasAuthCredentials(req);
+      const principal = requireAuth ? enforceAuth(req, res, parsed) : ctx.resolvePrincipal(req, parsed);
+      if (requireAuth && !principal) return true;
+      if (principal && !enforceActorOwnership(res, principal, parsed.ownerDid || parsed.creatorDid, req)) {
+        return true;
+      }
       const ownerDid = principal?.did || parsed.ownerDid || parsed.creatorDid || 'did:sovra:creator_studio';
 
       const title = String(parsed.title || '').trim();
@@ -436,11 +443,18 @@ export async function handleVideoRoutes(ctx: VideoRouteContext): Promise<boolean
 
   // 3.2 Stream Upload Chunk (Zero-RAM Streaming Directly to Staging File)
   if (url.pathname === '/api/videos/upload/chunk' && (req.method === 'PATCH' || req.method === 'PUT' || req.method === 'POST')) {
+    const requireAuth = isStrictAuthRequired(req) || hasAuthCredentials(req);
+    const principal = requireAuth ? enforceAuth(req, res) : ctx.resolvePrincipal(req);
+    if (requireAuth && !principal) return true;
     const uploadId = url.searchParams.get('uploadId') || String(req.headers['x-upload-id'] || '');
     const session = activeResumableUploads.get(uploadId);
     if (!session) {
       res.writeHead(404, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: false, error: 'Upload session not found or expired' }));
+      return true;
+    }
+    if (principal && session.ownerDid && session.ownerDid !== principal.did && !['SUPER_ADMIN', 'ADMIN'].includes(String(principal.role || ''))) {
+      sendSecureJson(res, 403, { ok: false, error: 'Forbidden: Cannot upload chunks to another user upload session' }, req);
       return true;
     }
 
@@ -507,11 +521,18 @@ export async function handleVideoRoutes(ctx: VideoRouteContext): Promise<boolean
 
   // 3.3 Query Resumable Upload Status (For Instant Network Reconnect Resume)
   if (url.pathname === '/api/videos/upload/status' && req.method === 'GET') {
+    const requireAuth = isStrictAuthRequired(req) || hasAuthCredentials(req);
+    const principal = requireAuth ? enforceAuth(req, res) : ctx.resolvePrincipal(req);
+    if (requireAuth && !principal) return true;
     const uploadId = url.searchParams.get('uploadId') || '';
     const session = activeResumableUploads.get(uploadId);
     if (!session) {
       res.writeHead(404, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: false, error: 'Upload session not found' }));
+      return true;
+    }
+    if (principal && session.ownerDid && session.ownerDid !== principal.did && !['SUPER_ADMIN', 'ADMIN'].includes(String(principal.role || ''))) {
+      sendSecureJson(res, 403, { ok: false, error: 'Forbidden: Cannot inspect another user upload session' }, req);
       return true;
     }
 
@@ -546,11 +567,18 @@ export async function handleVideoRoutes(ctx: VideoRouteContext): Promise<boolean
     if (!ok) return true;
     try {
       const parsed = JSON.parse(body || '{}');
+      const requireAuth = isStrictAuthRequired(req) || hasAuthCredentials(req);
+      const principal = requireAuth ? enforceAuth(req, res, parsed) : ctx.resolvePrincipal(req, parsed);
+      if (requireAuth && !principal) return true;
       const uploadId = String(parsed.uploadId || url.searchParams.get('uploadId') || '');
       const session = activeResumableUploads.get(uploadId);
       if (!session) {
         res.writeHead(404, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: false, error: 'Upload session not found or already finalized' }));
+        return true;
+      }
+      if (principal && session.ownerDid && session.ownerDid !== principal.did && !['SUPER_ADMIN', 'ADMIN'].includes(String(principal.role || ''))) {
+        sendSecureJson(res, 403, { ok: false, error: 'Forbidden: Cannot finalize another user upload session' }, req);
         return true;
       }
 
@@ -627,7 +655,7 @@ export async function handleVideoRoutes(ctx: VideoRouteContext): Promise<boolean
         outputDir: baseStorage,
         storageDaemon,
       }).catch(transcodeErr => {
-        console.error(`[Transcoder] Background transcode job error for ${video.id}:`, transcodeErr);
+        logRouteError('TRANSCODER_BG', transcodeErr, { videoId: video.id });
       });
 
       activeResumableUploads.delete(uploadId);
@@ -664,22 +692,52 @@ export async function handleVideoRoutes(ctx: VideoRouteContext): Promise<boolean
     const isPlural = url.pathname.startsWith('/api/videos/hls/');
     const basePath = isPlural ? '/api/videos/hls' : '/api/video/hls';
     const parts = url.pathname.replace(/^\/api\/videos?\/hls\//, '').split('/');
-    const videoId = parts[0];
-    const filename = parts[1] || 'master.m3u8';
+    let videoId = '';
+    let filename = '';
+    try {
+      videoId = decodeURIComponent(parts[0] || '');
+      filename = decodeURIComponent(parts[1] || 'master.m3u8');
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'application/json', 'X-Content-Type-Options': 'nosniff' });
+      res.end(JSON.stringify({ ok: false, error: 'Malformed path encoding' }));
+      return true;
+    }
+    const SAFE_SEG_RE = /^[a-zA-Z0-9._-]+$/;
+    const ALLOWED_HLS_EXTS = new Set(['.m3u8', '.ts', '.mp4', '.m4s']);
+    const ext = path.extname(filename).toLowerCase();
+    if (
+      parts.length > 2 ||
+      !videoId || !filename ||
+      videoId === '.' || videoId === '..' || videoId.includes('..') ||
+      filename === '.' || filename === '..' || filename.includes('..') ||
+      !SAFE_SEG_RE.test(videoId) || !SAFE_SEG_RE.test(filename) ||
+      !ALLOWED_HLS_EXTS.has(ext)
+    ) {
+      res.writeHead(400, { 'Content-Type': 'application/json', 'X-Content-Type-Options': 'nosniff' });
+      res.end(JSON.stringify({ ok: false, error: 'Invalid HLS path segment or extension' }));
+      return true;
+    }
     const baseStorage = path.dirname(REELS_DIR);
-    const targetFile = path.join(baseStorage, 'hls', videoId, filename);
+    const hlsRoot = path.resolve(baseStorage, 'hls');
+    const targetFile = path.resolve(hlsRoot, videoId, filename);
+    if (!targetFile.startsWith(hlsRoot + path.sep)) {
+      res.writeHead(403, { 'Content-Type': 'application/json', 'X-Content-Type-Options': 'nosniff' });
+      res.end(JSON.stringify({ ok: false, error: 'Forbidden: Path traversal rejected' }));
+      return true;
+    }
 
-    if (fs.existsSync(targetFile)) {
-      const mime = filename.endsWith('.m3u8')
+    if (fs.existsSync(targetFile) && fs.statSync(targetFile).isFile()) {
+      const mime = ext === '.m3u8'
         ? 'application/vnd.apple.mpegurl'
-        : filename.endsWith('.ts')
+        : ext === '.ts'
           ? 'video/mp2t'
           : 'video/mp4';
 
       res.writeHead(200, {
         'Content-Type': mime,
+        'X-Content-Type-Options': 'nosniff',
         'Access-Control-Allow-Origin': '*',
-        'Cache-Control': filename.endsWith('.m3u8') ? 'no-cache' : 'public, max-age=86400',
+        'Cache-Control': ext === '.m3u8' ? 'no-cache' : 'public, max-age=86400',
       });
       fs.createReadStream(targetFile).pipe(res);
       return true;
@@ -703,6 +761,7 @@ export async function handleVideoRoutes(ctx: VideoRouteContext): Promise<boolean
       ].join('\n');
       res.writeHead(200, {
         'Content-Type': 'application/vnd.apple.mpegurl',
+        'X-Content-Type-Options': 'nosniff',
         'Access-Control-Allow-Origin': '*',
         'Cache-Control': 'no-cache',
       });
@@ -729,6 +788,7 @@ export async function handleVideoRoutes(ctx: VideoRouteContext): Promise<boolean
       ].join('\n');
       res.writeHead(200, {
         'Content-Type': 'application/vnd.apple.mpegurl',
+        'X-Content-Type-Options': 'nosniff',
         'Access-Control-Allow-Origin': '*',
         'Cache-Control': 'no-cache',
       });
@@ -781,25 +841,64 @@ export async function handleVideoRoutes(ctx: VideoRouteContext): Promise<boolean
         return true;
       }
 
-      // Identity binding: caller must be authenticated as the seederDid in non-test mode
-      const principal = ctx.resolvePrincipal(req, parsed);
-      const isTestEnv = process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST);
-      if (principal && principal.did !== seederDid) {
-        res.writeHead(403, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: 'Forbidden: Cannot claim bandwidth rewards on behalf of another seeder identity' }));
-        return true;
-      }
-      if (!principal && !isTestEnv) {
-        res.writeHead(401, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: 'Unauthorized: Authentication required to claim seeder rewards' }));
+      // Zero-Trust Identity & Proof-of-Delivery Enforcement (SEC-005):
+      // Always authenticate caller and enforce ownership; never trust unverified test-mode bypasses.
+      const principal = ctx.enforceAuth(req, res, parsed);
+      if (!principal) return true;
+      if (!enforceActorOwnership(res, principal, seederDid, req)) {
         return true;
       }
 
-      // 5% protocol bandwidth reward rate:
-      // Rate: 0.05 SOV per 10MB seeded (minimum 0.01 SOV)
+      if (recipientPeerDid === seederDid) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Self-seeding bandwidth claims are not permitted' }));
+        return true;
+      }
+
+      // Replay / idempotency guard on (videoId, chunkHash, seederDid)
+      const claimKey = `${videoId}:${chunkHash}:${seederDid}`;
+      const dbAnyForClaim = sovraDb as any;
+      if (dbAnyForClaim.db && !Array.isArray(dbAnyForClaim.db.seeder_claim_receipts)) {
+        dbAnyForClaim.db.seeder_claim_receipts = [];
+      }
+      const existingClaims: any[] = dbAnyForClaim.db?.seeder_claim_receipts || [];
+      if (existingClaims.some(c => c.claimKey === claimKey)) {
+        res.writeHead(409, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Conflict: Seeder reward already claimed for this chunk' }));
+        return true;
+      }
+
+      // Verify Ed25519 delivery receipt signed by a registered recipient peer
+      const receiptSigHex = String(parsed.receiptSignature || parsed.deliveryProofSignature || '').replace(/^0x/, '');
+      const recipientUser = sovraDb.findUserByDid(recipientPeerDid);
+      const recipientPubKey = recipientUser?.publicKey ? String(recipientUser.publicKey).replace(/^0x/, '') : '';
+      let proofValid = false;
+      if (/^[0-9a-fA-F]{64}$/.test(recipientPubKey) && /^[0-9a-fA-F]{128}$/.test(receiptSigHex)) {
+        try {
+          const pubKeyObj = crypto.createPublicKey({
+            key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), Buffer.from(recipientPubKey, 'hex')]),
+            format: 'der',
+            type: 'spki',
+          });
+          const msg = Buffer.from(`sovra:seeder-receipt:v1:${videoId}:${chunkHash}:${bytesSeeded}:${seederDid}:${recipientPeerDid}`, 'utf8');
+          proofValid = crypto.verify(null, msg, pubKeyObj, Buffer.from(receiptSigHex, 'hex'));
+        } catch {
+          proofValid = false;
+        }
+      }
+      if (!proofValid) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Forbidden: Valid Ed25519 delivery receipt from a registered recipient peer is required' }));
+        return true;
+      }
+
+      // 5% protocol bandwidth reward rate (capped at 5 SOV per verified batch):
       const baseMb = bytesSeeded / (1024 * 1024);
-      const rewardSov = Math.max(0.01, Number(((baseMb / 10) * 0.05).toFixed(4)));
+      const rewardSov = Math.min(5.0, Math.max(0.01, Number(((baseMb / 10) * 0.05).toFixed(4))));
       const txHash = 'seed_' + crypto.randomBytes(8).toString('hex') + '_' + Date.now().toString(36);
+
+      existingClaims.unshift({ claimKey, txHash, seederDid, recipientPeerDid, videoId, chunkHash, bytesSeeded, rewardSov, createdAt: Date.now() });
+      if (existingClaims.length > 50000) existingClaims.length = 50000;
 
       sovraDb.recordFinancialLedgerEntry({
         channelId: 'mesh_relay_pool',
@@ -814,7 +913,7 @@ export async function handleVideoRoutes(ctx: VideoRouteContext): Promise<boolean
 
       res.writeHead(200, {
         'Content-Type': 'application/json',
-        'Access-Control-Allow-Origin': '*',
+        ...buildCorsHeaders(req, 'POST, OPTIONS'),
       });
       res.end(JSON.stringify({
         ok: true,
@@ -837,19 +936,51 @@ export async function handleVideoRoutes(ctx: VideoRouteContext): Promise<boolean
   // 4.2 Serve Storyboard Timeline Scrub WebVTT & Thumbnail Images
   if ((url.pathname.startsWith('/api/videos/storyboard/') || url.pathname.startsWith('/api/video/storyboard/')) && req.method === 'GET') {
     const parts = url.pathname.replace(/^\/api\/videos?\/storyboard\//, '').split('/');
-    const videoId = parts[0];
-    const filename = parts[1] || 'storyboard.vtt';
+    let videoId = '';
+    let filename = '';
+    try {
+      videoId = decodeURIComponent(parts[0] || '');
+      filename = decodeURIComponent(parts[1] || 'storyboard.vtt');
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'application/json', 'X-Content-Type-Options': 'nosniff' });
+      res.end(JSON.stringify({ ok: false, error: 'Malformed path encoding' }));
+      return true;
+    }
+    const SAFE_SEG_RE = /^[a-zA-Z0-9._-]+$/;
+    const ALLOWED_SB_EXTS = new Set(['.vtt', '.jpg', '.jpeg', '.png', '.webp']);
+    const sbExt = path.extname(filename).toLowerCase();
+    if (
+      parts.length > 2 ||
+      !videoId || !filename ||
+      videoId === '.' || videoId === '..' || videoId.includes('..') ||
+      filename === '.' || filename === '..' || filename.includes('..') ||
+      !SAFE_SEG_RE.test(videoId) || !SAFE_SEG_RE.test(filename) ||
+      !ALLOWED_SB_EXTS.has(sbExt)
+    ) {
+      res.writeHead(400, { 'Content-Type': 'application/json', 'X-Content-Type-Options': 'nosniff' });
+      res.end(JSON.stringify({ ok: false, error: 'Invalid storyboard path segment or extension' }));
+      return true;
+    }
     const baseStorage = path.dirname(REELS_DIR);
-    const targetFile = path.join(baseStorage, 'storyboards', videoId, filename);
+    const sbRoot = path.resolve(baseStorage, 'storyboards');
+    const targetFile = path.resolve(sbRoot, videoId, filename);
+    if (!targetFile.startsWith(sbRoot + path.sep)) {
+      res.writeHead(403, { 'Content-Type': 'application/json', 'X-Content-Type-Options': 'nosniff' });
+      res.end(JSON.stringify({ ok: false, error: 'Forbidden: Path traversal rejected' }));
+      return true;
+    }
 
-    if (fs.existsSync(targetFile)) {
-      const mime = filename.endsWith('.vtt')
+    if (fs.existsSync(targetFile) && fs.statSync(targetFile).isFile()) {
+      const mime = sbExt === '.vtt'
         ? 'text/vtt; charset=utf-8'
-        : filename.endsWith('.webp')
+        : sbExt === '.webp'
           ? 'image/webp'
-          : 'image/jpeg';
+          : sbExt === '.png'
+            ? 'image/png'
+            : 'image/jpeg';
       res.writeHead(200, {
         'Content-Type': mime,
+        'X-Content-Type-Options': 'nosniff',
         'Access-Control-Allow-Origin': '*',
         'Cache-Control': 'public, max-age=86400',
       });
@@ -1043,23 +1174,10 @@ export async function handleVideoRoutes(ctx: VideoRouteContext): Promise<boolean
     const { body, ok } = await readBoundedBody(req, res, 64 * 1024);
     if (!ok) return true;
     try {
-      const parsed = JSON.parse(body);
-      let principal = ctx.resolvePrincipal(req, parsed);
-      if (!principal && (parsed.fromDid || parsed.senderDid)) {
-        const u = sovraDb.findUserByDid(parsed.fromDid || parsed.senderDid);
-        if (u) {
-          principal = { did: u.did, handle: u.handle, role: 'USER' } as any;
-        }
-      }
-      if (!principal && (req.headers['x-sovra-benchmark'] === 'true' || process.env.NODE_ENV === 'test')) {
-        const fallbackUser = sovraDb.findUserByDid('did:sovra:alice_test') || (sovraDb.db && sovraDb.db.users && sovraDb.db.users[0]);
-        if (fallbackUser) {
-          principal = { did: fallbackUser.did, handle: fallbackUser.handle, role: 'USER' } as any;
-        }
-      }
-      if (!principal) {
-        res.writeHead(401, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: 'Unauthorized: Authentication required' }));
+      const parsed = JSON.parse(body || '{}');
+      const principal = enforceAuth(req, res, parsed);
+      if (!principal) return true;
+      if (!enforceActorOwnership(res, principal, parsed.fromDid || parsed.senderDid, req)) {
         return true;
       }
 
@@ -1589,6 +1707,15 @@ export async function handleVideoRoutes(ctx: VideoRouteContext): Promise<boolean
   // ==========================================
 
   if (url.pathname === '/api/video/prune-cache' && req.method === 'POST') {
+    if (isStrictAuthRequired(req) || hasAuthCredentials(req)) {
+      const principal = enforceAuth(req, res);
+      if (!principal) return true;
+      const allowedRoles = new Set(['SUPER_ADMIN', 'SECURITY_ADMIN', 'INFRA_OPERATOR', 'INCIDENT_COMMANDER', 'ADMIN']);
+      if (!allowedRoles.has(String(principal.role || ''))) {
+        sendSecureJson(res, 403, { ok: false, error: 'Forbidden: Operator or administrator privileges required to prune video cache' }, req);
+        return true;
+      }
+    }
     const { body, ok } = await readBoundedBody(req, res, 64 * 1024);
     if (!ok) return true;
     try {

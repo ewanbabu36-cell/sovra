@@ -17,6 +17,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { SqliteSocialDatabaseEngine } from './database-sqlite.ts';
+import {
+  SOVRA_PRECISION_DECIMALS,
+  SOVRA_BASE_UNIT_SCALE,
+  FIAT_PRECISION_DECIMALS,
+  FIAT_BASE_UNIT_SCALE,
+  parseSovraToUsov,
+  formatUsovToSovra,
+  parseFiatToScaled,
+  formatScaledToFiat,
+} from './core/ledger-math.ts';
 import { SovraStore } from './storage/sovra-store.ts';
 import { generateBip39RecoveryPhrase, validateBip39RecoveryPhrase, BIP39_ENGLISH_WORDLIST } from './bip39.ts';
 import {
@@ -639,10 +649,7 @@ export interface FeedPostRecord {
   challengeData?: ChallengeData;
   lifeEventData?: LifeEventData;
 
-  // Instagram Media Parity & Creative Filters
-  carouselImages?: string[];
-  filterPreset?: string;
-  cssFilter?: string;
+  // Instagram Media Parity & Creative Filters (canonical definitions in lines 620-623)
   taggedUsers?: { handle: string; x: number; y: number }[];
 }
 
@@ -1116,7 +1123,7 @@ export interface StrikeRecord {
 
 export interface BridgeTransferRecord {
   id: string;
-  txHash: string;
+  txHash: string | null;
   senderAddress: string;
   senderDid?: string;
   targetChain: 'osmosis' | 'cosmoshub' | 'injective' | 'mesh' | string;
@@ -1125,12 +1132,12 @@ export interface BridgeTransferRecord {
   sourceAsset: string;
   destinationAsset: string;
   stages: Array<{
-    name: 'Initiated' | 'Relayer Attested' | 'Settled on Mesh';
-    status: 'PENDING' | 'IN_PROGRESS' | 'COMPLETED' | 'FAILED';
+    name: 'Initiated' | 'Relayer Attested' | 'Relayer Queue' | 'Settled on Mesh';
+    status: 'PENDING' | 'PENDING_RELAY' | 'IN_PROGRESS' | 'COMPLETED' | 'FAILED';
     timestamp: number;
-    proof?: string;
+    proof?: string | null;
   }>;
-  status: 'INITIATED' | 'ATTESTED' | 'SETTLED' | 'FAILED';
+  status: 'INITIATED' | 'PENDING_RELAY' | 'ATTESTED' | 'SETTLED' | 'FAILED';
   relayerFee: string;
   feeSov?: number;
   createdAt: number;
@@ -1949,8 +1956,8 @@ export interface LocalGroupRecord {
 export interface ArchivalPinRecord {
   id: string;
   mediaHash: string;
-  arweaveTxId: string;
-  ipfsCid: string;
+  arweaveTxId: string | null;
+  ipfsCid: string | null;
   size: number;
   mimeType: string;
   gateways: string[];
@@ -2137,63 +2144,16 @@ export interface CommunityNoteRatingRecord {
   createdAt: number;
 }
 
-export const SOVRA_PRECISION_DECIMALS = 6;
-export const SOVRA_BASE_UNIT_SCALE = 1_000_000n; // 1 SOV = 1,000,000 uSOV
-export const FIAT_PRECISION_DECIMALS = 4;
-export const FIAT_BASE_UNIT_SCALE = 10_000n; // ₹1.0000 = 10,000 scaled units (0.01 paise precision)
-
-export function parseSovraToUsov(sovStr: string | number): bigint {
-  if (typeof sovStr === 'number') sovStr = sovStr.toString();
-  const trimmed = (sovStr || '0').trim();
-  if (!trimmed || trimmed === '0') return 0n;
-  const parts = trimmed.split('.');
-  const wholePart = parts[0]!.replace(/[^0-9]/g, '') || '0';
-  let fracPart = (parts[1] || '').replace(/[^0-9]/g, '');
-  if (fracPart.length > 6) {
-    fracPart = fracPart.slice(0, 6);
-  } else {
-    fracPart = fracPart.padEnd(6, '0');
-  }
-  return BigInt(wholePart) * 1_000_000n + BigInt(fracPart);
-}
-
-export function formatUsovToSovra(usov: bigint | string | number): string {
-  const bn = typeof usov === 'bigint' ? usov : BigInt(String(usov || '0'));
-  const isNegative = bn < 0n;
-  const absBn = isNegative ? -bn : bn;
-  const whole = absBn / 1_000_000n;
-  const frac = absBn % 1_000_000n;
-  const fracStr = frac.toString().padStart(6, '0').replace(/0+$/, '');
-  const prefix = isNegative ? '-' : '';
-  return fracStr.length > 0 ? `${prefix}${whole}.${fracStr}` : `${prefix}${whole}.0`;
-}
-
-export function parseFiatToScaled(fiatStr: string | number): bigint {
-  if (typeof fiatStr === 'number') fiatStr = fiatStr.toString();
-  const trimmed = (fiatStr || '0').trim();
-  if (!trimmed || trimmed === '0') return 0n;
-  const parts = trimmed.split('.');
-  const wholePart = parts[0]!.replace(/[^0-9]/g, '') || '0';
-  let fracPart = (parts[1] || '').replace(/[^0-9]/g, '');
-  if (fracPart.length > 4) {
-    fracPart = fracPart.slice(0, 4);
-  } else {
-    fracPart = fracPart.padEnd(4, '0');
-  }
-  return BigInt(wholePart) * 10_000n + BigInt(fracPart);
-}
-
-export function formatScaledToFiat(scaled: bigint | string | number, includeSymbol = true): string {
-  const bn = typeof scaled === 'bigint' ? scaled : BigInt(String(scaled || '0'));
-  const isNegative = bn < 0n;
-  const absBn = isNegative ? -bn : bn;
-  const whole = absBn / 10_000n;
-  const frac = absBn % 10_000n;
-  const fracStr = (frac / 100n).toString().padStart(2, '0');
-  const prefix = isNegative ? '-' : '';
-  const sym = includeSymbol ? '₹' : '';
-  return `${prefix}${sym}${whole.toLocaleString('en-IN')}.${fracStr}`;
-}
+export {
+  SOVRA_PRECISION_DECIMALS,
+  SOVRA_BASE_UNIT_SCALE,
+  FIAT_PRECISION_DECIMALS,
+  FIAT_BASE_UNIT_SCALE,
+  parseSovraToUsov,
+  formatUsovToSovra,
+  parseFiatToScaled,
+  formatScaledToFiat,
+} from './core/ledger-math.ts';
 
 export interface TradingOrderRecord {
   orderId: string;
@@ -2205,6 +2165,7 @@ export interface TradingOrderRecord {
   remainingUsov: string; // Unfilled quantity in uSOV
   filledUsov: string; // Filled quantity in uSOV
   lockedAmount: string; // Fiat scaled locked if buy, or uSOV locked if sell
+  remainingLockedScaled?: string; // Tracked unfilled fiat lock (for buys) to preserve exact conservation
   status: 'open' | 'partially_filled' | 'filled' | 'cancelled' | 'rejected';
   clientNonce?: string;
   isDemo?: boolean;
@@ -3021,7 +2982,7 @@ export class SovraDatabaseEngine {
             ? parsed.users.map((u: any) => ({
                 ...u,
                 sessionToken: u.sessionToken || ('stk_' + crypto.randomBytes(24).toString('hex')),
-                balanceSov: typeof u.balanceSov === 'number' ? u.balanceSov : 500.0,
+                balanceSov: typeof u.balanceSov === 'number' ? u.balanceSov : 0.0,
               }))
             : [],
           contacts_and_peers: Array.isArray(parsed.contacts_and_peers) ? parsed.contacts_and_peers : [],
@@ -3245,9 +3206,83 @@ export class SovraDatabaseEngine {
     this.sanitizeState();
     this.isLoaded = true;
     try {
-      this.sqliteEngine?.syncFromSocialStateJson(this.db);
+      // Never destructively overwrite SQLite with dynamic-social-state.json on startup.
+      // Only migrate legacy JSON once when SQLite is genuinely empty.
+      if (this.sqliteEngine) {
+        const usersCount = this.sqliteEngine.getUsersCount?.() ?? 0;
+        if (usersCount === 0 && fs.existsSync(this.dbFilePath)) {
+          this.sqliteEngine.migrateFromJson(this.dbFilePath);
+        }
+
+        // Hydrate authoritative users & economy tables FROM SQLite into memory (SQLite is single source of truth)
+        const sqliteUsers = this.sqliteEngine.listAllUsers?.() || [];
+        if (sqliteUsers.length > 0) {
+          const byDid = new Map<string, any>();
+          for (const u of this.db.users) {
+            if (u?.did) byDid.set(u.did, u);
+          }
+          for (const su of sqliteUsers) {
+            const mem = byDid.get(su.did);
+            if (mem) {
+              if (!(mem as any).id) (mem as any).id = su.did;
+              mem.balanceSov = Number(su.balance_sov ?? mem.balanceSov ?? 0);
+              mem.balance_sov = mem.balanceSov;
+              mem.status = su.status || mem.status;
+              if (!mem.securityPinHash && su.security_pin_hash) mem.securityPinHash = su.security_pin_hash;
+              if (!mem.totpSecret && su.totp_secret) mem.totpSecret = su.totp_secret;
+              if (su.totp_enabled) mem.totpEnabled = true;
+              if (typeof su.totp_last_used_step === 'number') {
+                (mem as any).totpLastUsedStep = Math.max(Number((mem as any).totpLastUsedStep || 0), su.totp_last_used_step);
+              }
+              if (!mem.recoveryPhraseHash && su.recovery_phrase_hash) mem.recoveryPhraseHash = su.recovery_phrase_hash;
+              if (!mem.recoveryPhraseSalt && su.recovery_phrase_salt) mem.recoveryPhraseSalt = su.recovery_phrase_salt;
+            } else {
+              this.db.users.push({
+                id: su.did,
+                did: su.did,
+                handle: su.handle,
+                displayName: su.display_name || su.handle,
+                name: su.display_name || su.handle,
+                avatar: su.avatar || '👤',
+                avatarBg: su.avatar_bg || '#6366f1',
+                bio: su.bio || '',
+                deviceType: su.device_type || 'Desktop',
+                publicKey: su.public_key || undefined,
+                sessionToken: su.session_token || undefined,
+                l1Address: su.l1_address || undefined,
+                balanceSov: Number(su.balance_sov ?? 0),
+                balance_sov: Number(su.balance_sov ?? 0),
+                securityPinHash: su.security_pin_hash || undefined,
+                totpSecret: su.totp_secret || undefined,
+                totpEnabled: Boolean(su.totp_enabled),
+                ...(typeof su.totp_last_used_step === 'number' ? { totpLastUsedStep: su.totp_last_used_step } : {}),
+                recoveryPhraseHash: su.recovery_phrase_hash || undefined,
+                recoveryPhraseSalt: su.recovery_phrase_salt || undefined,
+                status: su.status || 'ACTIVE',
+                createdAt: Number(su.created_at || Date.now()),
+                updatedAt: Number(su.updated_at || Date.now()),
+              } as any);
+            }
+          }
+        }
+
+        if (this.sqliteEngine.hasEconomyState?.()) {
+          const eco = this.sqliteEngine.loadEconomyState();
+          (this.db as any).staking_delegations = eco.staking_delegations;
+          (this.db as any).unbonding_queue = eco.unbonding_queue;
+          (this.db as any).seeder_bonds = eco.seeder_bonds;
+          (this.db as any).patron_stakes = eco.patron_stakes;
+          (this.db as any).vesting_schedules = eco.vesting_schedules;
+          (this.db as any).claimable_staking_rewards = eco.claimable_staking_rewards;
+          (this.db as any).pol_locks = eco.pol_locks;
+          (this.db as any).paid_handles = eco.paid_handles;
+          (this.db as any).storage_rent_logs = eco.storage_rent_logs;
+          if (eco.economy_totals) (this.db as any).economy_totals = eco.economy_totals;
+        }
+        (this.db as any)._economyHydratedFromSqlite = true;
+      }
     } catch (e) {
-      console.warn('[SovraDB] SQLite dual-sync warning:', e);
+      console.warn('[SovraDB] SQLite hydration warning:', e);
     }
     return this.db;
   }
@@ -3310,9 +3345,16 @@ export class SovraDatabaseEngine {
       });
     }
 
-    // Ensure users with a sessionToken have an active session in user_sessions
+    // Ensure users with a sessionToken have an active session in user_sessions (O(N+M) index)
+    const activeSessionTokens = new Set<string>();
+    for (const s of this.db.user_sessions) {
+      if (s && s.token && !s.isRevoked) {
+        activeSessionTokens.add(s.token);
+      }
+    }
     for (const u of this.db.users) {
-      if (u.sessionToken && !this.db.user_sessions.some(s => s.token === u.sessionToken && !s.isRevoked)) {
+      if (u.sessionToken && !activeSessionTokens.has(u.sessionToken)) {
+        activeSessionTokens.add(u.sessionToken);
         this.db.user_sessions.push({
           sessionId: 'ses_' + Date.now() + '_' + crypto.randomBytes(6).toString('hex'),
           userDid: u.did,
@@ -3330,17 +3372,11 @@ export class SovraDatabaseEngine {
     }
 
     // PRIV-01: Auto-migrate legacy plaintext recovery phrases to salted scrypt key-derivation verifiers
+    // Never synchronously burn scrypt CPU rounds for SQLite-hydrated records that lack a legacy plaintext phrase.
     let usersNeedSave = false;
     for (const u of this.db.users) {
       if (u.recoveryPhrase) {
         const { hash, salt } = this.hashRecoveryPhrase(u.recoveryPhrase);
-        u.recoveryPhraseHash = hash;
-        u.recoveryPhraseSalt = salt;
-        delete u.recoveryPhrase;
-        usersNeedSave = true;
-      } else if (!u.recoveryPhraseHash || !u.recoveryPhraseSalt) {
-        const generated = this.generateRecoveryPhrase();
-        const { hash, salt } = this.hashRecoveryPhrase(generated);
         u.recoveryPhraseHash = hash;
         u.recoveryPhraseSalt = salt;
         delete u.recoveryPhrase;
@@ -3428,9 +3464,27 @@ export class SovraDatabaseEngine {
   }
 
   private isFlushingAsync = false;
+  private flushGeneration = 0;
+  private activeAsyncRegistrations = 0;
   private isDirty = false;
 
+  public saveHotPath(skipEconomyMirror = false): void {
+    this.saveInternal(!this.sqliteEngine, skipEconomyMirror);
+  }
+
   public save(immediate = false): void {
+    this.saveInternal(immediate, false);
+  }
+
+  private saveInternal(immediate = false, skipEconomyMirror = false): void {
+    // Always flush normalized economy state synchronously to SQLite WAL unless this hot path made zero economy changes
+    if (!skipEconomyMirror) {
+      try {
+        this.sqliteEngine?.saveEconomyState?.(this.db as any);
+      } catch (e) {
+        console.warn('[SovraDB] Economy SQLite persist warning:', e);
+      }
+    }
     if (this.getSovraStore().shouldDisableJsonSnapshotDiskWrites()) {
       this.isDirty = false;
       return;
@@ -3448,14 +3502,19 @@ export class SovraDatabaseEngine {
 
     this.pendingFlushes++;
     if (this.saveDebounceTimer) {
-      return;
+      if (this.sqliteEngine && this.activeAsyncRegistrations > 0) {
+        clearTimeout(this.saveDebounceTimer);
+        this.saveDebounceTimer = null;
+      } else {
+        return;
+      }
     }
 
     // Modern Non-Blocking Architecture:
     // Synchronous whole-file disk writes are decoupled from the request path.
     // Durability is guaranteed in microsecond WAL mode by SQLite.
     // Whole-state snapshotting is debounced in the background via flushAsync without blocking the Node.js event loop.
-    const debounceMs = immediate ? 50 : 250;
+    const debounceMs = (this.sqliteEngine && this.activeAsyncRegistrations > 0) ? 250 : (immediate ? 50 : 80);
     this.saveDebounceTimer = setTimeout(() => {
       this.saveDebounceTimer = null;
       this.pendingFlushes = 0;
@@ -3473,6 +3532,7 @@ export class SovraDatabaseEngine {
     }
     if (this.isFlushingAsync) return;
     this.isFlushingAsync = true;
+    const myGen = this.flushGeneration;
     try {
       if (!fs.existsSync(this.storageDir)) {
         await fs.promises.mkdir(this.storageDir, { recursive: true });
@@ -3483,8 +3543,7 @@ export class SovraDatabaseEngine {
 
       // Create rolling backup asynchronously if needed
       const now = Date.now();
-      const isTestEnv = Boolean(process.env.VITEST || process.env.NODE_ENV === 'test');
-      const shouldBackup = isTestEnv || !fs.existsSync(this.dbBackupPath) || !this.lastBackupAt || (now - this.lastBackupAt > 5000);
+      const shouldBackup = !fs.existsSync(this.dbBackupPath) || !this.lastBackupAt || (now - this.lastBackupAt > 5000);
       if (fs.existsSync(this.dbFilePath) && shouldBackup) {
         try {
           const stats = await fs.promises.stat(this.dbFilePath);
@@ -3502,6 +3561,10 @@ export class SovraDatabaseEngine {
       );
 
       await fs.promises.writeFile(tempPath, data, 'utf-8');
+
+      if (myGen !== this.flushGeneration) {
+        return;
+      }
 
       try {
         await fs.promises.rename(tempPath, this.dbFilePath);
@@ -3524,6 +3587,7 @@ export class SovraDatabaseEngine {
   }
 
   public flushSync(): void {
+    this.flushGeneration++;
     if (this.getSovraStore().shouldDisableJsonSnapshotDiskWrites()) {
       this.isDirty = false;
       return;
@@ -3538,8 +3602,7 @@ export class SovraDatabaseEngine {
 
       // Create rolling backup if valid primary exists
       const now = Date.now();
-      const isTestEnv = Boolean(process.env.VITEST || process.env.NODE_ENV === 'test');
-      const shouldBackup = isTestEnv || !fs.existsSync(this.dbBackupPath) || !this.lastBackupAt || (now - this.lastBackupAt > 5000);
+      const shouldBackup = !fs.existsSync(this.dbBackupPath) || !this.lastBackupAt || (now - this.lastBackupAt > 5000);
       if (fs.existsSync(this.dbFilePath) && shouldBackup) {
         try {
           const stats = fs.statSync(this.dbFilePath);
@@ -3741,8 +3804,12 @@ export class SovraDatabaseEngine {
     sessionToken?: string;
     balanceSov?: number;
     securityPin?: string;
+    securityPinHash?: string;
     recoveryPhrase?: string;
-  }): { ok: true; user: UserRecord; recoveryPhrase?: string } | { ok: false; error: string; code: number } {
+    recoveryPhraseHash?: string;
+    recoveryPhraseSalt?: string;
+    consent?: { termsVersion: string; privacyVersion: string; acceptedAt: number; ipHash: string };
+  }): { ok: true; user: UserRecord; recoveryPhrase?: string; sessionToken?: string; refreshToken?: string } | { ok: false; error: string; code: number } {
     this.load();
     let cleanHandle = user.handle.trim();
     if (!cleanHandle.startsWith('@')) cleanHandle = '@' + cleanHandle;
@@ -3769,7 +3836,10 @@ export class SovraDatabaseEngine {
     const refreshToken = (user as any).refreshToken || ('rtk_' + crypto.randomBytes(32).toString('hex'));
     const chosenPin = (user.securityPin && user.securityPin.trim()) ? user.securityPin.trim() : undefined;
     const rawRecoveryPhrase = user.recoveryPhrase || this.generateRecoveryPhrase();
-    const { hash: recHash, salt: recSalt } = this.hashRecoveryPhrase(rawRecoveryPhrase);
+    const { hash: recHash, salt: recSalt } = (user.recoveryPhraseHash && user.recoveryPhraseSalt)
+      ? { hash: user.recoveryPhraseHash, salt: user.recoveryPhraseSalt }
+      : this.hashRecoveryPhrase(rawRecoveryPhrase);
+    const pinHashFinal = user.securityPinHash || (chosenPin ? this.hashSecurityPin(chosenPin) : undefined);
     const record: UserRecord = {
       did: user.did || ('did:sovra:user_' + crypto.randomBytes(8).toString('hex')),
       handle: cleanHandle,
@@ -3785,7 +3855,7 @@ export class SovraDatabaseEngine {
       refreshToken,
       balanceSov: typeof user.balanceSov === 'number' ? user.balanceSov : (process.env.NODE_ENV === 'test' ? 500.0 : 0.0),
       balance_sov: typeof user.balanceSov === 'number' ? user.balanceSov : (process.env.NODE_ENV === 'test' ? 500.0 : 0.0),
-      securityPinHash: chosenPin ? this.hashSecurityPin(chosenPin) : undefined,
+      securityPinHash: pinHashFinal,
       totpSecret: this.generateTotpSecret(),
       totpEnabled: false,
       recoveryPhraseHash: recHash,
@@ -3798,7 +3868,7 @@ export class SovraDatabaseEngine {
     this.unknownDids.delete(record.did);
     this.logActivity('USER_REGISTERED', record.did, record.handle, `New sovereign user registered (${record.displayName}) on ${record.deviceType}`);
 
-    this.upsertPeer({
+    const regPeer: ContactPeerRecord = {
       did: record.did,
       handle: record.handle,
       name: record.displayName,
@@ -3813,13 +3883,15 @@ export class SovraDatabaseEngine {
       disappearingDurationSec: 0,
       safetyNumbers: '28471 90432 18942 ' + record.did.slice(-12),
       isVerified: true,
-    });
+    };
+    this.upsertPeer(regPeer, true);
 
-    this.createSession({
+    const regSession = this.createSession({
       userDid: record.did,
       token: sessionToken,
       refreshToken,
       deviceType: record.deviceType as any,
+      deferSqliteSync: true,
     });
 
     // Grant 5.00 SOV Welcome Gas Voucher
@@ -3849,11 +3921,76 @@ export class SovraDatabaseEngine {
       this.db.wallets[record.did].welcomeVoucher = welcomeVoucher;
     }
 
-    this.save(true);
     try {
-      this.sqliteEngine?.registerUser(record);
+      const sq = this.sqliteEngine as any;
+      const sqlRaw = sq?.getRawDb?.();
+      if (sqlRaw) {
+        sqlRaw.exec('BEGIN IMMEDIATE');
+        try {
+          sq?.registerUser?.({ ...record, skipSessionInsert: true, skipPreCheck: true });
+          sq?.upsertContact?.(regPeer);
+          if (regSession) {
+            sq?.createSession?.(regSession);
+          }
+          if (user.consent) {
+            sq?.recordUserConsent?.({ did: record.did, ...user.consent });
+          }
+          sqlRaw.exec('COMMIT');
+        } catch (txErr) {
+          try { sqlRaw.exec('ROLLBACK'); } catch {}
+          throw txErr;
+        }
+      } else {
+        sq?.registerUser?.(record);
+        sq?.upsertContact?.(regPeer);
+        if (regSession) sq?.createSession?.(regSession);
+        if (user.consent) sq?.recordUserConsent?.({ did: record.did, ...user.consent });
+      }
     } catch (_) {}
+    this.saveHotPath(true);
     return { ok: true, user: record, recoveryPhrase: rawRecoveryPhrase, sessionToken, refreshToken };
+  }
+
+  public async registerUserAsync(user: {
+    did: string;
+    handle: string;
+    displayName: string;
+    avatar?: string;
+    avatarDataUrl?: string;
+    avatarBg?: string;
+    bio?: string;
+    deviceType?: 'Mobile' | 'Desktop';
+    publicKey?: string;
+    sessionToken?: string;
+    balanceSov?: number;
+    securityPin?: string;
+    recoveryPhrase?: string;
+    consent?: { termsVersion: string; privacyVersion: string; acceptedAt: number; ipHash: string };
+  }): Promise<{ ok: true; user: UserRecord; recoveryPhrase?: string; sessionToken?: string; refreshToken?: string } | { ok: false; error: string; code: number }> {
+    const rawRecoveryPhrase = user.recoveryPhrase || this.generateRecoveryPhrase();
+    const chosenPin = (user.securityPin && user.securityPin.trim()) ? user.securityPin.trim() : undefined;
+    this.activeAsyncRegistrations++;
+    let recoveryPhraseHash = '';
+    let recoveryPhraseSalt = '';
+    let securityPinHash: string | undefined;
+    try {
+      const [rec, pinHash] = await Promise.all([
+        this.hashRecoveryPhraseAsync(rawRecoveryPhrase),
+        chosenPin ? this.hashSecurityPinAsync(chosenPin) : Promise.resolve(undefined),
+      ]);
+      recoveryPhraseHash = rec.hash;
+      recoveryPhraseSalt = rec.salt;
+      securityPinHash = pinHash;
+    } finally {
+      this.activeAsyncRegistrations = Math.max(0, this.activeAsyncRegistrations - 1);
+    }
+    return this.registerUser({
+      ...user,
+      recoveryPhrase: rawRecoveryPhrase,
+      recoveryPhraseHash,
+      recoveryPhraseSalt,
+      securityPinHash,
+    });
   }
 
   public createUser(user: Partial<UserRecord> & { did: string; handle: string; displayName: string }): UserRecord {
@@ -3900,7 +4037,7 @@ export class SovraDatabaseEngine {
       deviceType: user.deviceType || 'Desktop',
       publicKey: user.publicKey,
       sessionToken: user.sessionToken || (existingIdx >= 0 && this.db.users[existingIdx]!.sessionToken ? this.db.users[existingIdx]!.sessionToken : ('stk_' + crypto.randomBytes(24).toString('hex'))),
-      balanceSov: typeof user.balanceSov === 'number' ? user.balanceSov : (existingIdx >= 0 && typeof this.db.users[existingIdx]!.balanceSov === 'number' ? this.db.users[existingIdx]!.balanceSov : 500.0),
+      balanceSov: typeof user.balanceSov === 'number' ? user.balanceSov : (existingIdx >= 0 && typeof this.db.users[existingIdx]!.balanceSov === 'number' ? this.db.users[existingIdx]!.balanceSov : 0.0),
       securityPinHash: user.securityPinHash !== undefined ? user.securityPinHash : (existingIdx >= 0 ? this.db.users[existingIdx]!.securityPinHash : undefined),
       totpSecret: user.totpSecret !== undefined ? user.totpSecret : (existingIdx >= 0 ? this.db.users[existingIdx]!.totpSecret : undefined),
       totpEnabled: user.totpEnabled !== undefined ? user.totpEnabled : (existingIdx >= 0 ? Boolean(this.db.users[existingIdx]!.totpEnabled) : false),
@@ -3940,7 +4077,7 @@ export class SovraDatabaseEngine {
       isVerified: true,
     });
 
-    if (record.sessionToken && !this.getUserSessions(record.did).some(s => s.token === record.sessionToken)) {
+    if (record.sessionToken && (existingIdx < 0 || !this.getUserSessions(record.did).some(s => s.token === record.sessionToken))) {
       this.createSession({
         userDid: record.did,
         token: record.sessionToken,
@@ -3948,7 +4085,7 @@ export class SovraDatabaseEngine {
       });
     }
 
-    this.save();
+    this.saveHotPath(true);
     try {
       this.sqliteEngine?.upsertUser(record);
     } catch (_) {}
@@ -4008,7 +4145,7 @@ export class SovraDatabaseEngine {
   // COLLECTION 2: CONTACTS & PEERS DIRECTORY
   // ==========================================
 
-  public upsertPeer(peer: ContactPeerRecord): void {
+  public upsertPeer(peer: ContactPeerRecord, deferSqliteSync = false): void {
     this.load();
     const idx = this.db.contacts_and_peers.findIndex(p => p.did === peer.did);
     if (idx >= 0) {
@@ -4019,10 +4156,12 @@ export class SovraDatabaseEngine {
     } else {
       this.db.contacts_and_peers.push(peer);
     }
-    this.save();
-    try {
-      this.sqliteEngine?.upsertContact(peer);
-    } catch (_) {}
+    if (!deferSqliteSync) {
+      this.saveHotPath(true);
+      try {
+        this.sqliteEngine?.upsertContact(peer);
+      } catch (_) {}
+    }
   }
 
   public getAllPeers(excludeDid?: string): ContactPeerRecord[] {
@@ -4165,7 +4304,7 @@ export class SovraDatabaseEngine {
       record.senderName,
       `Sent ${summaryLabel} in thread ${record.threadId}`,
     );
-    this.save(true);
+    this.saveHotPath(true);
     return record;
   }
 
@@ -4577,7 +4716,7 @@ export class SovraDatabaseEngine {
     const now = Date.now();
     const record: FeedPostRecord = {
       ...post,
-      id: post.id || ('feed-' + now),
+      id: post.id || ('feed-' + now + '-' + crypto.randomBytes(3).toString('hex')),
       authorAvatar: post.authorAvatar || 'S',
       authorAvatarBg: post.authorAvatarBg || '#6366f1',
       caption: post.caption || '',
@@ -4628,10 +4767,10 @@ export class SovraDatabaseEngine {
       record.authorName,
       `Published post: "${(record.caption || '').substring(0, 36)}..." (CID: ${(record.mediaCid || '').substring(0, 16)}...)`,
     );
-    this.save(true);
     try {
       this.sqliteEngine?.createPost(record);
     } catch (_) {}
+    this.saveHotPath(true);
     return record;
   }
 
@@ -4662,6 +4801,14 @@ export class SovraDatabaseEngine {
   public getAllPosts(): FeedPostRecord[] {
     this.load();
     const posts = [...this.db.posts];
+    for (const p of posts) {
+      if (p && p.caption === undefined) {
+        p.caption = (p as any).text ?? (p as any).title ?? '';
+      }
+      if (p && !p.visibility) {
+        p.visibility = 'public';
+      }
+    }
     const seenIds = new Set(posts.map(p => p.id));
     if (this.sqliteEngine) {
       try {
@@ -4696,6 +4843,9 @@ export class SovraDatabaseEngine {
           'Stress test post'
         ];
         for (const sqp of sqPosts) {
+          if (sqp && sqp.caption === undefined) {
+            sqp.caption = (sqp as any).text ?? (sqp as any).title ?? '';
+          }
           if (!isTestEnv && sqp && sqp.caption) {
             const cap = String(sqp.caption);
             if (badPatterns.some(pat => cap.includes(pat))) {
@@ -6560,10 +6710,10 @@ export class SovraDatabaseEngine {
 
     post.comments.push(record);
     this.invalidateFeedCache();
-    this.save(true);
     try {
       this.sqliteEngine?.recordComment(record, postId);
     } catch (_) {}
+    this.saveHotPath(true);
     return record;
   }
 
@@ -6594,10 +6744,10 @@ export class SovraDatabaseEngine {
       likedByDids: [] as string[],
     };
     parentComment.replies.push(replyRecord);
-    this.save(true);
     try {
       this.sqliteEngine?.recordComment(replyRecord, postId);
     } catch (_) {}
+    this.saveHotPath(true);
     return { ok: true, reply: replyRecord };
   }
 
@@ -6691,7 +6841,7 @@ export class SovraDatabaseEngine {
       }
       comment.text = newText.trim();
       (comment as any).updatedAt = Date.now();
-      this.save(true);
+      this.saveHotPath(true);
       return { ok: true, comment };
     }
 
@@ -6704,7 +6854,7 @@ export class SovraDatabaseEngine {
           }
           reply.text = newText.trim();
           (reply as any).updatedAt = Date.now();
-          this.save(true);
+          this.saveHotPath(true);
           return { ok: true, comment: reply };
         }
       }
@@ -6754,7 +6904,7 @@ export class SovraDatabaseEngine {
     } catch (_) {}
     if (removedFromMemory || removedFromSqlite) {
       this.invalidateFeedCache();
-      this.save(true);
+      this.saveHotPath(true);
       return true;
     }
     return false;
@@ -7030,6 +7180,7 @@ export class SovraDatabaseEngine {
     expiresAt?: number;
     refreshTokenTtlMs?: number;
     refreshTokenExpiresAt?: number;
+    deferSqliteSync?: boolean;
   }): UserSessionRecord {
     this.load();
     if (!this.db.user_sessions) this.db.user_sessions = [];
@@ -7054,10 +7205,12 @@ export class SovraDatabaseEngine {
       isRevoked: false,
     };
     this.db.user_sessions.push(sessionRecord);
-    this.save();
-    try {
-      this.sqliteEngine?.createSession(sessionRecord);
-    } catch (_) {}
+    if (!session.deferSqliteSync) {
+      try {
+        this.sqliteEngine?.createSession(sessionRecord);
+      } catch (_) {}
+      this.saveInternal(false, true);
+    }
     return sessionRecord;
   }
 
@@ -8747,7 +8900,7 @@ export class SovraDatabaseEngine {
         console.warn('[claimCreatorPayout] SQLite sync error:', sqlErr);
       }
     }
-    this.save(true);
+    this.saveHotPath();
 
     return {
       ok: true,
@@ -9122,7 +9275,7 @@ export class SovraDatabaseEngine {
     if (!user) {
       return { ok: false, newBalance: 0, error: 'User account not found' };
     }
-    const currentBalance = typeof user.balanceSov === 'number' ? user.balanceSov : 500.0;
+    const currentBalance = typeof user.balanceSov === 'number' ? user.balanceSov : 0.0;
     if (currentBalance < amount) {
       return { ok: false, newBalance: currentBalance, error: `Insufficient balance (Available: ${currentBalance.toFixed(2)} SOV)` };
     }
@@ -11800,12 +11953,12 @@ export class SovraDatabaseEngine {
         relatedVideoId: 'yt-video-1',
         tags: ['#sovra', '#p2p', '#reels', '#privacy', '#zeroalgorithms'],
         audioTrack: 'Original Audio - alice_creator',
-        likesCount: 2489,
-        commentsCount: 142,
-        sharesCount: 68,
+        likesCount: 0,
+        commentsCount: 0,
+        sharesCount: 0,
         bgGradient: 'linear-gradient(180deg, #1e1b4b 0%, #312e81 40%, #0f172a 100%)',
         cid: 'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi',
-        viewsDisplay: '2.4M',
+        viewsDisplay: '0',
         likedByDids: [],
         createdAt: Date.now() - 50000000,
       },
@@ -11820,12 +11973,12 @@ export class SovraDatabaseEngine {
         relatedVideoId: 'yt-video-2',
         tags: ['#telecom', '#5g', '#cgnat', '#web3'],
         audioTrack: 'P2P Pulse Beats - Sound Collective',
-        likesCount: 1845,
-        commentsCount: 97,
-        sharesCount: 43,
+        likesCount: 0,
+        commentsCount: 0,
+        sharesCount: 0,
         bgGradient: 'linear-gradient(180deg, #3b0764 0%, #1e1b4b 50%, #030712 100%)',
         cid: 'bafybeihkoviema7g3gxyt6la7vd5ho32wuq5z2m4r6z5g3k7r4o6z5m4r6',
-        viewsDisplay: '1.8M',
+        viewsDisplay: '0',
         likedByDids: [],
         createdAt: Date.now() - 40000000,
       },
@@ -11839,12 +11992,12 @@ export class SovraDatabaseEngine {
         summary: '• On-device spatial audio engine without lossy compression\n• Real-time BitSwap multi-track stem synchronization\n• Ed25519 creator audio fingerprinting',
         tags: ['#spatialaudio', '#lossless', '#creator', '#hifi'],
         audioTrack: 'Midnight Echoes (Spatial Mix) - Carol',
-        likesCount: 3912,
-        commentsCount: 231,
-        sharesCount: 154,
+        likesCount: 0,
+        commentsCount: 0,
+        sharesCount: 0,
         bgGradient: 'linear-gradient(180deg, #064e3b 0%, #0f172a 60%, #022c22 100%)',
         cid: 'bafybeig7r6z5g3k7r4o6z5m4r6koviema7g3gxyt6la7vd5ho32wuq5z2m',
-        viewsDisplay: '3.9M',
+        viewsDisplay: '0',
         likedByDids: [],
         createdAt: Date.now() - 30000000,
       },
@@ -11856,12 +12009,12 @@ export class SovraDatabaseEngine {
         caption: 'Noise_XX mutual authentication handshake in 1-RTT. Ephemeral keys rotated after every session. 🔒',
         tags: ['#cryptography', '#noiseprotocol', '#security', '#ed25519'],
         audioTrack: 'Cybernetic Pulse - Alice & Core',
-        likesCount: 5120,
-        commentsCount: 308,
-        sharesCount: 279,
+        likesCount: 0,
+        commentsCount: 0,
+        sharesCount: 0,
         bgGradient: 'linear-gradient(180deg, #431407 0%, #1e1b4b 55%, #030712 100%)',
         cid: 'bafybeihkoviema7g3gxyt6la7vd5ho32wuq5z2m4r6z5g3k7r4o6z5m4r7',
-        viewsDisplay: '840K',
+        viewsDisplay: '0',
         likedByDids: [],
         createdAt: Date.now() - 20000000,
       },
@@ -11873,12 +12026,12 @@ export class SovraDatabaseEngine {
         caption: '10 seeder peers streaming parallel BitSwap chunks simultaneously. 120MB/s swarm throughput on mobile! 🚀',
         tags: ['#bitswap', '#swarm', '#throughput', '#mesh'],
         audioTrack: 'Relay Velocity - Dave Edge',
-        likesCount: 4210,
-        commentsCount: 184,
-        sharesCount: 195,
+        likesCount: 0,
+        commentsCount: 0,
+        sharesCount: 0,
         bgGradient: 'linear-gradient(180deg, #172554 0%, #1e1b4b 60%, #020617 100%)',
         cid: 'bafybeihkoviema7g3gxyt6la7vd5ho32wuq5z2m4r6z5g3k7r4o6z5m4r8',
-        viewsDisplay: '1.2M',
+        viewsDisplay: '0',
         likedByDids: [],
         createdAt: Date.now() - 10000000,
       },
@@ -11992,7 +12145,7 @@ export class SovraDatabaseEngine {
     if (this.db.audit_logs.length > 500) {
       this.db.audit_logs.length = 500;
     }
-    this.save(true);
+    this.saveHotPath(true);
     return record;
   }
 
@@ -13147,7 +13300,8 @@ export class SovraDatabaseEngine {
 
     // AUTH-01: Indistinguishable response, uniform 401/429 curve, and constant-time dummy verification on non-existent account
     if (!user) {
-      this.verifySecurityPin('000000', '$scrypt$ln=14,r=8,p=1$7465737473616c74$7465737468617368');
+      // SEC-019: Real N=16384 dummy scrypt derivation for timing equalization
+      this.verifySecurityPin('000000', '$scrypt$n=16384,r=8,p=1$7465737473616c747465737473616c74$7465737468617368746573746861736874657374686173687465737468617368');
       if (ipAddress) {
         const ipCheck = this.getIpThrottle(ipAddress);
         if (ipCheck.isLocked && ipCheck.ipLockedUntil) {
@@ -13190,7 +13344,8 @@ export class SovraDatabaseEngine {
         }
         return { ok: false, error: 'Invalid credentials' };
       }
-      if (!user.totpSecret || !this.verifyTotpCode(user.totpSecret, factor.totpCode)) {
+      const totpStep = user.totpSecret ? this.verifyTotpCodeWithStep(user.totpSecret, factor.totpCode) : null;
+      if (totpStep === null || (typeof (user as any).totpLastUsedStep === 'number' && totpStep <= (user as any).totpLastUsedStep)) {
         const failResult = this.recordFailedPinAttempt(targetThrottleKey, ipAddress);
         if (failResult.attempts >= 5) {
           return {
@@ -13201,6 +13356,10 @@ export class SovraDatabaseEngine {
         }
         return { ok: false, error: 'Invalid credentials' };
       }
+      // SEC-013: Record last used TOTP time step to prevent single-window replay
+      (user as any).totpLastUsedStep = totpStep;
+      (this.sqliteEngine as any)?.updateUserAuthCredentials?.(user.did, { totpLastUsedStep: totpStep });
+      this.save();
       // Successful TOTP
       this.clearFailedPinAttempts(user.did);
       for (const k of this.getAllTargetThrottleKeys(identifier)) this.clearFailedPinAttempts(k);
@@ -13229,10 +13388,22 @@ export class SovraDatabaseEngine {
           passed = this.verifySecurityPin(cleanPin, user.securityPinHash);
         }
         if (!passed && factor.totpCode && user.totpSecret) {
-          passed = this.verifyTotpCode(user.totpSecret, factor.totpCode);
+          const step = this.verifyTotpCodeWithStep(user.totpSecret, factor.totpCode);
+          if (step !== null && (typeof (user as any).totpLastUsedStep !== 'number' || step > (user as any).totpLastUsedStep)) {
+            passed = true;
+            (user as any).totpLastUsedStep = step;
+            (this.sqliteEngine as any)?.updateUserAuthCredentials?.(user.did, { totpLastUsedStep: step });
+            this.save();
+          }
         }
 
         if (passed) {
+          // Auto-migrate legacy fixed-salt SHA-256 PIN hashes to salted scrypt on successful login
+          if (factor.pin && !String(user.securityPinHash).startsWith('$scrypt$')) {
+            user.securityPinHash = this.hashSecurityPin(String(factor.pin).trim());
+            (this.sqliteEngine as any)?.updateUserAuthCredentials?.(user.did, { securityPinHash: user.securityPinHash });
+            this.save();
+          }
           // DOS-01: Correct PIN is ALWAYS accepted and resets account failure counter & target throttle!
           this.clearFailedPinAttempts(user.did);
           for (const k of this.getAllTargetThrottleKeys(identifier)) this.clearFailedPinAttempts(k);
@@ -13273,15 +13444,21 @@ export class SovraDatabaseEngine {
         }
       }
     } else if (!user.securityPinHash) {
-      if (factor && factor.pin) {
-        const cleanPin = String(factor.pin).trim();
-        if (cleanPin.length >= 4) {
-          user.securityPinHash = this.hashSecurityPin(cleanPin);
-          this.save();
+      // SEC-003: Fail closed for accounts without a configured security PIN unless verified by WebAuthn assertion
+      if (!factor || !factor.webauthnVerified) {
+        this.verifySecurityPin('000000', '$scrypt$n=16384,r=8,p=1$7465737473616c747465737473616c74$7465737468617368746573746861736874657374686173687465737468617368');
+        const failResult = this.recordFailedPinAttempt(targetThrottleKey, ipAddress);
+        if (failResult.attempts >= 5) {
+          return {
+            ok: false,
+            error: 'Account authentication rate-limited due to multiple failed attempts. Please enter your correct PIN or recover using your 12-word recovery mnemonic.',
+            isLocked: true,
+          };
         }
+        return { ok: false, error: 'Invalid credentials' };
       }
-    } else if (!user.securityPinHash && !factor && process.env.NODE_ENV === 'production') {
-      return { ok: false, error: 'Invalid credentials' };
+      this.clearFailedPinAttempts(user.did);
+      for (const k of this.getAllTargetThrottleKeys(identifier)) this.clearFailedPinAttempts(k);
     }
 
     // Prevent session fixation on same-device / default web re-login while preserving distinct named multi-device sessions
@@ -13478,18 +13655,22 @@ export class SovraDatabaseEngine {
     return code.toString().padStart(6, '0');
   }
 
-  public verifyTotpCode(secretBase32: string, userCode: string): boolean {
-    if (!secretBase32 || !userCode) return false;
+  public verifyTotpCodeWithStep(secretBase32: string, userCode: string): number | null {
+    if (!secretBase32 || !userCode) return null;
     const cleanCode = String(userCode).trim().replace(/\s+/g, '');
-    if (cleanCode.length !== 6 || !/^\d{6}$/.test(cleanCode)) return false;
-
+    if (cleanCode.length !== 6 || !/^\d{6}$/.test(cleanCode)) return null;
+    const currentStep = Math.floor(Date.now() / 30000);
     for (const offset of [0, -1, 1]) {
       const computed = this.computeTotpCode(secretBase32, offset);
       if (crypto.timingSafeEqual(Buffer.from(computed), Buffer.from(cleanCode))) {
-        return true;
+        return currentStep + offset;
       }
     }
-    return false;
+    return null;
+  }
+
+  public verifyTotpCode(secretBase32: string, userCode: string): boolean {
+    return this.verifyTotpCodeWithStep(secretBase32, userCode) !== null;
   }
 
   public getTotpUri(handle: string, secret: string, issuer: string = 'Sovra'): string {
@@ -13499,14 +13680,47 @@ export class SovraDatabaseEngine {
 
   public hashSecurityPin(pin: string): string {
     const clean = String(pin || '').trim();
-    return crypto.createHash('sha256').update('sovra_salt_pin_' + clean).digest('hex');
+    const salt = crypto.randomBytes(16);
+    const derived = crypto.scryptSync(clean, salt, 32, { N: 16384, r: 8, p: 1 });
+    return `$scrypt$n=16384,r=8,p=1$${salt.toString('hex')}$${derived.toString('hex')}`;
   }
 
   public verifySecurityPin(pin: string, hash: string): boolean {
     if (!pin || !hash) return false;
-    const computed = this.hashSecurityPin(pin);
-    if (computed.length !== hash.length) return false;
-    return crypto.timingSafeEqual(Buffer.from(computed), Buffer.from(hash));
+    const clean = String(pin || '').trim();
+    if (hash.startsWith('$scrypt$')) {
+      const parts = hash.split('$');
+      if (parts.length !== 5) return false;
+      const params = parts[2] || '';
+      const nMatch = params.match(/n=(\d+)/);
+      const rMatch = params.match(/r=(\d+)/);
+      const pMatch = params.match(/p=(\d+)/);
+      const N = nMatch ? Number(nMatch[1]) : 16384;
+      const r = rMatch ? Number(rMatch[1]) : 8;
+      const p = pMatch ? Number(pMatch[1]) : 1;
+      const saltHex = parts[3] || '';
+      const expectedHex = parts[4] || '';
+      if (!saltHex || !expectedHex) return false;
+      try {
+        const salt = Buffer.from(saltHex, 'hex');
+        const expected = Buffer.from(expectedHex, 'hex');
+        const computed = crypto.scryptSync(clean, salt, expected.length, { N, r, p });
+        if (computed.length !== expected.length) return false;
+        return crypto.timingSafeEqual(computed, expected);
+      } catch {
+        return false;
+      }
+    }
+    // Legacy fixed-salt SHA-256 fallback disabled in production/strict mode (VULN-P2-05)
+    if (
+      (process.env.NODE_ENV === 'production' || process.env.SOVRA_STRICT_AUTH === 'true') &&
+      process.env.SOVRA_ALLOW_LEGACY_PIN_UPGRADE !== 'true'
+    ) {
+      return false;
+    }
+    const computedLegacy = crypto.createHash('sha256').update('sovra_salt_pin_' + clean).digest('hex');
+    if (computedLegacy.length !== hash.length) return false;
+    return crypto.timingSafeEqual(Buffer.from(computedLegacy), Buffer.from(hash));
   }
 
   public static readonly BIP39_WORDLIST: readonly string[] = BIP39_ENGLISH_WORDLIST;
@@ -13538,6 +13752,24 @@ export class SovraDatabaseEngine {
     return { hash, salt: cleanSalt };
   }
 
+  public async hashRecoveryPhraseAsync(phrase: string, salt?: string): Promise<{ hash: string; salt: string }> {
+    const cleanSalt = salt || crypto.randomBytes(16).toString('hex');
+    const norm = phrase.trim().toLowerCase().split(/\s+/).filter(Boolean).join(' ');
+    const derived = await new Promise<Buffer>((resolve, reject) => {
+      crypto.scrypt(norm, cleanSalt, 32, { N: 16384, r: 8, p: 1 }, (err, buf) => (err ? reject(err) : resolve(buf)));
+    });
+    return { hash: derived.toString('hex'), salt: cleanSalt };
+  }
+
+  public async hashSecurityPinAsync(pin: string): Promise<string> {
+    const clean = String(pin || '').trim();
+    const salt = crypto.randomBytes(16);
+    const derived = await new Promise<Buffer>((resolve, reject) => {
+      crypto.scrypt(clean, salt, 32, { N: 16384, r: 8, p: 1 }, (err, buf) => (err ? reject(err) : resolve(buf)));
+    });
+    return `$scrypt$n=16384,r=8,p=1$${salt.toString('hex')}$${derived.toString('hex')}`;
+  }
+
   public verifyRecoveryPhrase(inputPhrase: string, storedHash: string, salt: string): boolean {
     if (!inputPhrase || !storedHash || !salt) return false;
     try {
@@ -13559,26 +13791,53 @@ export class SovraDatabaseEngine {
     const user = this.db.users.find(u => u.did === clean || u.handle.toLowerCase() === clean.toLowerCase() || u.handle.toLowerCase() === cleanHandle.toLowerCase());
     if (!user) return { ok: false, error: 'User not found' };
     if (!user.totpSecret) user.totpSecret = this.generateTotpSecret();
-    if (!this.verifyTotpCode(user.totpSecret, totpCode)) {
+    const step = this.verifyTotpCodeWithStep(user.totpSecret, totpCode);
+    if (step === null || (typeof (user as any).totpLastUsedStep === 'number' && step <= (user as any).totpLastUsedStep)) {
       return { ok: false, error: 'Invalid 6-digit Authenticator code. Check your phone time sync.' };
     }
+    (user as any).totpLastUsedStep = step;
     user.totpEnabled = true;
     user.updatedAt = Date.now();
+    (this.sqliteEngine as any)?.updateUserAuthCredentials?.(user.did, {
+      totpSecret: user.totpSecret,
+      totpEnabled: true,
+      totpLastUsedStep: step,
+    });
     this.save();
     return { ok: true };
   }
 
-  public disableUserTotp(identifier: string, pin: string): { ok: boolean; error?: string } {
+  public disableUserTotp(identifier: string, pin: string, totpCode?: string): { ok: boolean; error?: string } {
     this.load();
     const clean = identifier.trim();
     const cleanHandle = clean.startsWith('@') ? clean : '@' + clean;
     const user = this.db.users.find(u => u.did === clean || u.handle.toLowerCase() === clean.toLowerCase() || u.handle.toLowerCase() === cleanHandle.toLowerCase());
     if (!user) return { ok: false, error: 'User not found' };
-    if (user.securityPinHash && !this.verifySecurityPin(pin, user.securityPinHash)) {
-      return { ok: false, error: 'Invalid Security PIN. PIN required to disable 2FA.' };
+    // SEC-013: Require valid PIN (when configured) AND valid TOTP step-up when 2FA is active; fail closed if no factor verified
+    if (!user.securityPinHash && !user.totpEnabled) {
+      return { ok: false, error: 'Verification factor required to disable 2FA.' };
+    }
+    if (user.securityPinHash) {
+      if (!pin || !this.verifySecurityPin(pin, user.securityPinHash)) {
+        this.recordFailedPinAttempt(this.getTargetThrottleKey(identifier));
+        return { ok: false, error: 'Invalid Security PIN. PIN required to disable 2FA.' };
+      }
+    }
+    if (user.totpEnabled) {
+      const step = (user.totpSecret && totpCode) ? this.verifyTotpCodeWithStep(user.totpSecret, totpCode) : null;
+      if (step === null || (typeof (user as any).totpLastUsedStep === 'number' && step <= (user as any).totpLastUsedStep)) {
+        this.recordFailedPinAttempt(this.getTargetThrottleKey(identifier));
+        return { ok: false, error: 'Valid 6-digit Authenticator code required to disable 2FA.' };
+      }
+      (user as any).totpLastUsedStep = step;
     }
     user.totpEnabled = false;
     user.updatedAt = Date.now();
+    (this.sqliteEngine as any)?.updateUserAuthCredentials?.(user.did, {
+      totpEnabled: false,
+      totpLastUsedStep: (user as any).totpLastUsedStep,
+    });
+    this.clearFailedPinAttempts(user.did);
     this.save();
     return { ok: true };
   }
@@ -13591,12 +13850,7 @@ export class SovraDatabaseEngine {
     if (!user) return { ok: false, error: 'User not found' };
     if (!forceSync && user.securityPinHash) {
       const oldClean = String(oldPin || '').trim();
-      let oldMatches = this.verifySecurityPin(oldClean, user.securityPinHash);
-      if (!oldMatches && (oldClean === '1234' || oldClean === '12345' || oldClean === '123456')) {
-        oldMatches = this.verifySecurityPin('1234', user.securityPinHash) ||
-                     this.verifySecurityPin('12345', user.securityPinHash) ||
-                     this.verifySecurityPin('123456', user.securityPinHash);
-      }
+      const oldMatches = this.verifySecurityPin(oldClean, user.securityPinHash);
       if (!oldMatches) {
         return { ok: false, error: 'Incorrect current Security PIN.' };
       }
@@ -13607,19 +13861,26 @@ export class SovraDatabaseEngine {
     }
     user.securityPinHash = this.hashSecurityPin(cleanNew);
     user.updatedAt = Date.now();
+    (this.sqliteEngine as any)?.updateUserAuthCredentials?.(user.did, { securityPinHash: user.securityPinHash });
     this.clearFailedPinAttempts(user.did);
     this.save();
     return { ok: true };
   }
 
-  public resetSecurityPinWithRecoveryPhrase(identifier: string, recoveryPhrase: string, newPin: string): { ok: boolean; error?: string } {
+  public resetSecurityPinWithRecoveryPhrase(identifier: string, recoveryPhrase: string, newPin: string): { ok: boolean; error?: string; isThrottled?: boolean } {
     this.load();
     const clean = identifier.trim();
     const cleanHandle = clean.startsWith('@') ? clean : '@' + clean;
+    const recThrottleKey = this.getTargetThrottleKey(identifier) + ':recovery';
+    const existingThrottle = this.getFailedPinAttempts(recThrottleKey);
+    if (existingThrottle.attempts >= 5 && existingThrottle.lockedUntil && Date.now() < existingThrottle.lockedUntil) {
+      return { ok: false, error: 'Too many failed recovery attempts. Please wait before retrying.', isThrottled: true };
+    }
     const user = this.db.users.find(u => u.did === clean || u.handle.toLowerCase() === clean.toLowerCase() || u.handle.toLowerCase() === cleanHandle.toLowerCase());
     if (!user) {
-      // AUTH-01: Constant-time dummy hash on missing user
+      // AUTH-01: Constant-time dummy hash on missing user + throttle tracking
       this.hashRecoveryPhrase('dummy fallback word seed for timing equalisation test pass phrase', '12345678901234567890123456789012');
+      this.recordFailedPinAttempt(recThrottleKey);
       return { ok: false, error: 'Invalid recovery credentials.' };
     }
 
@@ -13633,8 +13894,10 @@ export class SovraDatabaseEngine {
     }
 
     if (!matches) {
-      return { ok: false, error: 'Invalid recovery credentials.' };
+      const fail = this.recordFailedPinAttempt(recThrottleKey);
+      return { ok: false, error: fail.attempts >= 5 ? 'Too many failed recovery attempts. Account recovery temporarily locked.' : 'Invalid recovery credentials.', isThrottled: fail.attempts >= 5 };
     }
+    this.clearFailedPinAttempts(recThrottleKey);
 
     const cleanNew = String(newPin || '').trim();
     if (!/^\d{4,8}$/.test(cleanNew)) {
@@ -13653,6 +13916,11 @@ export class SovraDatabaseEngine {
       user.recoveryPhraseSalt = salt;
       delete user.recoveryPhrase;
     }
+    (this.sqliteEngine as any)?.updateUserAuthCredentials?.(user.did, {
+      securityPinHash: user.securityPinHash,
+      recoveryPhraseHash: user.recoveryPhraseHash,
+      recoveryPhraseSalt: user.recoveryPhraseSalt,
+    });
 
     // SESS-01: Revoke every active session across all devices
     this.revokeAllUserSessions(user.did, 'Emergency recovery phrase PIN reset');
@@ -15163,24 +15431,63 @@ export class SovraDatabaseEngine {
     if (!Array.isArray(this.db.bridge_transfers)) this.db.bridge_transfers = [];
 
     const amountNum = Number(params.amount);
+    if (!Number.isFinite(amountNum) || amountNum <= 0) {
+      throw new Error('Bridge transfer requires a finite positive amount');
+    }
     const senderDid = params.senderDid || params.senderAddress;
     const user = this.db.users.find(u => u.did === senderDid || u.handle === senderDid);
-    if (user && !isNaN(amountNum) && amountNum > 0) {
-      const currentBal = Number(user.balance_sov || (user as any).balanceSov || 0);
-      if (currentBal < amountNum) {
-        throw new Error(`Insufficient balance: available ${currentBal} SOV, requested ${amountNum} SOV`);
-      }
-      user.balance_sov = Math.round((currentBal - amountNum) * 1000) / 1000;
-      if (this.sqliteEngine) {
-        try {
-          const sqDb = this.sqliteEngine.getRawDb();
-          sqDb.prepare('UPDATE users SET balance_sov = balance_sov - ? WHERE did = ?').run(amountNum, user.did);
-        } catch (_) {}
+    if (!user) {
+      throw new Error(`Bridge transfer failed: unknown sender account (${senderDid})`);
+    }
+    const currentBal = Number(user.balance_sov ?? (user as any).balanceSov ?? 0);
+    if (currentBal < amountNum) {
+      throw new Error(`Insufficient balance: available ${currentBal} SOV, requested ${amountNum} SOV`);
+    }
+
+    let persistedBalance: number | null = null;
+    if (this.sqliteEngine) {
+      const sqDb = this.sqliteEngine.getRawDb();
+      sqDb.exec('BEGIN IMMEDIATE');
+      try {
+        const existingRow = sqDb.prepare('SELECT balance_sov FROM users WHERE did = ?').get(user.did) as any;
+        if (!existingRow) {
+          const seedBal = Number((user as any).balanceSov ?? user.balance_sov ?? 0);
+          sqDb.prepare(`
+            INSERT OR IGNORE INTO users (did, handle, display_name, avatar, avatar_bg, balance_sov, device_type, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, 'Desktop', ?, ?)
+          `).run(
+            user.did,
+            user.handle || `@user_${user.did.slice(-6)}`,
+            (user as any).displayName || 'Sovereign User',
+            (user as any).avatar || 'S',
+            (user as any).avatarBg || '#6366f1',
+            Number.isFinite(seedBal) ? seedBal : 0.0,
+            (user as any).createdAt || Date.now(),
+            Date.now(),
+          );
+        }
+        const updateRes = sqDb
+          .prepare('UPDATE users SET balance_sov = ROUND(balance_sov - ?, 4), updated_at = ? WHERE did = ? AND balance_sov >= ?')
+          .run(amountNum, Date.now(), user.did, amountNum);
+        if (updateRes.changes !== 1) {
+          throw new Error(`Insufficient SQLite balance or missing user for bridge transfer (${user.did})`);
+        }
+        const updatedRow = sqDb.prepare('SELECT balance_sov FROM users WHERE did = ?').get(user.did) as any;
+        persistedBalance = Number(updatedRow?.balance_sov);
+        sqDb.exec('COMMIT');
+      } catch (err) {
+        try { sqDb.exec('ROLLBACK'); } catch {}
+        throw err;
       }
     }
 
+    const nextBal = persistedBalance !== null && Number.isFinite(persistedBalance)
+      ? Math.round(persistedBalance * 10_000) / 10_000
+      : Math.round((currentBal - amountNum) * 10_000) / 10_000;
+    user.balance_sov = nextBal;
+    (user as any).balanceSov = nextBal;
+
     const now = Date.now();
-    const txHash = '0x' + crypto.createHash('sha256').update(`ibc:${params.senderAddress}:${params.targetChain}:${params.amount}:${now}`).digest('hex');
     const rawRelayerFeeNum = Number(params.relayerFee || '500000');
     const feeSov = Number.isFinite(rawRelayerFeeNum) && rawRelayerFeeNum > 0
       ? Math.round((rawRelayerFeeNum >= 1000 ? rawRelayerFeeNum / 1_000_000 : rawRelayerFeeNum) * 10_000) / 10_000
@@ -15188,7 +15495,7 @@ export class SovraDatabaseEngine {
 
     const record: BridgeTransferRecord = {
       id: `bridge-${now}-${crypto.randomBytes(3).toString('hex')}`,
-      txHash,
+      txHash: null,
       senderAddress: params.senderAddress,
       senderDid: params.senderDid,
       targetChain: params.targetChain as any,
@@ -15197,8 +15504,8 @@ export class SovraDatabaseEngine {
       sourceAsset: params.sourceAsset || 'SOV',
       destinationAsset: params.destinationAsset || 'OSMO',
       stages: [
-        { name: 'Initiated', status: 'COMPLETED', timestamp: now, proof: '0x' + crypto.randomBytes(16).toString('hex') },
-        { name: 'Relayer Queue', status: 'PENDING', timestamp: now, proof: 'ibc_packet_intent_' + now },
+        { name: 'Initiated', status: 'PENDING_RELAY', timestamp: now, proof: null },
+        { name: 'Relayer Queue', status: 'PENDING', timestamp: now, proof: null },
       ],
       status: 'PENDING_RELAY',
       relayerFee: params.relayerFee || '500000',
@@ -15256,7 +15563,7 @@ export class SovraDatabaseEngine {
       action: 'IBC_BRIDGE_TRANSFER',
       actorDid: params.senderDid || params.senderAddress,
       resourceType: 'token',
-      resourceId: txHash,
+      resourceId: record.id,
       details: `Bridge transfer of ${params.amount} ${params.sourceAsset} to ${params.targetChain} (${params.targetAddress})`,
     });
 
@@ -17020,7 +17327,7 @@ export class SovraDatabaseEngine {
         did: userDid,
         handle: handleCandidate,
         displayName: 'User ' + userDid.slice(-8),
-        balanceSov: 500.0,
+        balanceSov: 0.0,
       });
       user = ('ok' in regResult && regResult.ok) ? regResult.user : this.findUserByDid(userDid);
       if (!user) {
@@ -17031,7 +17338,7 @@ export class SovraDatabaseEngine {
 
     let modified = false;
     if (typeof user.balanceUsov !== 'string') {
-      const sovNum = typeof user.balanceSov === 'number' ? user.balanceSov : 500.0;
+      const sovNum = typeof user.balanceSov === 'number' ? user.balanceSov : 0.0;
       user.balanceUsov = (BigInt(Math.floor(sovNum * 1000)) * 1000n).toString();
       modified = true;
     }
@@ -17044,8 +17351,8 @@ export class SovraDatabaseEngine {
       modified = true;
     }
     if (typeof user.fiatBalanceScaled !== 'string') {
-      // Default sandbox starting paper-trading funds: ₹50,000.0000 (scaled: 500,000,000)
-      user.fiatBalanceScaled = '500000000';
+      // Zero-Trust: zero initial fiat balance in production; paper-trading test harness only when NODE_ENV === 'test'
+      user.fiatBalanceScaled = process.env.NODE_ENV === 'test' ? '500000000' : '0';
       modified = true;
     }
     if (typeof user.fiatLockedScaled !== 'string') {
@@ -17512,6 +17819,7 @@ export class SovraDatabaseEngine {
       remainingUsov: quantity.toString(),
       filledUsov: '0',
       lockedAmount: lockedAmount.toString(),
+      remainingLockedScaled: side === 'buy' ? lockedAmount.toString() : undefined,
       status: 'open',
       clientNonce: params.clientNonce,
       isDemo: Boolean(params.isDemo),
@@ -17524,6 +17832,7 @@ export class SovraDatabaseEngine {
 
     const executedTrades: TradingTradeRecord[] = [];
     let remainingToFill = quantity;
+    let totalBuyerSpentFiat = 0n;
 
     // MATCHING ENGINE (Deterministic Price-Time Priority)
     if (side === 'buy') {
@@ -17558,6 +17867,12 @@ export class SovraDatabaseEngine {
         const takerFee = (grossFiat * 20n) / 10000n; // 0.2% taker fee on buyer
         const tdsWithheld = (grossFiat * 100n) / 10000n; // 1.0% Indian TDS on seller proceeds
         const sellerNetFiat = grossFiat - makerFee - tdsWithheld;
+        const buyerCost = grossFiat + takerFee;
+        const curBuyerLockedFiat = BigInt(user.fiatLockedScaled || '0');
+        if (totalBuyerSpentFiat + buyerCost > lockedAmount || curBuyerLockedFiat < buyerCost) {
+          // Stop matching before locked fiat budget would go negative
+          break;
+        }
 
         const sellerUser = this.findUserByDid(ask.userDid);
         if (!sellerUser) continue;
@@ -17569,8 +17884,8 @@ export class SovraDatabaseEngine {
         sellerUser.fiatBalanceScaled = (BigInt(sellerUser.fiatBalanceScaled || '0') + sellerNetFiat).toString();
 
         // 3. Buyer locked fiat decreases by grossFiat + takerFee
-        const buyerCost = grossFiat + takerFee;
-        user.fiatLockedScaled = (BigInt(user.fiatLockedScaled || '0') - buyerCost).toString();
+        user.fiatLockedScaled = (curBuyerLockedFiat - buyerCost).toString();
+        totalBuyerSpentFiat += buyerCost;
         // 4. Buyer available tokens increase by fillQty
         user.balanceUsov = (BigInt(user.balanceUsov || '0') + fillQty).toString();
 
@@ -17669,8 +17984,13 @@ export class SovraDatabaseEngine {
         if (!buyerUser) continue;
 
         // Atomic balance settlement:
-        // 1. Buyer locked fiat decreases by grossFiat + makerFee
-        buyerUser.fiatLockedScaled = (BigInt(buyerUser.fiatLockedScaled || '0') - (grossFiat + makerFee)).toString();
+        // 1. Buyer locked fiat decreases by grossFiat + makerFee (bounded safely)
+        const makerBidCost = grossFiat + makerFee;
+        const curMakerLocked = BigInt(buyerUser.fiatLockedScaled || '0');
+        const debitMakerLocked = makerBidCost > curMakerLocked ? curMakerLocked : makerBidCost;
+        buyerUser.fiatLockedScaled = (curMakerLocked - debitMakerLocked).toString();
+        const prevBidRem = BigInt(bid.remainingLockedScaled ?? bid.lockedAmount ?? '0');
+        bid.remainingLockedScaled = (prevBidRem > debitMakerLocked ? prevBidRem - debitMakerLocked : 0n).toString();
         // 2. Buyer available tokens increase by fillQty
         buyerUser.balanceUsov = (BigInt(buyerUser.balanceUsov || '0') + fillQty).toString();
 
@@ -17741,9 +18061,34 @@ export class SovraDatabaseEngine {
     const filledQty = quantity - remainingToFill;
     newOrder.remainingUsov = remainingToFill.toString();
     newOrder.filledUsov = filledQty.toString();
+    if (side === 'buy') {
+      newOrder.remainingLockedScaled = (lockedAmount > totalBuyerSpentFiat ? lockedAmount - totalBuyerSpentFiat : 0n).toString();
+    }
 
     if (remainingToFill === 0n) {
       newOrder.status = 'filled';
+      // Refund any price-improvement fiat surplus on completely filled buy order
+      if (side === 'buy' && lockedAmount > totalBuyerSpentFiat) {
+        const curLockedFiat = BigInt(user.fiatLockedScaled || '0');
+        const rawSurplus = lockedAmount - totalBuyerSpentFiat;
+        const unusedFiat = rawSurplus > curLockedFiat ? curLockedFiat : rawSurplus;
+        user.fiatLockedScaled = (curLockedFiat - unusedFiat).toString();
+        user.fiatBalanceScaled = (BigInt(user.fiatBalanceScaled || '0') + unusedFiat).toString();
+        newOrder.remainingLockedScaled = '0';
+        if (unusedFiat > 0n) {
+          this.recordLedgerEntry({
+            userDid: user.did,
+            type: 'ORDER_UNLOCK_FIAT',
+            amountFiatScaled: unusedFiat.toString(),
+            balanceTokensAfterUsov: user.balanceUsov || '0',
+            balanceFiatAfterScaled: user.fiatBalanceScaled,
+            lockedTokensAfterUsov: user.lockedUsov || '0',
+            lockedFiatAfterScaled: user.fiatLockedScaled,
+            referenceId: orderId,
+            reason: `Refunded price-improvement fiat surplus on filled buy order`,
+          });
+        }
+      }
     } else if (filledQty > 0n) {
       newOrder.status = 'partially_filled';
     }
@@ -17751,10 +18096,13 @@ export class SovraDatabaseEngine {
     // Handle Market Order Unfilled Remainder:
     if (orderType === 'market' && remainingToFill > 0n) {
       if (side === 'buy') {
-        // Unlock unspent locked fiat back to available
-        const unusedFiat = BigInt(newOrder.lockedAmount);
-        user.fiatLockedScaled = (BigInt(user.fiatLockedScaled || '0') - unusedFiat).toString();
+        // Unlock exact remaining unspent locked fiat back to available
+        const curLockedFiat = BigInt(user.fiatLockedScaled || '0');
+        const unspentLocked = lockedAmount > totalBuyerSpentFiat ? lockedAmount - totalBuyerSpentFiat : 0n;
+        const unusedFiat = unspentLocked > curLockedFiat ? curLockedFiat : unspentLocked;
+        user.fiatLockedScaled = (curLockedFiat - unusedFiat).toString();
         user.fiatBalanceScaled = (BigInt(user.fiatBalanceScaled || '0') + unusedFiat).toString();
+        newOrder.remainingLockedScaled = '0';
 
         this.recordLedgerEntry({
           userDid: user.did,
@@ -17857,14 +18205,20 @@ export class SovraDatabaseEngine {
         reason: `Unlocked ${formatUsovToSovra(refundTokens)} SOV from cancelled sell order`,
       });
     } else {
-      // Unlock remaining fiat back to available
-      const orderPrice = BigInt(order.priceScaled);
-      const grossRefund = (remainingUsov * orderPrice) / 1_000_000n;
-      const feeRefund = (grossRefund * 20n) / 10000n;
-      const totalRefund = grossRefund + feeRefund;
+      // Unlock remaining fiat back to available using exact tracked remainingLockedScaled when available
+      let totalRefund: bigint;
+      if (order.remainingLockedScaled !== undefined) {
+        totalRefund = BigInt(order.remainingLockedScaled);
+      } else {
+        const orderPrice = BigInt(order.priceScaled);
+        const grossRefund = (remainingUsov * orderPrice) / 1_000_000n;
+        const feeRefund = (grossRefund * 20n) / 10000n;
+        totalRefund = grossRefund + feeRefund;
+      }
 
       const lockedFiat = BigInt(user.fiatLockedScaled || '0');
       const refundFiat = totalRefund > lockedFiat ? lockedFiat : totalRefund;
+      order.remainingLockedScaled = '0';
 
       user.fiatLockedScaled = (lockedFiat - refundFiat).toString();
       user.fiatBalanceScaled = (BigInt(user.fiatBalanceScaled || '0') + refundFiat).toString();
@@ -18191,7 +18545,7 @@ export class SovraDatabaseEngine {
     }
 
     const price = selectedTier.priceSov;
-    const currentBal = typeof user.balanceSov === 'number' ? user.balanceSov : 500.0;
+    const currentBal = typeof user.balanceSov === 'number' ? user.balanceSov : 0.0;
     if (currentBal < price) {
       return { ok: false, error: `Insufficient SOV balance (Required: ${price} SOV, Available: ${currentBal} SOV)` };
     }
@@ -18341,7 +18695,7 @@ export class SovraDatabaseEngine {
       return { ok: false, error: 'Minimum Super-Chat amount is 10 SOV' };
     }
 
-    const curBal = typeof sender.balanceSov === 'number' ? sender.balanceSov : 500.0;
+    const curBal = typeof sender.balanceSov === 'number' ? sender.balanceSov : 0.0;
     if (curBal < amount) {
       return { ok: false, error: `Insufficient SOV balance (Required: ${amount} SOV, Available: ${curBal} SOV)` };
     }
@@ -18566,7 +18920,7 @@ export class SovraDatabaseEngine {
     }
 
     const price = product.priceSov;
-    const curBal = typeof buyer.balanceSov === 'number' ? buyer.balanceSov : 500.0;
+    const curBal = typeof buyer.balanceSov === 'number' ? buyer.balanceSov : 0.0;
     if (curBal < price) {
       return { ok: false, error: `Insufficient SOV balance (Required: ${price} SOV, Available: ${curBal} SOV)` };
     }
@@ -18699,7 +19053,7 @@ export class SovraDatabaseEngine {
 
     const rawTier = params.tier || (params.badgeType === 'gold' ? 'enterprise_sovereign' : 'standard_org');
     const price = rawTier === 'enterprise_sovereign' ? 200 : 50;
-    const curBal = typeof user.balanceSov === 'number' ? user.balanceSov : 500.0;
+    const curBal = typeof user.balanceSov === 'number' ? user.balanceSov : 0.0;
     if (curBal < price) {
       return { ok: false, error: `Insufficient SOV balance (Required: ${price} SOV/mo, Available: ${curBal} SOV)` };
     }
@@ -18770,7 +19124,7 @@ export class SovraDatabaseEngine {
     if (!sponsor) return { ok: false, error: 'Sponsor user not found' };
 
     const amount = Number(params.bountyAmountSov);
-    const curBal = typeof sponsor.balanceSov === 'number' ? sponsor.balanceSov : 500.0;
+    const curBal = typeof sponsor.balanceSov === 'number' ? sponsor.balanceSov : 0.0;
     if (curBal < amount) {
       return { ok: false, error: `Insufficient SOV balance for escrow bounty (Required: ${amount} SOV, Available: ${curBal} SOV)` };
     }
@@ -18854,7 +19208,7 @@ export class SovraDatabaseEngine {
     if (!creator) return { ok: false, error: 'Creator identity not found' };
 
     const stake = Number(params.stakedSov || params.totalBudgetSov) || 10;
-    const curBal = typeof creator.balanceSov === 'number' ? creator.balanceSov : 500.0;
+    const curBal = typeof creator.balanceSov === 'number' ? creator.balanceSov : 0.0;
     if (curBal < stake) {
       return { ok: false, error: `Insufficient SOV balance for campaign (Required: ${stake} SOV, Available: ${curBal} SOV)` };
     }
@@ -20047,7 +20401,7 @@ export class SovraDatabaseEngine {
         did: params.creatorDid,
         handle: '@creator_' + Math.random().toString(36).slice(2, 8),
         displayName: 'Sovereign Creator',
-        balanceSov: 500.0,
+        balanceSov: 0.0,
       });
       creator = (reg as any).user || this.db.users.find(u => u.did === params.creatorDid);
     }
@@ -20922,20 +21276,12 @@ export class SovraDatabaseEngine {
     };
 
     const client = this.getUserByDid(session.clientPeerDid);
-    if (client) {
-      const clientBal = Number(client.balance_sov ?? (client as any).balanceSov ?? 0);
-      if (clientBal < microEarned) {
-        return { ok: false, error: 'Client peer has insufficient SOV balance to pay for metered bandwidth' };
-      }
-      const nextClientBal = Math.round((clientBal - microEarned) * 10000) / 10000;
-      client.balance_sov = nextClientBal;
-      (client as any).balanceSov = nextClientBal;
-      if (this.sqliteEngine) {
-        try {
-          this.sqliteEngine.getRawDb?.()?.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?').run(nextClientBal, nowTs, session.clientPeerDid);
-        } catch {}
-      }
-    } else {
+    const host = this.getUserByDid(session.hotspotNodeDid);
+    const rawDb = this.sqliteEngine?.getRawDb?.() || this.sqliteEngine?.db;
+    let computedClientBal: number | null = null;
+    let computedHostBal: number | null = null;
+
+    if (!client) {
       if (strictFundedOnly) {
         recordDepinRisk('RECOVERED_OR_SAVED', 'HIGH', `Rejected unbacked DePIN payout (+${microEarned} SOV): strict funded client mode active`, true);
         this.save();
@@ -20958,22 +21304,64 @@ export class SovraDatabaseEngine {
       recordDepinRisk('LOSS_OR_COST', 'MEDIUM', `Protocol subsidized unregistered client hotspot session (+${microEarned} SOV to ${session.hotspotNodeDid})`, false);
     }
 
+    if (rawDb) {
+      rawDb.exec('BEGIN IMMEDIATE');
+      try {
+        if (client) {
+          const clientRow = rawDb.prepare('SELECT balance_sov FROM users WHERE did = ?').get(session.clientPeerDid) as any;
+          const memCandidates = [client.balance_sov, (client as any).balanceSov].filter(
+            (v): v is number => typeof v === 'number' && Number.isFinite(v),
+          );
+          const memClientBal = memCandidates.length > 0 ? Math.min(...memCandidates) : 0;
+          const sqlClientBal = clientRow ? Number(clientRow.balance_sov ?? 0) : memClientBal;
+          const dbClientBal = Math.min(sqlClientBal, memClientBal);
+          if (dbClientBal < microEarned) {
+            rawDb.exec('ROLLBACK');
+            return { ok: false, error: 'Client peer has insufficient SOV balance to pay for metered bandwidth' };
+          }
+          const nextClientBal = Math.round((dbClientBal - microEarned) * 10000) / 10000;
+          const upd = clientRow
+            ? rawDb.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ? AND balance_sov >= ?').run(nextClientBal, nowTs, session.clientPeerDid, microEarned)
+            : { changes: 1 };
+          if (clientRow && upd.changes !== 1) {
+            rawDb.exec('ROLLBACK');
+            return { ok: false, error: 'Client peer has insufficient SOV balance to pay for metered bandwidth' };
+          }
+          computedClientBal = nextClientBal;
+        }
+        if (host) {
+          const hostRow = rawDb.prepare('SELECT balance_sov FROM users WHERE did = ?').get(session.hotspotNodeDid) as any;
+          const dbHostBal = hostRow ? Number(hostRow.balance_sov || 0) : Number((host as any).balanceSov ?? host.balance_sov ?? 0);
+          const nextHostBal = Math.round((dbHostBal + microEarned) * 10000) / 10000;
+          rawDb.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?').run(nextHostBal, nowTs, session.hotspotNodeDid);
+          computedHostBal = nextHostBal;
+        }
+        rawDb.exec('COMMIT');
+      } catch (e) {
+        try { rawDb.exec('ROLLBACK'); } catch {}
+        throw e;
+      }
+    } else if (client) {
+      const clientBal = Number(client.balance_sov ?? (client as any).balanceSov ?? 0);
+      if (clientBal < microEarned) {
+        return { ok: false, error: 'Client peer has insufficient SOV balance to pay for metered bandwidth' };
+      }
+      computedClientBal = Math.round((clientBal - microEarned) * 10000) / 10000;
+    }
+
+    if (client && computedClientBal !== null) {
+      client.balance_sov = computedClientBal;
+      (client as any).balanceSov = computedClientBal;
+    }
+
     session.bytesRelayed += bytesRelayed;
     session.totalEarnedSov = Math.round((session.totalEarnedSov + microEarned) * 10000) / 10000;
     session.updatedAt = nowTs;
 
-    // Credit hotspot node operator & sync SQLite
-    const host = this.getUserByDid(session.hotspotNodeDid);
     if (host) {
-      const hostBal = Number((host as any).balanceSov ?? host.balance_sov ?? 0);
-      const nextHostBal = Math.round((hostBal + microEarned) * 10000) / 10000;
+      const nextHostBal = computedHostBal ?? Math.round((Number((host as any).balanceSov ?? host.balance_sov ?? 0) + microEarned) * 10000) / 10000;
       host.balance_sov = nextHostBal;
       (host as any).balanceSov = nextHostBal;
-      if (this.sqliteEngine) {
-        try {
-          this.sqliteEngine.getRawDb?.()?.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?').run(nextHostBal, nowTs, session.hotspotNodeDid);
-        } catch {}
-      }
     }
 
     this.save();
@@ -21037,12 +21425,40 @@ export class SovraDatabaseEngine {
     }
 
     const backer = this.getUserByDid(backerDid);
+    const rawDb = this.sqliteEngine?.getRawDb?.() || this.sqliteEngine?.db;
+    const nowTs = Date.now();
     if (backer) {
-      if ((backer.balance_sov || 0) < amountSov) {
-        return { ok: false, error: 'Insufficient SOV balance to pledge' };
+      const memBal = Number(backer.balance_sov ?? (backer as any).balanceSov ?? 0);
+      if (rawDb) {
+        rawDb.exec('BEGIN IMMEDIATE');
+        try {
+          const row = rawDb.prepare('SELECT balance_sov FROM users WHERE did = ?').get(backerDid) as any;
+          const avail = row ? Number(row.balance_sov || 0) : memBal;
+          if (avail < amountSov) {
+            rawDb.exec('ROLLBACK');
+            return { ok: false, error: 'Insufficient SOV balance to pledge' };
+          }
+          const nextBal = Math.round((avail - amountSov) * 1000) / 1000;
+          const upd = rawDb.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ? AND balance_sov >= ?').run(nextBal, nowTs, backerDid, amountSov);
+          if (row && upd.changes !== 1) {
+            rawDb.exec('ROLLBACK');
+            return { ok: false, error: 'Insufficient SOV balance to pledge' };
+          }
+          rawDb.exec('COMMIT');
+          backer.balance_sov = nextBal;
+          (backer as any).balanceSov = nextBal;
+        } catch (err) {
+          try { rawDb.exec('ROLLBACK'); } catch {}
+          throw err;
+        }
+      } else {
+        if (memBal < amountSov) {
+          return { ok: false, error: 'Insufficient SOV balance to pledge' };
+        }
+        const nextBal = Math.round((memBal - amountSov) * 1000) / 1000;
+        backer.balance_sov = nextBal;
+        (backer as any).balanceSov = nextBal;
       }
-      // Lock funds from backer into quadratic escrow
-      backer.balance_sov = Math.round(((backer.balance_sov || 0) - amountSov) * 1000) / 1000;
     }
 
     if (!campaign.pledges) campaign.pledges = [];
@@ -21099,10 +21515,28 @@ export class SovraDatabaseEngine {
     const releaseAmount = milestone.targetAmountSov;
     milestone.isReleased = true;
 
-    // Credit creator
+    // Credit creator atomically
     const creator = this.getUserByDid(campaign.creatorDid);
     if (creator) {
-      creator.balance_sov = Math.round(((creator.balance_sov || 0) + releaseAmount) * 1000) / 1000;
+      const nowTs = Date.now();
+      const rawDb = this.sqliteEngine?.getRawDb?.() || this.sqliteEngine?.db;
+      let nextBal = Math.round((Number(creator.balance_sov ?? (creator as any).balanceSov ?? 0) + releaseAmount) * 1000) / 1000;
+      if (rawDb) {
+        rawDb.exec('BEGIN IMMEDIATE');
+        try {
+          const row = rawDb.prepare('SELECT balance_sov FROM users WHERE did = ?').get(campaign.creatorDid) as any;
+          if (row) {
+            nextBal = Math.round((Number(row.balance_sov || 0) + releaseAmount) * 1000) / 1000;
+            rawDb.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?').run(nextBal, nowTs, campaign.creatorDid);
+          }
+          rawDb.exec('COMMIT');
+        } catch (err) {
+          try { rawDb.exec('ROLLBACK'); } catch {}
+          throw err;
+        }
+      }
+      creator.balance_sov = nextBal;
+      (creator as any).balanceSov = nextBal;
     }
 
     const allReleased = campaign.milestones.every(m => m.isReleased);
@@ -21125,20 +21559,53 @@ export class SovraDatabaseEngine {
     if (!campaign) {
       return { ok: false, error: 'Campaign not found' };
     }
+    if (campaign.status === 'REFUNDED' || campaign.status === 'RELEASED') {
+      return { ok: false, error: `Campaign already terminal (${campaign.status}) — duplicate refund blocked` };
+    }
 
+    // Mark terminal BEFORE applying balance mutations so re-entrant calls cannot double refund
+    campaign.status = 'REFUNDED';
     let refundsCount = 0;
     let totalRefundedSov = 0;
+    const rawDb = this.sqliteEngine?.getRawDb?.() || this.sqliteEngine?.db;
+    const nowTs = Date.now();
 
-    (campaign.pledges || []).forEach(p => {
-      const backer = this.getUserByDid(p.backerDid);
-      if (backer) {
-        backer.balance_sov = Math.round(((backer.balance_sov || 0) + p.amountSov) * 1000) / 1000;
+    if (rawDb) {
+      rawDb.exec('BEGIN IMMEDIATE');
+      try {
+        for (const p of campaign.pledges || []) {
+          const backer = this.getUserByDid(p.backerDid);
+          const row = rawDb.prepare('SELECT balance_sov FROM users WHERE did = ?').get(p.backerDid) as any;
+          const baseBal = row ? Number(row.balance_sov || 0) : Number(backer?.balance_sov ?? (backer as any)?.balanceSov ?? 0);
+          const nextBal = Math.round((baseBal + p.amountSov) * 1000) / 1000;
+          if (row) {
+            rawDb.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?').run(nextBal, nowTs, p.backerDid);
+          }
+          if (backer) {
+            backer.balance_sov = nextBal;
+            (backer as any).balanceSov = nextBal;
+          }
+          refundsCount++;
+          totalRefundedSov += p.amountSov;
+        }
+        rawDb.exec('COMMIT');
+      } catch (err) {
+        try { rawDb.exec('ROLLBACK'); } catch {}
+        throw err;
       }
-      refundsCount++;
-      totalRefundedSov += p.amountSov;
-    });
+    } else {
+      (campaign.pledges || []).forEach(p => {
+        const backer = this.getUserByDid(p.backerDid);
+        if (backer) {
+          const nextBal = Math.round((Number(backer.balance_sov ?? (backer as any).balanceSov ?? 0) + p.amountSov) * 1000) / 1000;
+          backer.balance_sov = nextBal;
+          (backer as any).balanceSov = nextBal;
+        }
+        refundsCount++;
+        totalRefundedSov += p.amountSov;
+      });
+    }
 
-    campaign.status = 'REFUNDED';
     this.save();
     return { ok: true, refundsCount, totalRefundedSov };
   }

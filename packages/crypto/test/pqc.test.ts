@@ -64,7 +64,7 @@ describe('🚀 Sovra Post-Quantum Cryptography Enclave (NIST FIPS 203 & 204)', (
       const message = 'Sovra Decentralized Sovereign Stream #42';
 
       const sig = mlDsa65Sign(message, kp.privateKey);
-      expect(sig.length).toBe(160);
+      expect(sig.length).toBe(3309);
 
       const valid = mlDsa65Verify(message, sig, kp.publicKey);
       expect(valid).toBe(true);
@@ -78,12 +78,11 @@ describe('🚀 Sovra Post-Quantum Cryptography Enclave (NIST FIPS 203 & 204)', (
       const message = 'Sovra Public Forgery Adversarial Test';
       const msgBytes = new TextEncoder().encode(message);
 
-      // Adversary knows only message and public key, attempts to forge 160-byte signature
-      const forgedSig = new Uint8Array(160);
+      // Adversary knows only message and public key, attempts to forge 3,309-byte FIPS 204 signature
+      const forgedSig = new Uint8Array(3309);
       forgedSig.set(sha3_256(msgBytes), 0);
       forgedSig.set(sha3_256(kp.publicKey), 32);
-      // Byte 64..159 filled with arbitrary vector
-      forgedSig.set(new Uint8Array(96).fill(0xee), 64);
+      forgedSig.set(new Uint8Array(3245).fill(0xee), 64);
 
       const isValid = mlDsa65Verify(message, forgedSig, kp.publicKey);
       expect(isValid).toBe(false);
@@ -102,7 +101,7 @@ describe('🚀 Sovra Post-Quantum Cryptography Enclave (NIST FIPS 203 & 204)', (
 
       const hybridSig = signHybrid(message, kp.ed25519PrivateKey, kp.mlDsaPrivateKey);
       expect(hybridSig.algorithm).toBe('ed25519+ml-dsa-65');
-      expect(hybridSig.signatureHex).toMatch(/^sovra-pqc-sig:v1:[0-9a-f]{128}\.[0-9a-f]{320}$/);
+      expect(hybridSig.signatureHex).toMatch(/^sovra-pqc-sig:v1:[0-9a-f]{128}\.[0-9a-f]{6618}$/);
 
       const verified = verifyHybrid(
         message,

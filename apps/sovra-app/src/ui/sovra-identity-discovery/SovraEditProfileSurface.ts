@@ -6,6 +6,8 @@
  * bio, avatar, and displayName updates backed by /api/user/update.
  */
 
+import { escapeHtml } from './htmlEscape.js';
+import { buildIdentityHeaders } from './authHeaders.js';
 import { PublicUserDTO } from './types.js';
 
 export interface SovraEditProfileOptions {
@@ -38,26 +40,26 @@ export class SovraEditProfileSurface {
         <!-- Username Field -->
         <div>
           <label style="display: block; font-size: 0.74rem; color: #94a3b8; margin-bottom: 4px; text-transform: uppercase; letter-spacing: 0.05em;">Sovereign Handle</label>
-          <input type="text" id="editProfileHandle" value="${this.currentHandle}" style="width: 100%; box-sizing: border-box; background: rgba(15, 23, 42, 0.8); border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 8px; padding: 8px 12px; font-family: monospace; font-size: 0.85rem; color: #38bdf8;" />
-          <div id="handleValidationStatus" style="font-size: 0.72rem; margin-top: 4px; color: ${this.isHandleValid ? '#10b981' : '#f87171'};">${this.validationMessage}</div>
+          <input type="text" id="editProfileHandle" value="${escapeHtml(this.currentHandle)}" style="width: 100%; box-sizing: border-box; background: rgba(15, 23, 42, 0.8); border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 8px; padding: 8px 12px; font-family: monospace; font-size: 0.85rem; color: #38bdf8;" />
+          <div id="handleValidationStatus" style="font-size: 0.72rem; margin-top: 4px; color: ${this.isHandleValid ? '#10b981' : '#f87171'};">${escapeHtml(this.validationMessage)}</div>
         </div>
 
         <!-- Display Name -->
         <div>
           <label style="display: block; font-size: 0.74rem; color: #94a3b8; margin-bottom: 4px; text-transform: uppercase; letter-spacing: 0.05em;">Display Name</label>
-          <input type="text" id="editProfileName" value="${displayName}" style="width: 100%; box-sizing: border-box; background: rgba(15, 23, 42, 0.8); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 8px; padding: 8px 12px; font-size: 0.85rem; color: #f8fafc;" />
+          <input type="text" id="editProfileName" value="${escapeHtml(displayName)}" style="width: 100%; box-sizing: border-box; background: rgba(15, 23, 42, 0.8); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 8px; padding: 8px 12px; font-size: 0.85rem; color: #f8fafc;" />
         </div>
 
         <!-- Bio -->
         <div>
           <label style="display: block; font-size: 0.74rem; color: #94a3b8; margin-bottom: 4px; text-transform: uppercase; letter-spacing: 0.05em;">Bio</label>
-          <textarea id="editProfileBio" rows="3" style="width: 100%; box-sizing: border-box; background: rgba(15, 23, 42, 0.8); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 8px; padding: 8px 12px; font-size: 0.82rem; color: #f8fafc; resize: vertical;">${bio}</textarea>
+          <textarea id="editProfileBio" rows="3" style="width: 100%; box-sizing: border-box; background: rgba(15, 23, 42, 0.8); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 8px; padding: 8px 12px; font-size: 0.82rem; color: #f8fafc; resize: vertical;">${escapeHtml(bio)}</textarea>
         </div>
 
         <!-- Website -->
         <div>
           <label style="display: block; font-size: 0.74rem; color: #94a3b8; margin-bottom: 4px; text-transform: uppercase; letter-spacing: 0.05em;">Website / Link</label>
-          <input type="text" id="editProfileWebsite" value="${website}" placeholder="https://..." style="width: 100%; box-sizing: border-box; background: rgba(15, 23, 42, 0.8); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 8px; padding: 8px 12px; font-size: 0.85rem; color: #f8fafc;" />
+          <input type="text" id="editProfileWebsite" value="${escapeHtml(website)}" placeholder="https://..." style="width: 100%; box-sizing: border-box; background: rgba(15, 23, 42, 0.8); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 8px; padding: 8px 12px; font-size: 0.85rem; color: #f8fafc;" />
         </div>
 
         <!-- Actions -->
@@ -123,14 +125,11 @@ export class SovraEditProfileSurface {
       const bioInput = this.container.querySelector('#editProfileBio') as HTMLTextAreaElement;
       const webInput = this.container.querySelector('#editProfileWebsite') as HTMLInputElement;
 
-      const token = typeof localStorage !== 'undefined' ? localStorage.getItem('sovra_session_token') : null;
       try {
         const res = await fetch('/api/user/update', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
+          credentials: 'same-origin',
+          headers: buildIdentityHeaders(true),
           body: JSON.stringify({
             handle: handleInput.value.trim(),
             displayName: nameInput.value.trim(),

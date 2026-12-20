@@ -126,8 +126,24 @@ describe('🚀 Sovereign Enterprise Launch & Production Gaps Verification', () =
 
   describe('Phase 2: Decentralized Multi-Peer Audio Spaces ("Sovra Spaces")', () => {
     let createdSpaceId = '';
-    const testHostDid = 'did:sovra:spaces_test_host_' + Date.now();
-    const testListenerDid = 'did:sovra:spaces_test_listener_' + Date.now();
+    let testHostDid = '';
+    let testListenerDid = '';
+    let hostToken = '';
+    let listenerToken = '';
+
+    beforeAll(async () => {
+      const ts = Date.now();
+      const [hRes, lRes] = await Promise.all([
+        makeRequest('/api/user/register', { method: 'POST', body: { handle: `@space_host_${ts}`, displayName: 'Test Space Host' } }),
+        makeRequest('/api/user/register', { method: 'POST', body: { handle: `@space_listener_${ts}`, displayName: 'Space Listener Bob' } }),
+      ]);
+      expect(hRes.status).toBe(200);
+      expect(lRes.status).toBe(200);
+      testHostDid = hRes.data.user.did;
+      hostToken = hRes.data.sessionToken;
+      testListenerDid = lRes.data.user.did;
+      listenerToken = lRes.data.sessionToken;
+    });
 
     it('should list active spaces including genesis mesh stage', async () => {
       const res = await makeRequest('/api/spaces/active');
@@ -138,8 +154,15 @@ describe('🚀 Sovereign Enterprise Launch & Production Gaps Verification', () =
     });
 
     it('should create a new decentralized audio space', async () => {
+      const unauth = await makeRequest('/api/spaces/create', {
+        method: 'POST',
+        body: { topic: 'Unauthorized Space' },
+      });
+      expect(unauth.status).toBe(401);
+
       const res = await makeRequest('/api/spaces/create', {
         method: 'POST',
+        headers: { Authorization: `Bearer ${hostToken}` },
         body: {
           topic: '🛰️ Global P2P Mesh Swarm & Spatial Audio Lab',
           hostDid: testHostDid,
@@ -161,6 +184,7 @@ describe('🚀 Sovereign Enterprise Launch & Production Gaps Verification', () =
     it('should allow peers to join the space as listeners', async () => {
       const res = await makeRequest('/api/spaces/join', {
         method: 'POST',
+        headers: { Authorization: `Bearer ${listenerToken}` },
         body: {
           spaceId: createdSpaceId,
           did: testListenerDid,
@@ -179,6 +203,7 @@ describe('🚀 Sovereign Enterprise Launch & Production Gaps Verification', () =
     it('should allow listeners to raise hands to request speaking', async () => {
       const res = await makeRequest('/api/spaces/hand-raise', {
         method: 'POST',
+        headers: { Authorization: `Bearer ${listenerToken}` },
         body: {
           spaceId: createdSpaceId,
           did: testListenerDid,
@@ -197,6 +222,7 @@ describe('🚀 Sovereign Enterprise Launch & Production Gaps Verification', () =
     it('should allow the host to grant speaker permission and promote listener', async () => {
       const res = await makeRequest('/api/spaces/speak-grant', {
         method: 'POST',
+        headers: { Authorization: `Bearer ${hostToken}` },
         body: {
           spaceId: createdSpaceId,
           hostDid: testHostDid,
@@ -216,6 +242,7 @@ describe('🚀 Sovereign Enterprise Launch & Production Gaps Verification', () =
     it('should multiplex real-time peer emoji reactions across the stage', async () => {
       const res = await makeRequest('/api/spaces/reaction', {
         method: 'POST',
+        headers: { Authorization: `Bearer ${listenerToken}` },
         body: {
           spaceId: createdSpaceId,
           did: testListenerDid,
@@ -232,6 +259,7 @@ describe('🚀 Sovereign Enterprise Launch & Production Gaps Verification', () =
     it('should allow host to conclude and end the audio space', async () => {
       const res = await makeRequest('/api/spaces/end', {
         method: 'POST',
+        headers: { Authorization: `Bearer ${hostToken}` },
         body: {
           spaceId: createdSpaceId,
           hostDid: testHostDid,
@@ -255,9 +283,17 @@ describe('🚀 Sovereign Enterprise Launch & Production Gaps Verification', () =
     });
 
     it('should register web push subscription with user DID', async () => {
-      const testPushDid = 'did:sovra:push_user_' + Date.now();
+      const reg = await makeRequest('/api/user/register', {
+        method: 'POST',
+        body: { handle: `@push_user_${Date.now()}`, displayName: 'Push User' },
+      });
+      expect(reg.status).toBe(200);
+      const testPushDid = reg.data.user.did;
+      const pushToken = reg.data.sessionToken;
+
       const res = await makeRequest('/api/push/subscribe', {
         method: 'POST',
+        headers: { Authorization: `Bearer ${pushToken}` },
         body: {
           did: testPushDid,
           subscription: {
@@ -278,10 +314,20 @@ describe('🚀 Sovereign Enterprise Launch & Production Gaps Verification', () =
     });
 
     it('should trigger micropayment tip and dispatch blind push wakeup', async () => {
+      const tipperReg = await makeRequest('/api/user/register', {
+        method: 'POST',
+        body: { handle: `@spaces_tipper_${Date.now()}`, displayName: 'Spaces Tipper' },
+      });
+      expect(tipperReg.status).toBe(200);
+      const tipperToken = tipperReg.data.sessionToken;
+      sovraDb.getSqliteEngine()?.getRawDb()?.prepare('UPDATE users SET balance_sov = 100.0 WHERE did = ?').run(tipperReg.data.user.did);
+
       const creatorDid = 'did:sovra:carol_audio_engineer';
       const res = await makeRequest('/api/creator/tip', {
         method: 'POST',
+        headers: { Authorization: `Bearer ${tipperToken}` },
         body: {
+          fromDid: tipperReg.data.user.did,
           creatorDid,
           targetType: 'post',
           targetId: 'feed-1',
@@ -324,15 +370,14 @@ describe('🚀 Sovereign Enterprise Launch & Production Gaps Verification', () =
   describe('Phase 5: High-Concurrency Chaos Stress Benchmark', () => {
     it('should withstand 50 concurrent wallet tips without database locking (SQLITE_BUSY)', async () => {
       const creatorDid = 'did:sovra:carol_audio_engineer';
-      const senderDid = 'did:sovra:stress_sender_' + Date.now();
-      
-      // Ensure sender is registered with ample balance
-      sovraDb.registerUser({
-        did: senderDid,
-        handle: '@stress_sender_' + Date.now(),
-        displayName: 'Stress Sender',
-        balanceSov: 5000,
+      const reg = await makeRequest('/api/user/register', {
+        method: 'POST',
+        body: { handle: '@stress_sender_' + Date.now(), displayName: 'Stress Sender' },
       });
+      expect(reg.status).toBe(200);
+      const senderDid = reg.data.user.did;
+      const senderToken = reg.data.sessionToken;
+      sovraDb.getSqliteEngine()?.getRawDb()?.prepare('UPDATE users SET balance_sov = 5000.0 WHERE did = ?').run(senderDid);
 
       const tipPromises: Promise<any>[] = [];
 
@@ -340,6 +385,7 @@ describe('🚀 Sovereign Enterprise Launch & Production Gaps Verification', () =
         tipPromises.push(
           makeRequest('/api/creator/tip', {
             method: 'POST',
+            headers: { Authorization: `Bearer ${senderToken}` },
             body: {
               fromDid: senderDid,
               creatorDid,

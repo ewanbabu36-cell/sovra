@@ -1,0 +1,165 @@
+{
+  "generatedAt": "2026-12-17T09:01:15.788Z",
+  "environment": "ephemeral-dev-server-sqlite-wal",
+  "summary": {
+    "total": 6,
+    "passed": 6,
+    "failed": 0
+  },
+  "results": [
+    {
+      "id": "FIN-01",
+      "name": "15-Way Concurrent Double-Spend Race, Escrow Conservation & Strict L1 Rollback",
+      "status": "PASS",
+      "durationMs": 242,
+      "evidence": {
+        "faucetGrantSov": 50,
+        "concurrentAttempts": 15,
+        "attemptAmountSov": 25,
+        "succeededCount": 2,
+        "rejectedCount": 13,
+        "aliceAfterSov": 0,
+        "bobCommittedSov": 0,
+        "escrowPendingReconciliationSov": 50,
+        "totalConservedSov": 50,
+        "strictL1OfflineStatus": 503,
+        "strictL1RollbackRestoredSov": 25
+      }
+    },
+    {
+      "id": "FIN-02",
+      "name": "Idempotency Exact Replay & Conflicting Payload Rejection (409)",
+      "status": "PASS",
+      "durationMs": 136,
+      "evidence": {
+        "firstStatus": 200,
+        "replayStatus": 200,
+        "replayFlag": true,
+        "conflictStatus": 409,
+        "intentState": "RECONCILIATION_REQUIRED",
+        "escrowReservedSov": 10,
+        "balancesAfter": {
+          "sender": 40,
+          "recv1": 0,
+          "recv2": 0
+        }
+      }
+    },
+    {
+      "id": "FIN-03",
+      "name": "Negative/Zero/Self-Transfer & Insufficient-Balance Zero-Delta Guard",
+      "status": "PASS",
+      "durationMs": 94,
+      "evidence": {
+        "negativeStatus": 400,
+        "zeroStatus": 400,
+        "selfTransferStatus": 400,
+        "overdraftStatus": 400,
+        "u1AfterSov": 30,
+        "u2AfterSov": 0
+      }
+    },
+    {
+      "id": "FIN-04",
+      "name": "Spot Orderbook Partial Match, Lock Release & Idempotency Conflict",
+      "status": "PASS",
+      "durationMs": 152,
+      "evidence": {
+        "orderConflictStatus": 409,
+        "partialFillCount": 1,
+        "cancelStatus": 200,
+        "sellerWallet": {
+          "userDid": "did:sovra:user_40f8e1a1339f0da1",
+          "availableUsov": "16000000",
+          "lockedUsov": "0",
+          "pendingUsov": "0",
+          "totalUsov": "16000000",
+          "availableFiatScaled": "503956000",
+          "lockedFiatScaled": "0",
+          "totalFiatScaled": "503956000",
+          "displayAvailableSovra": "16.0 SOV",
+          "displayLockedSovra": "0.0 SOV",
+          "displayTotalSovra": "16.0 SOV",
+          "displayAvailableFiat": "₹50,395.60",
+          "displayLockedFiat": "₹0.00",
+          "displayTotalFiat": "₹50,395.60",
+          "kycTier": 1,
+          "kycStatus": "SANDBOX_APPROVED",
+          "isInvariantValid": true
+        },
+        "buyerWallet": {
+          "userDid": "did:sovra:user_83cfbfa2b546871f",
+          "availableUsov": "4000000",
+          "lockedUsov": "0",
+          "pendingUsov": "0",
+          "totalUsov": "4000000",
+          "availableFiatScaled": "545992000",
+          "lockedFiatScaled": "0",
+          "totalFiatScaled": "545992000",
+          "displayAvailableSovra": "4.0 SOV",
+          "displayLockedSovra": "0.0 SOV",
+          "displayTotalSovra": "4.0 SOV",
+          "displayAvailableFiat": "₹54,599.20",
+          "displayLockedFiat": "₹0.00",
+          "displayTotalFiat": "₹54,599.20",
+          "kycTier": 1,
+          "kycStatus": "SANDBOX_APPROVED",
+          "isInvariantValid": true
+        },
+        "conservedTotalUsov": "20000000"
+      }
+    },
+    {
+      "id": "FIN-05",
+      "name": "AuthZ/IDOR Isolation, Unauth Mint/Mature Block & Live Fiat Fail-Closed",
+      "status": "PASS",
+      "durationMs": 102,
+      "evidence": {
+        "unauthTransferStatus": 401,
+        "idorTransferStatus": 403,
+        "idorBalanceStatus": 403,
+        "unauthMatureStatus": 401,
+        "liveOrderFailClosed": {
+          "status": 403,
+          "code": "ERR_FIAT_GATEWAY_DISABLED"
+        }
+      }
+    },
+    {
+      "id": "FIN-06",
+      "name": "Direct SQLite Double-Entry Ledger & Supply Invariant Verification",
+      "status": "PASS",
+      "durationMs": 8,
+      "evidence": {
+        "negativeBalanceUsers": 0,
+        "totalSqlUserBalancesSov": 140,
+        "totalPendingEscrowSov": 60,
+        "totalAccountedSov": 200,
+        "totalFaucetMintSov": 200,
+        "conservationDeltaSov": 0,
+        "settlementIntentStates": [
+          {
+            "state": "FAILED",
+            "cnt": 1
+          },
+          {
+            "state": "RECONCILIATION_REQUIRED",
+            "cnt": 3
+          }
+        ],
+        "failedIntentsInLedger": 0,
+        "tradingOrdersSummary": [
+          {
+            "status": "cancelled",
+            "cnt": 1
+          },
+          {
+            "status": "filled",
+            "cnt": 1
+          }
+        ],
+        "executedSpotTrades": 1
+      }
+    }
+  ]
+}

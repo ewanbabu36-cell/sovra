@@ -357,6 +357,7 @@ describe('SOVRA UNBEATABLE ARCHITECTURE & ZERO-FRICTION UX HARNESS', () => {
           amountSov: 30,
           payoutTarget: 'UPI',
           targetAddress: 'bob@upi',
+          idempotencyKey: globalThis.crypto.randomUUID(),
         }),
         ok: true,
       }),

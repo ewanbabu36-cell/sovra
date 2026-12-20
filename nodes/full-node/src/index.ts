@@ -5,10 +5,10 @@
 
 import path from 'node:path';
 import { Result, ok, err } from '@sovra/shared';
-import { SovraIdentityKey, SovraDeviceKey } from '@sovra/identity';
-import { SovraP2PNode } from '@sovra/p2p';
+import { SovraIdentityKey, SovraDeviceKey, isValidEd25519DidKey, decodeEd25519DidKey } from '@sovra/identity';
+import { SovraP2PNode, EventValidationPipeline } from '@sovra/p2p';
 import { MemoryBlockstore, DiskBlockstore, TieredBlockstore } from '@sovra/storage';
-import { SignedOperation } from '@sovra/protocol';
+import { SignedOperation, validateSignedOperation } from '@sovra/protocol';
 
 export interface FullNodeConfig {
   readonly listenAddresses: readonly string[];
@@ -25,6 +25,7 @@ export class FullNodeDaemon {
   public blockstore?: TieredBlockstore | undefined;
   private _isRunning = false;
   private readonly operationHandlers = new Set<(op: SignedOperation<unknown>) => void>();
+  private readonly seenOpEventIds = new Set<string>();
 
   constructor(private readonly config: FullNodeConfig) {}
 
@@ -74,12 +75,56 @@ export class FullNodeDaemon {
         return err(startRes.error);
       }
 
-      // 4. Join GossipSub Swarm Topics
-      await this.p2pNode.pubsub.subscribe('/sovra/v1/feed', () => {});
+      // 4. Join GossipSub Swarm Topics (Fail-Closed Cryptographic Validation Before Dispatch)
+      await this.p2pNode.pubsub.subscribe('/sovra/v1/feed', (message) => {
+        EventValidationPipeline.validate(message.data, {
+          topic: '/sovra/v1/feed',
+          seenEventIds: this.seenOpEventIds,
+        });
+      });
       await this.p2pNode.pubsub.subscribe('/sovra/v1/ops', (message) => {
         try {
-          const rawJson = new TextDecoder().decode(message.data);
-          const op = JSON.parse(rawJson) as SignedOperation<unknown>;
+          if (message.data.length > 1024 * 1024) return;
+          const rawJson = new TextDecoder('utf-8', { fatal: true }).decode(message.data);
+          const parsed = JSON.parse(rawJson) as Record<string, any>;
+          if (!parsed || typeof parsed !== 'object') return;
+
+          // Case A: Signed SovraEvent envelope validated by 10-step P2P pipeline
+          if (typeof parsed['sig'] === 'string' && typeof parsed['pubkey'] === 'string') {
+            const evRes = EventValidationPipeline.validate(message.data, {
+              topic: '/sovra/v1/ops',
+              seenEventIds: this.seenOpEventIds,
+            });
+            if (!evRes.isValid) return;
+            const inner = typeof parsed['content'] === 'string'
+              ? JSON.parse(parsed['content'])
+              : parsed['content'];
+            if (!inner || typeof inner !== 'object') return;
+            for (const handler of this.operationHandlers) {
+              handler(inner as SignedOperation<unknown>);
+            }
+            return;
+          }
+
+          // Case B: SignedOperation verified strictly via issuer Ed25519 did:key
+          const op = parsed as SignedOperation<unknown>;
+          if (
+            typeof op.eventId !== 'string' ||
+            typeof op.issuerDid !== 'string' ||
+            typeof op.signature !== 'string' ||
+            !isValidEd25519DidKey(op.issuerDid)
+          ) {
+            return;
+          }
+          if (this.seenOpEventIds.has(op.eventId)) return;
+          const pubBytes = decodeEd25519DidKey(op.issuerDid);
+          const check = validateSignedOperation(op, pubBytes);
+          if (!check.valid) return;
+          if (this.seenOpEventIds.size > 50_000) {
+            this.seenOpEventIds.clear();
+          }
+          this.seenOpEventIds.add(op.eventId);
+
           for (const handler of this.operationHandlers) {
             handler(op);
           }

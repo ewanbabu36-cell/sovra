@@ -16,7 +16,7 @@
 import http from 'node:http';
 import { sovraDb } from '../database-engine.ts';
 import type { AuthenticatedPrincipal } from '../../packages/identity/dist/index.js';
-import { resolveAllowedOrigin, DEFAULT_SECURITY_POLICY } from '../../packages/shared/dist/index.js';
+import { sendSecureJson } from './route-security.ts';
 
 export interface MarketplaceRouteContext {
   req: http.IncomingMessage;
@@ -28,22 +28,7 @@ export interface MarketplaceRouteContext {
 }
 
 function sendJson(res: http.ServerResponse, statusCode: number, data: Record<string, any>, req?: http.IncomingMessage): void {
-  const payload = JSON.stringify(data);
-  const headers: Record<string, string | number> = {
-    'Content-Type': 'application/json',
-    'Content-Length': Buffer.byteLength(payload),
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Sovra-Benchmark',
-  };
-  const origin = req?.headers?.origin;
-  const allowedOrigin = resolveAllowedOrigin(origin, DEFAULT_SECURITY_POLICY);
-  if (allowedOrigin && allowedOrigin !== '*') {
-    headers['Access-Control-Allow-Origin'] = allowedOrigin;
-    headers['Access-Control-Allow-Credentials'] = 'true';
-    headers['Vary'] = 'Origin';
-  }
-  res.writeHead(statusCode, headers);
-  res.end(payload);
+  sendSecureJson(res, statusCode, data, req, { 'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Sovra-Benchmark' });
 }
 
 export async function handleMarketplaceRoutes(ctx: MarketplaceRouteContext): Promise<boolean> {

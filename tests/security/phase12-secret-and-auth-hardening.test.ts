@@ -453,9 +453,15 @@ describe('SOVRA Phase 12: Secret Hardening & Bearer Replay Elimination', () => {
 
       await s2.stop();
       s2.sharedStore.close();
-      if (fs.existsSync(restartDbPath)) fs.unlinkSync(restartDbPath);
-      if (fs.existsSync(`${restartDbPath}-wal`)) fs.unlinkSync(`${restartDbPath}-wal`);
-      if (fs.existsSync(`${restartDbPath}-shm`)) fs.unlinkSync(`${restartDbPath}-shm`);
+      for (const f of [restartDbPath, `${restartDbPath}-wal`, `${restartDbPath}-shm`]) {
+        if (fs.existsSync(f)) {
+          try {
+            fs.rmSync(f, { force: true, maxRetries: 10, retryDelay: 50 });
+          } catch {
+            // Best-effort temp cleanup on Windows file handles
+          }
+        }
+      }
     });
   });
 });

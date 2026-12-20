@@ -33,13 +33,38 @@ describe('Universal App Links & Blind Push Notification Gateway', () => {
     expect(data.applinks.details[0].paths).toContain('/feed/*');
   });
 
-  it('registers a mobile device in the Blind Push Relay Gateway and queries status', async () => {
-    const registerRes = await fetch(`${BASE_URL}/api/push/register`, {
+  it('registers a mobile device in the Blind Push Relay Gateway with auth and rejects unauthenticated requests', async () => {
+    const unauthRes = await fetch(`${BASE_URL}/api/push/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        deviceId: `test_device_${Date.now()}`,
+        deviceId: `test_unauth_${Date.now()}`,
         deviceDid: 'did:sovra:e2e_user',
+        platform: 'android',
+        pushToken: 'fcm_test_token_sample_123',
+        blindChannelId: 'blind_channel_topic_abc',
+      }),
+    });
+    expect(unauthRes.status).toBe(401);
+
+    const regUserRes = await fetch(`${BASE_URL}/api/user/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ handle: `@push_e2e_${Date.now()}`, name: 'Push E2E User' }),
+    });
+    const regUserData = await regUserRes.json();
+    const token = regUserData.sessionToken;
+    const userDid = regUserData.user.did;
+
+    const registerRes = await fetch(`${BASE_URL}/api/push/register`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        deviceId: `test_device_${Date.now()}`,
+        deviceDid: userDid,
         platform: 'android',
         pushToken: 'fcm_test_token_sample_123',
         blindChannelId: 'blind_channel_topic_abc',
@@ -58,18 +83,62 @@ describe('Universal App Links & Blind Push Notification Gateway', () => {
     expect(statData.activeDevices).toBeGreaterThanOrEqual(1);
   });
 
-  it('dispatches an opaque silent push signal to a registered blind channel', async () => {
-    const dispatchRes = await fetch(`${BASE_URL}/api/push/dispatch`, {
+  it('dispatches an opaque silent push signal to a registered blind channel with authentication', async () => {
+    const unauthDispatch = await fetch(`${BASE_URL}/api/push/dispatch`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ blindChannelId: 'blind_channel_topic_abc', priority: 'high' }),
+    });
+    expect(unauthDispatch.status).toBe(401);
+
+    const regUserRes = await fetch(`${BASE_URL}/api/user/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ handle: `@push_disp_${Date.now()}`, name: 'Push Dispatch User' }),
+    });
+    const { sessionToken, user } = await regUserRes.json();
+
+    await fetch(`${BASE_URL}/api/push/register`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${sessionToken}`,
+      },
       body: JSON.stringify({
+        deviceId: `test_disp_dev_${Date.now()}`,
+        deviceDid: user.did,
+        platform: 'android',
+        pushToken: 'https://fcm.googleapis.com/fcm/send/test_token_dispatch_123',
         blindChannelId: 'blind_channel_topic_abc',
-        priority: 'high',
       }),
     });
-    expect(dispatchRes.status).toBe(200);
-    const dispatchData = await dispatchRes.json();
-    expect(dispatchData.ok).toBe(true);
-    expect(dispatchData.dispatchedCount).toBeGreaterThanOrEqual(1);
+
+    // Open real zero-cloud SSE blind wakeup stream before dispatching
+    const sseAbort = new AbortController();
+    const sseRes = await fetch(`${BASE_URL}/api/push/stream?blindChannelId=blind_channel_topic_abc`, {
+      headers: { Authorization: `Bearer ${sessionToken}` },
+      signal: sseAbort.signal,
+    });
+    expect(sseRes.status).toBe(200);
+
+    try {
+      const dispatchRes = await fetch(`${BASE_URL}/api/push/dispatch`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({
+          blindChannelId: 'blind_channel_topic_abc',
+          priority: 'high',
+        }),
+      });
+      expect(dispatchRes.status).toBe(200);
+      const dispatchData = await dispatchRes.json();
+      expect(dispatchData.ok).toBe(true);
+      expect(dispatchData.dispatchedCount).toBeGreaterThanOrEqual(1);
+    } finally {
+      sseAbort.abort();
+    }
   });
 });

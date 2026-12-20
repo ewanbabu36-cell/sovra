@@ -1,6 +1,9 @@
 package p2p
 
 import (
+	"context"
+	"crypto/ed25519"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -89,6 +92,22 @@ func (sw *Switch) Start() error {
 	l, err := net.Listen("tcp", listenAddr)
 	if err != nil {
 		return fmt.Errorf("failed to listen on P2P address %s: %w", listenAddr, err)
+	}
+	if isTLSEnabledForSwitch(sw.cfg) {
+		if len(sw.cfg.NodePrivKey) != ed25519.PrivateKeySize {
+			_ = l.Close()
+			if sw.cfg.RequireTLS || isStrictTLSEnv() {
+				return fmt.Errorf("P2P TLS enabled/required without valid Ed25519 NodePrivKey")
+			}
+			// Fallback listener only in non-strict environments lacking NodePrivKey
+		} else {
+			srvTLS, err := BuildServerTLSConfig(sw.cfg.NodePrivKey)
+			if err != nil {
+				_ = l.Close()
+				return fmt.Errorf("failed to build P2P TLS config: %w", err)
+			}
+			l = tls.NewListener(l, srvTLS)
+		}
 	}
 	sw.listener = l
 	sw.running = true
@@ -219,9 +238,26 @@ func (sw *Switch) DialPeer(addr *PeerAddress) {
 	sw.mu.RUnlock()
 
 	dialTarget := addr.DialAddr()
-	conn, err := net.DialTimeout("tcp", dialTarget, 3*time.Second)
+	rawConn, err := net.DialTimeout("tcp", dialTarget, 3*time.Second)
 	if err != nil {
 		return
+	}
+	var conn net.Conn = rawConn
+	if isTLSEnabledForSwitch(sw.cfg) && len(sw.cfg.NodePrivKey) == ed25519.PrivateKeySize {
+		cliTLS, err := BuildClientTLSConfig(sw.cfg.NodePrivKey, addr.ID)
+		if err != nil {
+			_ = rawConn.Close()
+			return
+		}
+		tlsConn := tls.Client(rawConn, cliTLS)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		err = tlsConn.HandshakeContext(ctx)
+		cancel()
+		if err != nil {
+			_ = rawConn.Close()
+			return
+		}
+		conn = tlsConn
 	}
 
 	p := newPeer(conn, true, sw.handleMessage, sw.onPeerDisconnect)
@@ -279,22 +315,48 @@ func (sw *Switch) BroadcastPEXRequest() {
 	}
 }
 
+func isValidHexNodeID(id string) bool {
+	if len(id) != 40 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
 func (sw *Switch) handleMessage(p *Peer, env Envelope, rawPayload json.RawMessage) {
+	if env.Type != MsgTypeHandshake && env.Type != MsgTypeHandshakeAck && p.ID() == "" {
+		// Reject pre-handshake protocol messages
+		p.Close()
+		return
+	}
+
 	switch env.Type {
 	case MsgTypeHandshake:
 		var hs HandshakePayload
 		if err := json.Unmarshal(rawPayload, &hs); err != nil {
-			return
-		}
-
-		if hs.ChainID != sw.chainID {
 			p.Close()
 			return
 		}
 
-		if hs.NodeID == sw.nodeID {
+		if hs.ChainID != sw.chainID || !isValidHexNodeID(hs.NodeID) || hs.NodeID == sw.nodeID {
 			p.Close()
 			return
+		}
+
+		if sw.cfg.MaxPeers > 0 {
+			sw.mu.RLock()
+			peerCount := len(sw.peers)
+			_, alreadyTracked := sw.peers[hs.NodeID]
+			sw.mu.RUnlock()
+			if !alreadyTracked && peerCount >= sw.cfg.MaxPeers {
+				p.Close()
+				return
+			}
 		}
 
 		p.SetInfo(PeerInfo{
@@ -342,6 +404,11 @@ func (sw *Switch) handleMessage(p *Peer, env Envelope, rawPayload json.RawMessag
 	case MsgTypeHandshakeAck:
 		var hs HandshakePayload
 		if err := json.Unmarshal(rawPayload, &hs); err != nil {
+			p.Close()
+			return
+		}
+		if hs.ChainID != sw.chainID || !isValidHexNodeID(hs.NodeID) || hs.NodeID == sw.nodeID {
+			p.Close()
 			return
 		}
 

@@ -15,17 +15,30 @@ volumes:
   sovra-val1-data:
 
 services:
-  # 1. Primary ACID Persistence: Clustered / Persistent PostgreSQL 16
+  # 1. Primary ACID Persistence: Clustered / Persistent PostgreSQL 16 (TLS Enforced)
   postgres:
     image: postgres:16-alpine
     container_name: sovra-postgres
     restart: unless-stopped
+    command:
+      - "postgres"
+      - "-c"
+      - "ssl=on"
+      - "-c"
+      - "ssl_cert_file=/etc/sovra-certs/server.crt"
+      - "-c"
+      - "ssl_key_file=/etc/sovra-certs/server.key"
+      - "-c"
+      - "ssl_ca_file=/etc/sovra-certs/ca.crt"
+      - "-c"
+      - "ssl_min_protocol_version=TLSv1.2"
     environment:
       - POSTGRES_USER=sovra
       - POSTGRES_DB=sovra
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD before starting decoupled stack}
     volumes:
       - sovra-pg-data:/var/lib/postgresql/data
+      - ./certs:/etc/sovra-certs:ro
     networks:
       - sovra-mesh
     healthcheck:
@@ -34,18 +47,36 @@ services:
       timeout: 5s
       retries: 10
 
-  # 2. Cluster Nonce Replay, Distributed Rate Limiting & Cache Pub/Sub
+  # 2. Cluster Nonce Replay, Distributed Rate Limiting & Cache Pub/Sub (TLS Enforced)
   redis:
     image: redis:7-alpine
     container_name: sovra-redis
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD before starting decoupled stack}"]
+    command:
+      - "redis-server"
+      - "--port"
+      - "0"
+      - "--tls-port"
+      - "6379"
+      - "--tls-cert-file"
+      - "/etc/sovra-certs/server.crt"
+      - "--tls-key-file"
+      - "/etc/sovra-certs/server.key"
+      - "--tls-ca-cert-file"
+      - "/etc/sovra-certs/ca.crt"
+      - "--tls-auth-clients"
+      - "no"
+      - "--appendonly"
+      - "yes"
+      - "--requirepass"
+      - "${REDIS_PASSWORD:?Set REDIS_PASSWORD before starting decoupled stack}"
     volumes:
       - sovra-redis-data:/data
+      - ./certs:/etc/sovra-certs:ro
     networks:
       - sovra-mesh
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -a \"${REDIS_PASSWORD:?Set REDIS_PASSWORD}\" ping | grep -q PONG"]
+      test: ["CMD-SHELL", "redis-cli --tls --cacert /etc/sovra-certs/ca.crt -a \"${REDIS_PASSWORD:?Set REDIS_PASSWORD}\" ping | grep -q PONG"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -58,15 +89,19 @@ services:
     container_name: sovra-validator-0
     ports:
       - "26656:26656"
-      - "26657:26657"
-      - "26660:26660"
+      - "127.0.0.1:26657:26657"
+      - "127.0.0.1:26660:26660"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     environment:
       - NODE_MONIKER=validator-0
       - CHAIN_ID=sovra-mainnet-1
       - VALIDATOR_INDEX=0
       - SOVRA_KMS_SIGNER_ADDR=${SOVRA_KMS_SIGNER_ADDR:-}
     volumes:
-      - sovra-val0-data:/root/.sovrad
+      - sovra-val0-data:/var/lib/sovra
     networks:
       - sovra-mesh
     healthcheck:
@@ -82,14 +117,20 @@ services:
       dockerfile: docker/Dockerfile.api
     restart: unless-stopped
     ports:
-      - "3001:3001"
+      - "127.0.0.1:3001:3001"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     environment:
       - PORT=3001
       - HOST=0.0.0.0
       - NODE_ENV=production
       - SOVRA_L1_RPC_URLS=http://validator-0:26657
-      - DATABASE_URL=postgresql://sovra:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/sovra
-      - REDIS_URL=redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@redis:6379
+      - DATABASE_URL=postgresql://sovra:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/sovra?sslmode=require
+      - REDIS_URL=rediss://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@redis:6379
+      - REDIS_TLS=true
+      - SOVRA_PG_SSL=true
       - SOVRA_INTERNAL_SERVICE_SECRET=${SOVRA_INTERNAL_SERVICE_SECRET:?Set SOVRA_INTERNAL_SERVICE_SECRET}
       - ADMIN_SECRET_KEY=${ADMIN_SECRET_KEY:?Set ADMIN_SECRET_KEY}
       - FIAT_PAYOUT_PROVIDER_ENABLED=${FIAT_PAYOUT_PROVIDER_ENABLED:-false}
@@ -124,7 +165,8 @@ services:
       - PORT=3021
       - HOST=0.0.0.0
       - SOVRA_INTERNAL_SERVICE_SECRET=${SOVRA_INTERNAL_SERVICE_SECRET:?Set SOVRA_INTERNAL_SERVICE_SECRET}
-      - REDIS_URL=redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@redis:6379
+      - REDIS_URL=rediss://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@redis:6379
+      - REDIS_TLS=true
     depends_on:
       redis:
         condition: service_healthy
@@ -148,8 +190,10 @@ services:
       - PORT=3022
       - HOST=0.0.0.0
       - SOVRA_INTERNAL_SERVICE_SECRET=${SOVRA_INTERNAL_SERVICE_SECRET:?Set SOVRA_INTERNAL_SERVICE_SECRET}
-      - DATABASE_URL=postgresql://sovra:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/sovra
-      - REDIS_URL=redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@redis:6379
+      - DATABASE_URL=postgresql://sovra:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/sovra?sslmode=require
+      - SOVRA_PG_SSL=true
+      - REDIS_URL=rediss://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@redis:6379
+      - REDIS_TLS=true
     depends_on:
       postgres:
         condition: service_healthy
@@ -175,6 +219,8 @@ services:
       - PORT=3023
       - HOST=0.0.0.0
       - SOVRA_INTERNAL_SERVICE_SECRET=${SOVRA_INTERNAL_SERVICE_SECRET:?Set SOVRA_INTERNAL_SERVICE_SECRET}
+      - REDIS_URL=rediss://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@redis:6379
+      - REDIS_TLS=true
     networks:
       - sovra-mesh
     healthcheck:
@@ -209,8 +255,10 @@ services:
       - NODE_ENV=production
       - PORT=3010
       - SOVRA_INTERNAL_SERVICE_SECRET=${SOVRA_INTERNAL_SERVICE_SECRET:?Set SOVRA_INTERNAL_SERVICE_SECRET}
-      - DATABASE_URL=postgresql://sovra:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/sovra
-      - REDIS_URL=redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@redis:6379
+      - DATABASE_URL=postgresql://sovra:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/sovra?sslmode=require
+      - SOVRA_PG_SSL=true
+      - REDIS_URL=rediss://:${REDIS_PASSWORD:?Set REDIS_PASSWORD}@redis:6379
+      - REDIS_TLS=true
     depends_on:
       postgres:
         condition: service_healthy

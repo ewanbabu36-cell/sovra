@@ -14,7 +14,6 @@ import { sovereignAdminSecurity } from '../../scripts/admin-security.ts';
 import { sovraDb } from '../../scripts/database-engine.ts';
 
 const BASE_URL = process.env.SOVRA_BASE_URL || 'http://localhost:3001';
-const L1_RPC = process.env.SOVRA_L1_RPC || 'http://127.0.0.1:26657';
 
 describe('SOVRA Phase 5: P0 Financial Integrity & E2EE Verification Gate', () => {
 
@@ -77,31 +76,10 @@ describe('SOVRA Phase 5: P0 Financial Integrity & E2EE Verification Gate', () =>
   });
 
   // =========================================================================
-  // WORKSTREAM 2: GAP-P0-01 — AUTHORITATIVE LAYER-1 INTEGRATION & DUAL-LEDGER SYNC
+  // WORKSTREAM 2: GAP-P0-01 — AUTHORITATIVE LEDGER & FAIL-CLOSED TRANSFER AUTH
+  // (External live L1 RPC cluster probes run via tests/integration/p0-phase5-live-l1-cluster.test.ts in `pnpm run test:infra`)
   // =========================================================================
   describe('GAP-P0-01: Authoritative Layer-1 Integration & Dual-Ledger Sync', () => {
-    it('verifies that CometBFT Layer-1 consensus RPC is online and tracking total supply', async () => {
-      const statusRes = await fetch(`${L1_RPC}/status`);
-      expect(statusRes.status).toBe(200);
-      const statusData = await statusRes.json();
-
-      expect(statusData.chain_id).toBe('sovra-testnet-0');
-      expect(statusData.height).toBeGreaterThan(0);
-      expect(statusData.supply_correct).toBe(true);
-      expect(BigInt(statusData.total_supply)).toBeLessThanOrEqual(100_000_000_000_000n);
-    });
-
-    it('queries authoritative L1 balance via /query/balance in micro-denominations (usov)', async () => {
-      const valAddress = 'sovra12a806ca82d506a025d580d40600abc77a69e10e7';
-      const balRes = await fetch(`${L1_RPC}/query/balance?address=${encodeURIComponent(valAddress)}`);
-      expect(balRes.status).toBe(200);
-      const balData = await balRes.json();
-
-      expect(balData.address).toBe(valAddress);
-      expect(balData.denom).toBe('usov');
-      expect(BigInt(balData.balance)).toBeGreaterThan(0n);
-    });
-
     it('rejects unauthenticated transfer requests without principal with HTTP 401', async () => {
       const res = await fetch(`${BASE_URL}/api/wallet/transfer`, {
         method: 'POST',
@@ -155,6 +133,9 @@ describe('SOVRA Phase 5: P0 Financial Integrity & E2EE Verification Gate', () =>
 
       aliceChat = new DoubleRatchetChatEngine(aliceDid);
       bobChat = new DoubleRatchetChatEngine(bobDid);
+      const sharedSecret = crypto.randomBytes(32);
+      aliceChat.getOrCreateRatchetSession(bobDid, sharedSecret);
+      bobChat.getOrCreateRatchetSession(aliceDid, sharedSecret);
     });
 
     it('encrypts message client-side using Double Ratchet ChaCha20-Poly1305 and dispatches opaque ciphertext', async () => {

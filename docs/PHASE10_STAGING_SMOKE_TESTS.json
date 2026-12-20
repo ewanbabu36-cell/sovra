@@ -1,0 +1,67 @@
+{
+  "generatedAt": "2026-12-17T09:02:00.496Z",
+  "environment": "Local-Staging (4-node sovrad.exe + WSL2 PG16 TLS + Redis7 TLS + SovraDevServer)",
+  "remoteKubernetesDeploy": "BLOCKED (no external K8s/cloud cluster configured on host)",
+  "summary": {
+    "total": 4,
+    "passed": 4,
+    "failed": 0
+  },
+  "checks": [
+    {
+      "id": "STG-01",
+      "name": "4-Node Local-Staging L1 Cluster Boot & Consensus Convergence",
+      "status": "PASS",
+      "durationMs": 2975,
+      "evidence": {
+        "heights": [
+          2,
+          2,
+          2,
+          2
+        ],
+        "rpcEndpoints": [
+          "http://127.0.0.1:26657",
+          "http://127.0.0.1:26667",
+          "http://127.0.0.1:26677",
+          "http://127.0.0.1:26687"
+        ]
+      }
+    },
+    {
+      "id": "STG-02",
+      "name": "Staging Gateway Status, Trading Config & Live 4-Validator Explorer Wiring",
+      "status": "PASS",
+      "durationMs": 1610,
+      "evidence": {
+        "statusHttp": 200,
+        "tradingConfigHttp": 200,
+        "explorerValidatorsCount": 4,
+        "onlineValidatorsCount": 4
+      }
+    },
+    {
+      "id": "STG-03",
+      "name": "End-to-End Registration, Faucet, Transfer & PostgreSQL 16 Persistence",
+      "status": "PASS",
+      "durationMs": 233,
+      "evidence": {
+        "senderDid": "did:sovra:user_d769840cf194a634",
+        "transferState": "RECONCILIATION_REQUIRED",
+        "transferSettledTier": "LOCAL_LEDGER_PENDING_L1",
+        "pgRowCount": 1
+      }
+    },
+    {
+      "id": "STG-04",
+      "name": "Staging Server Restart / Rollback State Continuity & Live-Fiat Guard",
+      "status": "PASS",
+      "durationMs": 1645,
+      "evidence": {
+        "balanceBeforeRestartSov": 25,
+        "balanceAfterRestartSov": 25,
+        "postRestartLiveOrderBlockedCode": "ERR_FIAT_GATEWAY_DISABLED"
+      }
+    }
+  ]
+}

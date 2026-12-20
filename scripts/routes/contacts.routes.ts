@@ -11,6 +11,7 @@
 import http from 'node:http';
 import { sovraDb } from '../database-engine.ts';
 import type { AuthenticatedPrincipal } from '../../packages/identity/dist/index.js';
+import { sendSecureJson } from './route-security.ts';
 
 export interface ContactsRouteContext {
   req: http.IncomingMessage;
@@ -21,16 +22,8 @@ export interface ContactsRouteContext {
   enforceAuth: (req: http.IncomingMessage, res: http.ServerResponse) => AuthenticatedPrincipal | null;
 }
 
-function sendJson(res: http.ServerResponse, statusCode: number, data: Record<string, any>): void {
-  const payload = JSON.stringify(data);
-  res.writeHead(statusCode, {
-    'Content-Type': 'application/json',
-    'Content-Length': Buffer.byteLength(payload),
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Sovra-Test-Fixture',
-  });
-  res.end(payload);
+function sendJson(res: http.ServerResponse, statusCode: number, data: Record<string, any>, req?: http.IncomingMessage): void {
+  sendSecureJson(res, statusCode, data, req);
 }
 
 export async function handleContactsRoutes(ctx: ContactsRouteContext): Promise<boolean> {

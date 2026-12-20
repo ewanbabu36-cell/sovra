@@ -31,6 +31,10 @@ services:
       - sovra-prod-storage:/app/.sovra-storage-prod
     ports:
       - "4001:4001" # P2P Noise_XX TCP Mesh Listen Port
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     networks:
       - sovra-network
     healthcheck:

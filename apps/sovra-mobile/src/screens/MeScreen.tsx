@@ -144,8 +144,8 @@ export function SendTokenModal({
         amount: String(numAmount),
         tokenSymbol,
       });
-      if (res.ok) {
-        setTxReceipt(res.txHash || 'tx_' + Date.now());
+      if (res.ok && res.txHash) {
+        setTxReceipt(res.txHash);
         if (onTransferComplete) onTransferComplete();
       } else {
         throw new Error(res.error || 'Transfer failed');
@@ -2153,8 +2153,8 @@ export function MeScreen(): React.JSX.Element {
         {/* Top Sovereign Node & Wallet Hero Anchor Card */}
         <SovereignHeroAnchorCard
           balance={`${walletBalance} SOV`}
-          peerCount={7}
-          rttMs={12}
+          peerCount={0}
+          rttMs={0}
           onSendSov={() => setIsWalletOpen(true)}
           onScanQr={() => setIsSettingsOpen(true)}
           onGoLive={() => {}}

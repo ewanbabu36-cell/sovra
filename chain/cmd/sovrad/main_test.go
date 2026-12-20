@@ -180,3 +180,59 @@ func TestInitNodeP2PConfig(t *testing.T) {
 		t.Errorf("expected ListenAddr %s, got %s", laddr, cfg.P2P.ListenAddr)
 	}
 }
+
+func TestMainnetGenesisAndBoundedGas(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "sovra-init-gas-*")
+	if err != nil {
+		t.Fatalf("failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	initNode("gas-bound-node", NodeFlags{
+		Home:              tempDir,
+		ChainID:           "sovra-mainnet-test",
+		Passphrase:        "secret1234",
+		InsecurePlaintext: false,
+	}, 26657, 26656)
+
+	initGenBz, err := os.ReadFile(filepath.Join(tempDir, "genesis.json"))
+	if err != nil {
+		t.Fatalf("failed to read init genesis: %v", err)
+	}
+	var initGen node.GenesisState
+	if err := json.Unmarshal(initGenBz, &initGen); err != nil {
+		t.Fatalf("failed to parse init genesis: %v", err)
+	}
+	if initGen.ConsensusParams == nil || initGen.ConsensusParams.Block.MaxGas == "-1" || initGen.ConsensusParams.Block.MaxGas == "" {
+		t.Fatalf("expected bounded consensus_params.block.max_gas on initialized genesis, got %+v", initGen.ConsensusParams)
+	}
+
+	// Verify checked-in mainnet genesis has >= 4 validators and bounded max_gas
+	mainnetGenPath := filepath.Join("..", "..", "sovra-mainnet-node", "genesis.json")
+	mgBz, err := os.ReadFile(mainnetGenPath)
+	if err != nil {
+		t.Fatalf("failed to read mainnet genesis: %v", err)
+	}
+	var mg node.GenesisState
+	if err := json.Unmarshal(mgBz, &mg); err != nil {
+		t.Fatalf("failed to parse mainnet genesis: %v", err)
+	}
+	if len(mg.Validators) < 4 {
+		t.Fatalf("mainnet genesis must have >= 4 BFT validators, got %d", len(mg.Validators))
+	}
+	if mg.ConsensusParams == nil || mg.ConsensusParams.Block.MaxGas == "-1" || mg.ConsensusParams.Block.MaxGas == "" {
+		t.Fatalf("mainnet genesis max_gas must be explicitly bounded, got %+v", mg.ConsensusParams)
+	}
+	var totalPower int64
+	seen := make(map[string]bool)
+	for _, v := range mg.Validators {
+		totalPower += v.VotingPower
+		if seen[v.PubKeyHex] {
+			t.Fatalf("duplicate validator pubkey in mainnet genesis: %s", v.PubKeyHex)
+		}
+		seen[v.PubKeyHex] = true
+	}
+	if totalPower != 100 {
+		t.Fatalf("expected mainnet validator voting power sum = 100, got %d", totalPower)
+	}
+}

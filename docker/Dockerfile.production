@@ -8,8 +8,8 @@ FROM node:22-alpine AS builder
 
 WORKDIR /app
 
-# Enable pnpm package manager
-RUN corepack enable && corepack prepare pnpm@latest --activate
+# Enable pnpm package manager (pinned version)
+RUN corepack enable && corepack prepare pnpm@12.8.1 --activate
 
 # Copy dependency manifests
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json tsconfig.base.json ./
@@ -22,7 +22,7 @@ COPY scripts/ ./scripts/
 # Install dependencies and build all workspace packages
 RUN pnpm install --frozen-lockfile
 RUN pnpm -r run build
-RUN node scripts/build-client-bundle.ts
+RUN BUNDLE_SOURCE_MAP=false node scripts/build-client-bundle.ts && find /app -name "*.map" -delete
 
 # STAGE 2: Hardened Minimal Production Runtime
 FROM node:22-alpine AS runner
@@ -33,7 +33,7 @@ WORKDIR /app
 RUN apk add --no-cache curl
 
 # Enable pnpm
-RUN corepack enable && corepack prepare pnpm@latest --activate
+RUN corepack enable && corepack prepare pnpm@12.8.1 --activate
 
 # Set production environment variables
 ENV NODE_ENV=production

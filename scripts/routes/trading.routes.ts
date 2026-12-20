@@ -12,6 +12,7 @@
  */
 
 import http from 'node:http';
+import crypto from 'node:crypto';
 import {
   sovraDb,
   SOVRA_PRECISION_DECIMALS,
@@ -23,6 +24,7 @@ import {
   parseFiatToScaled,
   formatScaledToFiat,
 } from '../database-engine.ts';
+import { isStrictAuthRequired, enforceActorOwnership } from './route-security.ts';
 import type { AuthenticatedPrincipal } from '../../packages/identity/dist/index.js';
 
 export interface TradingRouteContext {
@@ -32,13 +34,15 @@ export interface TradingRouteContext {
   readBoundedBody: (req: http.IncomingMessage, res: http.ServerResponse, maxBytes: number) => Promise<{ body: string; ok: boolean }>;
   resolvePrincipal: (req: http.IncomingMessage) => AuthenticatedPrincipal | null;
   enforceAuth: (req: http.IncomingMessage, res: http.ServerResponse) => AuthenticatedPrincipal | null;
+  checkAdminRbac?: (req: http.IncomingMessage, requiredPermission?: string) => { authorized: boolean; statusCode?: number; error?: string; adminDid?: string };
 }
 
 export async function handleTradingRoutes(ctx: TradingRouteContext): Promise<boolean> {
-  const { req, res, url, readBoundedBody, resolvePrincipal, enforceAuth } = ctx;
+  const { req, res, url, readBoundedBody, resolvePrincipal, enforceAuth, checkAdminRbac } = ctx;
 
   // 1. GET /api/trading/config - Fractional Token Parameters & Regulatory Status
   if (url.pathname === '/api/trading/config' && req.method === 'GET') {
+    const liveFiatEnabled = process.env.FIAT_PAYOUT_PROVIDER_ENABLED === 'true';
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({
       ok: true,
@@ -64,8 +68,8 @@ export async function handleTradingRoutes(ctx: TradingRouteContext): Promise<boo
         tdsWithholdingBps: 100, // 1.00% Indian Section 194S TDS on sale consideration
       },
       compliance: {
-        mode: 'SANDBOX_INTERNAL_LEDGER',
-        realFiatGatewayEnabled: false,
+        mode: liveFiatEnabled ? 'LIVE_FIAT_GATEWAY' : 'SANDBOX_INTERNAL_LEDGER',
+        realFiatGatewayEnabled: liveFiatEnabled,
         fiuIndReportingStatus: 'INTERNAL_SANDBOX_READY',
         kycTiers: [
           { tier: 0, label: 'Unverified Sandbox', maxOrderValueFiat: '₹10,000' },
@@ -84,9 +88,11 @@ export async function handleTradingRoutes(ctx: TradingRouteContext): Promise<boo
 
   // 2. GET /api/trading/wallet - Detailed User Balances & Ledger Snapshot
   if (url.pathname === '/api/trading/wallet' && req.method === 'GET') {
-    const principal = resolvePrincipal(req);
-    const userDid = url.searchParams.get('did') || principal?.did || 'did:sovra:guest_user';
-    const balances = sovraDb.getDetailedUserBalance(userDid);
+    const principal = enforceAuth(req, res);
+    if (!principal) return true;
+    const requestedDid = url.searchParams.get('did') || undefined;
+    if (!enforceActorOwnership(res, principal, requestedDid, req)) return true;
+    const balances = sovraDb.getDetailedUserBalance(principal.did);
 
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({
@@ -135,8 +141,10 @@ export async function handleTradingRoutes(ctx: TradingRouteContext): Promise<boo
 
     try {
       const parsed = JSON.parse(body || '{}');
-      const principal = resolvePrincipal(req);
-      const userDid = parsed.did || principal?.did || 'did:sovra:guest_user';
+      const principal = enforceAuth(req, res);
+      if (!principal) return true;
+      if (!enforceActorOwnership(res, principal, parsed.did, req)) return true;
+      const userDid = principal.did;
       const rawSide = String(parsed.side || 'buy').toLowerCase();
       const side = rawSide === 'sell' ? 'sell' : 'buy';
       const rawType = String(parsed.orderType || 'limit').toLowerCase();
@@ -191,18 +199,9 @@ export async function handleTradingRoutes(ctx: TradingRouteContext): Promise<boo
 
     try {
       const parsed = JSON.parse(body || '{}');
-      const principal = resolvePrincipal(req);
-      if (!principal?.did) {
-        res.writeHead(401, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: 'Authentication required to place trading orders' }));
-        return true;
-      }
-
-      if (parsed.did && parsed.did !== principal.did) {
-        res.writeHead(403, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: 'BOLA Violation: Cannot place orders on behalf of another sovereign DID' }));
-        return true;
-      }
+      const principal = enforceAuth(req, res, parsed);
+      if (!principal) return true;
+      if (!enforceActorOwnership(res, principal, parsed.did, req)) return true;
 
       const userDid = principal.did;
 
@@ -235,8 +234,57 @@ export async function handleTradingRoutes(ctx: TradingRouteContext): Promise<boo
         priceScaled = BigInt(parsed.priceScaled);
       }
 
-      const clientNonce = parsed.clientNonce ? String(parsed.clientNonce) : undefined;
+      const clientNonce = parsed.clientNonce ? String(parsed.clientNonce) : (parsed.idempotencyKey ? String(parsed.idempotencyKey) : undefined);
+      const orderPayloadHash = crypto.createHash('sha256').update(JSON.stringify({
+        userDid,
+        side,
+        orderType,
+        quantityUsov: quantityUsov?.toString() || '',
+        budgetFiatScaled: budgetFiatScaled?.toString() || '',
+        priceScaled: priceScaled?.toString() || '',
+      })).digest('hex');
+
+      const store = sovraDb.getSovraStore();
+      if (clientNonce) {
+        const preCheck = await store.checkTradingIdempotency(clientNonce, orderPayloadHash);
+        if (preCheck.exists && preCheck.isConflict) {
+          res.writeHead(409, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, code: 'ERR_IDEMPOTENCY_CONFLICT', error: 'Conflicting trading order parameters for reused idempotency key' }));
+          return true;
+        }
+        if (preCheck.exists) {
+          const existing = (sovraDb.getUserTradingOrders(userDid) || []).find(o => o.clientNonce === clientNonce || o.orderId === preCheck.existingOrderId);
+          if (existing) {
+            const updatedWallet = sovraDb.getDetailedUserBalance(userDid);
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true, order: existing, trades: [], fillsCount: 0, isExisting: true, updatedWallet }));
+            return true;
+          }
+        }
+      }
+
       const isDemo = Boolean(parsed.isDemo !== false); // Defaults to true in sandbox
+      if (!isDemo) {
+        if (process.env.FIAT_PAYOUT_PROVIDER_ENABLED !== 'true') {
+          res.writeHead(403, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({
+            ok: false,
+            code: 'ERR_FIAT_GATEWAY_DISABLED',
+            error: 'Live non-demo trading orders require FIAT_PAYOUT_PROVIDER_ENABLED=true and verified KYC Tier >= 1',
+          }));
+          return true;
+        }
+        const kyc = await sovraDb.getSovraStore().getKycVerification(userDid);
+        if (!kyc || kyc.status !== 'VERIFIED' || Number(kyc.tier || 0) < 1) {
+          res.writeHead(403, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({
+            ok: false,
+            code: 'ERR_KYC_REQUIRED',
+            error: 'Verified KYC Tier >= 1 is required for live non-demo trading orders',
+          }));
+          return true;
+        }
+      }
 
       const result = sovraDb.placeTradingOrder({
         userDid,
@@ -254,6 +302,16 @@ export async function handleTradingRoutes(ctx: TradingRouteContext): Promise<boo
         res.end(JSON.stringify(result));
         return true;
       }
+
+      await store.recordTradingMutationAtomic({
+        idempotencyKey: clientNonce,
+        payloadHash: orderPayloadHash,
+        payloadJson: JSON.stringify({ side, orderType, priceScaled: priceScaled?.toString() || '', quantityUsov: quantityUsov?.toString() || '' }),
+        userDid,
+        order: result.order,
+        trades: result.trades,
+        updatedUserBalances: [{ did: userDid, balanceSov: sovraDb.findUserByDid(userDid)?.balanceSov || 0 }],
+      });
 
       const updatedWallet = sovraDb.getDetailedUserBalance(userDid);
 
@@ -279,18 +337,9 @@ export async function handleTradingRoutes(ctx: TradingRouteContext): Promise<boo
 
     try {
       const parsed = JSON.parse(body || '{}');
-      const principal = resolvePrincipal(req);
-      if (!principal?.did) {
-        res.writeHead(401, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: 'Authentication required to cancel trading orders' }));
-        return true;
-      }
-
-      if (parsed.did && parsed.did !== principal.did) {
-        res.writeHead(403, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: 'BOLA Violation: Cannot cancel orders on behalf of another sovereign DID' }));
-        return true;
-      }
+      const principal = enforceAuth(req, res, parsed);
+      if (!principal) return true;
+      if (!enforceActorOwnership(res, principal, parsed.did, req)) return true;
 
       const userDid = principal.did;
       const orderId = parsed.orderId ? String(parsed.orderId).trim() : '';
@@ -307,6 +356,14 @@ export async function handleTradingRoutes(ctx: TradingRouteContext): Promise<boo
         res.end(JSON.stringify(result));
         return true;
       }
+
+      try {
+        await sovraDb.getSovraStore().recordTradingMutationAtomic({
+          userDid,
+          order: result.order,
+          updatedUserBalances: [{ did: userDid, balanceSov: sovraDb.findUserByDid(userDid)?.balanceSov || 0 }],
+        });
+      } catch {}
 
       const updatedWallet = sovraDb.getDetailedUserBalance(userDid);
 
@@ -325,8 +382,11 @@ export async function handleTradingRoutes(ctx: TradingRouteContext): Promise<boo
 
   // 8. GET /api/trading/orders - User's Open & Past Orders
   if (url.pathname === '/api/trading/orders' && req.method === 'GET') {
-    const principal = resolvePrincipal(req);
-    const userDid = url.searchParams.get('did') || principal?.did || 'did:sovra:guest_user';
+    const principal = enforceAuth(req, res);
+    if (!principal) return true;
+    const requestedDid = url.searchParams.get('did') || undefined;
+    if (!enforceActorOwnership(res, principal, requestedDid, req)) return true;
+    const userDid = principal.did;
     const status = url.searchParams.get('status') || undefined;
 
     const orders = sovraDb.getUserTradingOrders(userDid, status);
@@ -347,8 +407,11 @@ export async function handleTradingRoutes(ctx: TradingRouteContext): Promise<boo
 
   // 9. GET /api/trading/ledger - User's Double-Entry Audit Ledger
   if (url.pathname === '/api/trading/ledger' && req.method === 'GET') {
-    const principal = resolvePrincipal(req);
-    const userDid = url.searchParams.get('did') || principal?.did || 'did:sovra:guest_user';
+    const principal = enforceAuth(req, res);
+    if (!principal) return true;
+    const requestedDid = url.searchParams.get('did') || undefined;
+    if (!enforceActorOwnership(res, principal, requestedDid, req)) return true;
+    const userDid = principal.did;
     const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') || 100)));
 
     const ledger = sovraDb.getUserTradingLedger(userDid, limit);
@@ -374,8 +437,15 @@ export async function handleTradingRoutes(ctx: TradingRouteContext): Promise<boo
 
     try {
       const parsed = JSON.parse(body || '{}');
-      const principal = resolvePrincipal(req);
-      const userDid = parsed.did || principal?.did || 'did:sovra:guest_user';
+      const principal = enforceAuth(req, res);
+      if (!principal) return true;
+      if (!enforceActorOwnership(res, principal, parsed.did, req)) return true;
+      if ((process.env.NODE_ENV === 'production' || isStrictAuthRequired()) && process.env.SOVRA_ALLOW_SANDBOX_DEPOSIT !== 'true') {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Forbidden: Sandbox paper-trading faucet deposit is disabled in production' }));
+        return true;
+      }
+      const userDid = principal.did;
 
       let amountScaled: bigint = 100_000_000n; // Default ₹10,000.0000 test credits
       if (parsed.amount || parsed.amountFiat) {
@@ -420,13 +490,33 @@ export async function handleTradingRoutes(ctx: TradingRouteContext): Promise<boo
 
   // 12. POST /api/admin/trading/circuit-breaker - Administrative Emergency Halt Switch
   if (url.pathname === '/api/admin/trading/circuit-breaker' && req.method === 'POST') {
+    let adminDid = 'did:sovra:admin';
+    if (checkAdminRbac) {
+      const rbac = checkAdminRbac(req, 'circuit_breaker:toggle');
+      if (!rbac.authorized) {
+        res.writeHead(rbac.statusCode || 401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: rbac.error || 'Unauthorized: Admin RBAC required to toggle trading circuit breaker' }));
+        return true;
+      }
+      adminDid = rbac.adminDid || adminDid;
+    } else {
+      const principal = enforceAuth(req, res);
+      if (!principal) return true;
+      const actor = sovraDb.findUserByDid(principal.did);
+      const role = String(actor?.role || '').toUpperCase();
+      if (!['ADMIN', 'SUPER_ADMIN', 'TREASURY_OFFICER'].includes(role)) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Forbidden: Admin role required to toggle trading circuit breaker' }));
+        return true;
+      }
+      adminDid = principal.did;
+    }
+
     const { body, ok } = await readBoundedBody(req, res, 64 * 1024);
     if (!ok) return true;
 
     try {
       const parsed = JSON.parse(body || '{}');
-      const principal = resolvePrincipal(req);
-      const adminDid = parsed.adminDid || principal?.did || 'did:sovra:admin';
       const halt = Boolean(parsed.halt);
       const reason = parsed.reason || (halt ? 'Administrative protocol circuit breaker activated' : 'Circuit breaker lifted by admin');
 

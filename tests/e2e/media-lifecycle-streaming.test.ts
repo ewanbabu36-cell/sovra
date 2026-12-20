@@ -99,8 +99,9 @@ describe('Sovra Media Lifecycle & Byte-Range Video Streaming Suite', () => {
   });
 
   let uploadedVideoCid: string;
-  const videoPayloadSize = 8192; // 8 KB payload
-  const sampleVideoBuffer = crypto.randomBytes(videoPayloadSize);
+  const videoPayloadSize = 8192; // 8 KB MP4 payload with valid ISO-BMFF ftyp header
+  const mp4Header = Buffer.from('AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDE=', 'base64');
+  const sampleVideoBuffer = Buffer.concat([mp4Header, crypto.randomBytes(videoPayloadSize - mp4Header.length)]);
 
   it('successfully uploads a video and returns video URL with CID', async () => {
     const res = await fetch(`${BASE_URL}/api/media/upload`, {

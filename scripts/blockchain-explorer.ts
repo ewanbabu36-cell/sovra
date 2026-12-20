@@ -1167,6 +1167,15 @@ export function renderExplorerHtml(): string {
     var sseSource = null;
     var isStreaming = false;
 
+    function escapeHtml(val) {
+      return String(val == null ? '' : val)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
     function showToast(msg) {
       var t = document.getElementById('copyToast');
       if (!t) return;
@@ -1235,15 +1244,20 @@ export function renderExplorerHtml(): string {
       var block = cachedSummary.recentBlocks.find(function(b) { return b.height === height; });
       if (!block) return;
 
+      var safeBlockHash = escapeHtml(block.blockHash);
+      var safeAppHash = escapeHtml(block.appHash);
+      var safeProposer = escapeHtml(block.proposer);
+      var safeProposerAddr = escapeHtml(block.proposerAddress);
+      var safeProposerPubKey = escapeHtml(block.proposerPubKey);
       var html = '' +
-        '<div class="detail-row"><span class="detail-label">Block Height</span><span class="detail-val" style="color:var(--cyan); font-weight:800;">#' + block.height + '</span></div>' +
-        '<div class="detail-row"><span class="detail-label">Block Hash</span><span class="detail-val mono-chip" onclick="copyText(\\'' + block.blockHash + '\\')">' + block.blockHash + '</span></div>' +
-        '<div class="detail-row"><span class="detail-label">App Hash (State Root)</span><span class="detail-val mono-chip" onclick="copyText(\\'' + block.appHash + '\\')">' + block.appHash + '</span></div>' +
-        '<div class="detail-row"><span class="detail-label">Proposer</span><span class="detail-val">' + block.proposer + ' (' + block.proposerAddress + ')</span></div>' +
-        '<div class="detail-row"><span class="detail-label">Proposer Public Key</span><span class="detail-val mono-chip" onclick="copyText(\\'' + block.proposerPubKey + '\\')">' + block.proposerPubKey + '</span></div>' +
-        '<div class="detail-row"><span class="detail-label">Transactions Count</span><span class="detail-val">' + block.txCount + ' transactions</span></div>' +
-        '<div class="detail-row"><span class="detail-label">Committed Timestamp</span><span class="detail-val">' + new Date(block.timestamp).toISOString() + ' (' + formatTimeAgo(block.timestamp) + ')</span></div>' +
-        '<div class="detail-row"><span class="detail-label">Block Gas & Reward</span><span class="detail-val">' + block.totalGas + ' gas units | ' + block.rewardSov + ' SOV block reward</span></div>';
+        '<div class="detail-row"><span class="detail-label">Block Height</span><span class="detail-val" style="color:var(--cyan); font-weight:800;">#' + Number(block.height) + '</span></div>' +
+        '<div class="detail-row"><span class="detail-label">Block Hash</span><span class="detail-val mono-chip" onclick="copyText(\\'' + safeBlockHash + '\\')">' + safeBlockHash + '</span></div>' +
+        '<div class="detail-row"><span class="detail-label">App Hash (State Root)</span><span class="detail-val mono-chip" onclick="copyText(\\'' + safeAppHash + '\\')">' + safeAppHash + '</span></div>' +
+        '<div class="detail-row"><span class="detail-label">Proposer</span><span class="detail-val">' + safeProposer + ' (' + safeProposerAddr + ')</span></div>' +
+        '<div class="detail-row"><span class="detail-label">Proposer Public Key</span><span class="detail-val mono-chip" onclick="copyText(\\'' + safeProposerPubKey + '\\')">' + safeProposerPubKey + '</span></div>' +
+        '<div class="detail-row"><span class="detail-label">Transactions Count</span><span class="detail-val">' + Number(block.txCount) + ' transactions</span></div>' +
+        '<div class="detail-row"><span class="detail-label">Committed Timestamp</span><span class="detail-val">' + escapeHtml(new Date(block.timestamp).toISOString()) + ' (' + escapeHtml(formatTimeAgo(block.timestamp)) + ')</span></div>' +
+        '<div class="detail-row"><span class="detail-label">Block Gas & Reward</span><span class="detail-val">' + Number(block.totalGas) + ' gas units | ' + escapeHtml(block.rewardSov) + ' SOV block reward</span></div>';
 
       document.getElementById('blockModalBody').innerHTML = html;
       document.getElementById('explorerBlockModal').style.display = 'flex';
@@ -1257,22 +1271,27 @@ export function renderExplorerHtml(): string {
       var isBurn = tx.type === 'burn';
       var isWasm = tx.type && (tx.type.startsWith('wasm_') || tx.type === 'cw20_transfer');
       var amountText = tx.tokenSymbol
-        ? (formatNumber(tx.amountToken || tx.amountSov) + ' ' + tx.tokenSymbol)
-        : ((isBurn ? '-' : '') + formatNumber(tx.amountSov) + ' SOV (' + tx.amountUsov + ' usov)');
+        ? (formatNumber(tx.amountToken || tx.amountSov) + ' ' + escapeHtml(tx.tokenSymbol))
+        : ((isBurn ? '-' : '') + formatNumber(tx.amountSov) + ' SOV (' + escapeHtml(tx.amountUsov) + ' usov)');
 
+      var safeTxHash = escapeHtml(tx.txHash);
+      var safeType = escapeHtml(tx.type);
+      var safeSender = escapeHtml(tx.sender);
+      var safeRecipient = escapeHtml(tx.recipient || '');
+      var safeContract = escapeHtml(tx.contractAddress || '');
       var html = '' +
-        '<div class="detail-row"><span class="detail-label">Transaction Hash</span><span class="detail-val mono-chip" onclick="copyText(\\'' + tx.txHash + '\\')">' + tx.txHash + '</span></div>' +
-        '<div class="detail-row"><span class="detail-label">Type</span><span class="detail-val" style="text-transform:uppercase; font-weight:800; color:' + (isBurn ? '#fbbf24' : (isWasm ? '#c084fc' : '#34d399')) + ';">' + tx.type + '</span></div>' +
-        '<div class="detail-row"><span class="detail-label">From Address</span><span class="detail-val mono-chip" onclick="inspectAccount(\\'' + tx.sender + '\\')">' + tx.sender + '</span></div>' +
-        '<div class="detail-row"><span class="detail-label">To / Contract</span><span class="detail-val mono-chip" onclick="' + (tx.contractAddress ? 'inspectContract(\\'' + tx.contractAddress + '\\')' : 'inspectAccount(\\'' + (tx.recipient || '') + '\\')') + '">' + (tx.recipient || tx.contractAddress || '-') + '</span></div>' +
-        (tx.contractAddress ? '<div class="detail-row"><span class="detail-label">CW20 Contract Address</span><span class="detail-val mono-chip" onclick="inspectContract(\\'' + tx.contractAddress + '\\')">' + tx.contractAddress + '</span></div>' : '') +
-        (tx.tokenSymbol ? '<div class="detail-row"><span class="detail-label">Token Symbol</span><span class="detail-val" style="color:var(--cyan); font-weight:800;">' + tx.tokenSymbol + '</span></div>' : '') +
+        '<div class="detail-row"><span class="detail-label">Transaction Hash</span><span class="detail-val mono-chip" onclick="copyText(\\'' + safeTxHash + '\\')">' + safeTxHash + '</span></div>' +
+        '<div class="detail-row"><span class="detail-label">Type</span><span class="detail-val" style="text-transform:uppercase; font-weight:800; color:' + (isBurn ? '#fbbf24' : (isWasm ? '#c084fc' : '#34d399')) + ';">' + safeType + '</span></div>' +
+        '<div class="detail-row"><span class="detail-label">From Address</span><span class="detail-val mono-chip" onclick="inspectAccount(\\'' + safeSender + '\\')">' + safeSender + '</span></div>' +
+        '<div class="detail-row"><span class="detail-label">To / Contract</span><span class="detail-val mono-chip" onclick="' + (tx.contractAddress ? 'inspectContract(\\'' + safeContract + '\\')' : 'inspectAccount(\\'' + safeRecipient + '\\')') + '">' + (safeRecipient || safeContract || '-') + '</span></div>' +
+        (tx.contractAddress ? '<div class="detail-row"><span class="detail-label">CW20 Contract Address</span><span class="detail-val mono-chip" onclick="inspectContract(\\'' + safeContract + '\\')">' + safeContract + '</span></div>' : '') +
+        (tx.tokenSymbol ? '<div class="detail-row"><span class="detail-label">Token Symbol</span><span class="detail-val" style="color:var(--cyan); font-weight:800;">' + escapeHtml(tx.tokenSymbol) + '</span></div>' : '') +
         '<div class="detail-row"><span class="detail-label">Amount / Action</span><span class="detail-val" style="font-size:1.1rem; color:' + (isBurn ? '#fbbf24' : (tx.tokenSymbol ? '#f472b6' : '#34d399')) + ';">' + amountText + '</span></div>' +
-        '<div class="detail-row"><span class="detail-label">Fee</span><span class="detail-val">' + tx.feeUsov + ' usov (' + tx.feeSov + ' SOV)</span></div>' +
-        '<div class="detail-row"><span class="detail-label">Block Height</span><span class="detail-val" style="color:var(--cyan);">#' + tx.blockHeight + '</span></div>' +
-        '<div class="detail-row"><span class="detail-label">Timestamp</span><span class="detail-val">' + new Date(tx.timestamp).toISOString() + ' (' + formatTimeAgo(tx.timestamp) + ')</span></div>' +
-        '<div class="detail-row"><span class="detail-label">Memo / Description</span><span class="detail-val">' + (tx.memo || 'None') + '</span></div>' +
-        '<div class="detail-row"><span class="detail-label">Status</span><span class="detail-val badge-ok">' + tx.status + '</span></div>';
+        '<div class="detail-row"><span class="detail-label">Fee</span><span class="detail-val">' + escapeHtml(tx.feeUsov) + ' usov (' + escapeHtml(tx.feeSov) + ' SOV)</span></div>' +
+        '<div class="detail-row"><span class="detail-label">Block Height</span><span class="detail-val" style="color:var(--cyan);">#' + Number(tx.blockHeight) + '</span></div>' +
+        '<div class="detail-row"><span class="detail-label">Timestamp</span><span class="detail-val">' + escapeHtml(new Date(tx.timestamp).toISOString()) + ' (' + escapeHtml(formatTimeAgo(tx.timestamp)) + ')</span></div>' +
+        '<div class="detail-row"><span class="detail-label">Memo / Description</span><span class="detail-val">' + escapeHtml(tx.memo || 'None') + '</span></div>' +
+        '<div class="detail-row"><span class="detail-label">Status</span><span class="detail-val badge-ok">' + escapeHtml(tx.status) + '</span></div>';
 
       document.getElementById('txModalBody').innerHTML = html;
       document.getElementById('explorerTxModal').style.display = 'flex';
@@ -1288,12 +1307,13 @@ export function renderExplorerHtml(): string {
             return;
           }
           currentInspectedAddress = data.address;
+          var safeAddr = escapeHtml(data.address);
           var html = '' +
-            '<div class="detail-row"><span class="detail-label">Sovra L1 Address</span><span class="detail-val mono-chip" onclick="copyText(\\'' + data.address + '\\')">' + data.address + '</span></div>' +
+            '<div class="detail-row"><span class="detail-label">Sovra L1 Address</span><span class="detail-val mono-chip" onclick="copyText(\\'' + safeAddr + '\\')">' + safeAddr + '</span></div>' +
             '<div class="detail-row"><span class="detail-label">On-Chain Balance</span><span class="detail-val" style="font-size:1.2rem; color:var(--cyan); font-weight:800;">' + formatNumber(data.balanceSov) + ' SOV</span></div>' +
-            '<div class="detail-row"><span class="detail-label">Raw Denomination</span><span class="detail-val">' + data.balanceUsov + ' usov</span></div>' +
-            '<div class="detail-row"><span class="detail-label">Account Nonce (Sequence)</span><span class="detail-val">' + data.nonce + '</span></div>' +
-            '<div class="detail-row"><span class="detail-label">Transaction Activity</span><span class="detail-val">' + data.transactionsCount + ' ledger transactions</span></div>' +
+            '<div class="detail-row"><span class="detail-label">Raw Denomination</span><span class="detail-val">' + escapeHtml(data.balanceUsov) + ' usov</span></div>' +
+            '<div class="detail-row"><span class="detail-label">Account Nonce (Sequence)</span><span class="detail-val">' + Number(data.nonce) + '</span></div>' +
+            '<div class="detail-row"><span class="detail-label">Transaction Activity</span><span class="detail-val">' + Number(data.transactionsCount) + ' ledger transactions</span></div>' +
             '<div style="margin-top:0.75rem; display:flex; justify-content:flex-end;">' +
               '<button type="button" class="btn-toggle-refresh" onclick="exportAccountCsv()" style="background:rgba(16,185,129,0.15); border-color:#10b981; color:#34d399; font-weight:700;">⬇️ Export Account Tax CSV</button>' +
             '</div>';
@@ -1394,13 +1414,13 @@ export function renderExplorerHtml(): string {
               '<div class="tx-left">' +
                 '<div class="tx-icon-badge ' + iconClass + '">' + icon + '</div>' +
                 '<div class="item-meta">' +
-                  '<h4>' + t.txHash.slice(0, 16) + '...</h4>' +
-                  '<p>' + t.sender.slice(0, 14) + '... → ' + (t.recipient || t.contractAddress || '').slice(0, 14) + '...</p>' +
+                  '<h4>' + escapeHtml(String(t.txHash || '').slice(0, 16)) + '...</h4>' +
+                  '<p>' + escapeHtml(String(t.sender || '').slice(0, 14)) + '... → ' + escapeHtml(String(t.recipient || t.contractAddress || '').slice(0, 14)) + '...</p>' +
                 '</div>' +
               '</div>' +
               '<div class="item-right">' +
-                '<span class="amount ' + (isBurn ? 'burn' : (isWasm ? 'wasm' : '')) + '">' + displayAmount + '</span>' +
-                '<span class="sub">Block #' + t.blockHeight + '</span>' +
+                '<span class="amount ' + (isBurn ? 'burn' : (isWasm ? 'wasm' : '')) + '">' + escapeHtml(displayAmount) + '</span>' +
+                '<span class="sub">Block #' + Number(t.blockHeight) + '</span>' +
               '</div>' +
             '</div>';
         });
@@ -1414,13 +1434,13 @@ export function renderExplorerHtml(): string {
         data.recentBlocks.forEach(function(b) {
           btHtml += '' +
             '<tr>' +
-              '<td><span class="mono-chip" onclick="openBlockModal(' + b.height + ')" style="color:var(--cyan); font-weight:700;">#' + b.height + '</span></td>' +
-              '<td>' + formatTimeAgo(b.timestamp) + '</td>' +
-              '<td><strong>' + b.proposer + '</strong></td>' +
-              '<td>' + b.txCount + '</td>' +
-              '<td>' + b.totalGas + '</td>' +
-              '<td><span class="mono-chip" onclick="copyText(\\'' + b.appHash + '\\')">' + b.appHash.slice(0, 14) + '...</span></td>' +
-              '<td><button class="btn-toggle-refresh" onclick="openBlockModal(' + b.height + ')">Inspect</button></td>' +
+              '<td><span class="mono-chip" onclick="openBlockModal(' + Number(b.height) + ')" style="color:var(--cyan); font-weight:700;">#' + Number(b.height) + '</span></td>' +
+              '<td>' + escapeHtml(formatTimeAgo(b.timestamp)) + '</td>' +
+              '<td><strong>' + escapeHtml(b.proposer) + '</strong></td>' +
+              '<td>' + Number(b.txCount) + '</td>' +
+              '<td>' + Number(b.totalGas) + '</td>' +
+              '<td><span class="mono-chip" onclick="copyText(\\'' + escapeHtml(b.appHash) + '\\')">' + escapeHtml(String(b.appHash || '').slice(0, 14)) + '...</span></td>' +
+              '<td><button class="btn-toggle-refresh" onclick="openBlockModal(' + Number(b.height) + ')">Inspect</button></td>' +
             '</tr>';
         });
         btEl.innerHTML = btHtml;
@@ -1438,33 +1458,34 @@ export function renderExplorerHtml(): string {
         var vgHtml = '';
         data.validators.forEach(function(v) {
           var isOnline = v.status === 'online';
+          var safeVAddr = escapeHtml(v.address);
           vgHtml += '' +
             '<div class="val-card">' +
               '<div class="val-header">' +
                 '<div class="val-moniker">' +
                   '<span class="pulse-dot" style="background:' + (isOnline ? '#10b981' : '#ef4444') + ';"></span>' +
-                  '<span>' + v.moniker + '</span>' +
+                  '<span>' + escapeHtml(v.moniker) + '</span>' +
                 '</div>' +
                 '<span class="badge-ok" style="' + (isOnline ? '' : 'background:rgba(239,68,68,0.2); color:#ef4444; border-color:#ef4444;') + '">' + (isOnline ? 'ONLINE' : 'OFFLINE') + '</span>' +
               '</div>' +
               '<div class="val-row">' +
                 '<span class="label">Address</span>' +
-                '<span class="val mono-chip" onclick="inspectAccount(\\'' + v.address + '\\')">' + v.address.slice(0, 14) + '...</span>' +
+                '<span class="val mono-chip" onclick="inspectAccount(\\'' + safeVAddr + '\\')">' + escapeHtml(String(v.address || '').slice(0, 14)) + '...</span>' +
               '</div>' +
               '<div class="val-row">' +
                 '<span class="label">RPC / P2P Ports</span>' +
-                '<span class="val">' + v.rpcPort + ' / ' + v.p2pPort + '</span>' +
+                '<span class="val">' + Number(v.rpcPort) + ' / ' + Number(v.p2pPort) + '</span>' +
               '</div>' +
               '<div class="val-row">' +
                 '<span class="label">Latency</span>' +
-                '<span class="val" style="color:#34d399;">' + (v.latencyMs || 1) + 'ms</span>' +
+                '<span class="val" style="color:#34d399;">' + Number(v.latencyMs || 1) + 'ms</span>' +
               '</div>' +
               '<div class="val-row">' +
                 '<span class="label">Voting Power</span>' +
-                '<span class="val">' + v.votingPower + '.0%</span>' +
+                '<span class="val">' + Number(v.votingPower) + '.0%</span>' +
               '</div>' +
               '<div class="voting-power-bar">' +
-                '<div class="voting-power-fill" style="width:' + v.votingPower + '%;"></div>' +
+                '<div class="voting-power-fill" style="width:' + Number(v.votingPower) + '%;"></div>' +
               '</div>' +
             '</div>';
         });
@@ -1600,24 +1621,25 @@ export function renderExplorerHtml(): string {
       .then(function(r) { return r.json(); })
       .then(function(data) {
         var tokenInfo = data.data || data;
+        var safeContractAddr = escapeHtml(contractAddress);
         var html = '' +
-          '<div class="detail-row"><span class="detail-label">Contract Address</span><span class="detail-val mono-chip" onclick="copyText(\\'' + contractAddress + '\\')">' + contractAddress + '</span></div>' +
-          '<div class="detail-row"><span class="detail-label">Token Name</span><span class="detail-val" style="font-weight:700; color:#fff;">' + (tokenInfo.name || 'CW20 Contract') + '</span></div>' +
-          '<div class="detail-row"><span class="detail-label">Symbol</span><span class="detail-val" style="color:var(--cyan); font-weight:800;">' + (tokenInfo.symbol || '-') + '</span></div>' +
-          '<div class="detail-row"><span class="detail-label">Decimals</span><span class="detail-val">' + (tokenInfo.decimals !== undefined ? tokenInfo.decimals : 6) + '</span></div>' +
-          '<div class="detail-row"><span class="detail-label">Total Supply</span><span class="detail-val" style="font-family:var(--mono); color:#34d399; font-weight:800;">' + formatNumber(tokenInfo.total_supply || tokenInfo.totalSupply || 0) + ' ' + (tokenInfo.symbol || '') + '</span></div>' +
+          '<div class="detail-row"><span class="detail-label">Contract Address</span><span class="detail-val mono-chip" onclick="copyText(\\'' + safeContractAddr + '\\')">' + safeContractAddr + '</span></div>' +
+          '<div class="detail-row"><span class="detail-label">Token Name</span><span class="detail-val" style="font-weight:700; color:#fff;">' + escapeHtml(tokenInfo.name || 'CW20 Contract') + '</span></div>' +
+          '<div class="detail-row"><span class="detail-label">Symbol</span><span class="detail-val" style="color:var(--cyan); font-weight:800;">' + escapeHtml(tokenInfo.symbol || '-') + '</span></div>' +
+          '<div class="detail-row"><span class="detail-label">Decimals</span><span class="detail-val">' + escapeHtml(tokenInfo.decimals !== undefined ? tokenInfo.decimals : 6) + '</span></div>' +
+          '<div class="detail-row"><span class="detail-label">Total Supply</span><span class="detail-val" style="font-family:var(--mono); color:#34d399; font-weight:800;">' + formatNumber(tokenInfo.total_supply || tokenInfo.totalSupply || 0) + ' ' + escapeHtml(tokenInfo.symbol || '') + '</span></div>' +
           '<div class="detail-row" style="flex-direction:column; align-items:flex-start; gap:0.5rem; margin-top:0.75rem; width:100%;">' +
             '<span class="detail-label" style="font-weight:700; color:#fff;">Smart Query ABI Executor</span>' +
             '<div style="display:flex; width:100%; gap:0.5rem;">' +
               '<input type="text" id="customContractQueryInput" class="search-input" style="flex:1; font-size:0.8rem; background:rgba(0,0,0,0.4);" value="{&quot;token_info&quot;:{}}" />' +
-              '<button type="button" class="btn-toggle-refresh" onclick="executeCustomContractQuery(\\'' + contractAddress + '\\')">Run Query</button>' +
+              '<button type="button" class="btn-toggle-refresh" onclick="executeCustomContractQuery(\\'' + safeContractAddr + '\\')">Run Query</button>' +
             '</div>' +
-            '<pre id="customContractQueryResult" style="background:rgba(0,0,0,0.6); padding:0.75rem; border-radius:6px; font-family:var(--mono); font-size:0.78rem; width:100%; max-height:160px; overflow:auto; color:var(--cyan); margin-top:0.5rem; border:1px solid rgba(255,255,255,0.06);">' + JSON.stringify(data, null, 2) + '</pre>' +
+            '<pre id="customContractQueryResult" style="background:rgba(0,0,0,0.6); padding:0.75rem; border-radius:6px; font-family:var(--mono); font-size:0.78rem; width:100%; max-height:160px; overflow:auto; color:var(--cyan); margin-top:0.5rem; border:1px solid rgba(255,255,255,0.06);">' + escapeHtml(JSON.stringify(data, null, 2)) + '</pre>' +
           '</div>';
         modalBody.innerHTML = html;
       })
       .catch(function(err) {
-        modalBody.innerHTML = '<div style="padding:1.5rem; color:#f87171;">Failed to inspect contract: ' + err.message + '</div>';
+        modalBody.innerHTML = '<div style="padding:1.5rem; color:#f87171;">Failed to inspect contract: ' + escapeHtml(err && err.message) + '</div>';
       });
     }
 
@@ -1701,13 +1723,13 @@ export function renderExplorerHtml(): string {
           var tr = document.createElement('tr');
           tr.style.animation = 'fadeIn 0.4s ease-out';
           tr.innerHTML = '' +
-            '<td><span class="mono-chip" onclick="openBlockModal(' + latestBlock.height + ')" style="color:var(--cyan); font-weight:700;">#' + latestBlock.height + '</span></td>' +
-            '<td>' + formatTimeAgo(latestBlock.timestamp) + '</td>' +
-            '<td><strong>' + latestBlock.proposer + '</strong></td>' +
-            '<td>' + latestBlock.txCount + '</td>' +
-            '<td>' + latestBlock.totalGas + '</td>' +
-            '<td><span class="mono-chip" onclick="copyText(\\'' + latestBlock.appHash + '\\')">' + latestBlock.appHash.slice(0, 14) + '...</span></td>' +
-            '<td><button class="btn-toggle-refresh" onclick="openBlockModal(' + latestBlock.height + ')">Inspect</button></td>';
+            '<td><span class="mono-chip" onclick="openBlockModal(' + Number(latestBlock.height) + ')" style="color:var(--cyan); font-weight:700;">#' + Number(latestBlock.height) + '</span></td>' +
+            '<td>' + escapeHtml(formatTimeAgo(latestBlock.timestamp)) + '</td>' +
+            '<td><strong>' + escapeHtml(latestBlock.proposer) + '</strong></td>' +
+            '<td>' + Number(latestBlock.txCount) + '</td>' +
+            '<td>' + Number(latestBlock.totalGas) + '</td>' +
+            '<td><span class="mono-chip" onclick="copyText(\\'' + escapeHtml(latestBlock.appHash) + '\\')">' + escapeHtml(String(latestBlock.appHash || '').slice(0, 14)) + '...</span></td>' +
+            '<td><button class="btn-toggle-refresh" onclick="openBlockModal(' + Number(latestBlock.height) + ')">Inspect</button></td>';
           btEl.insertBefore(tr, btEl.firstChild);
 
           while (btEl.children.length > 30) {
@@ -1721,14 +1743,14 @@ export function renderExplorerHtml(): string {
             blockDiv.onclick = function() { openBlockModal(latestBlock.height); };
             blockDiv.innerHTML = '' +
               '<div class="block-left">' +
-                '<div class="block-icon-badge">#' + latestBlock.height + '</div>' +
+                '<div class="block-icon-badge">#' + Number(latestBlock.height) + '</div>' +
                 '<div class="item-meta">' +
-                  '<h4>' + latestBlock.proposer + ' <span style="font-size:0.7rem; color:var(--text-muted);">(just now)</span></h4>' +
-                  '<p>' + latestBlock.appHash.slice(0, 18) + '... • ' + latestBlock.txCount + ' tx(s)</p>' +
+                  '<h4>' + escapeHtml(latestBlock.proposer) + ' <span style="font-size:0.7rem; color:var(--text-muted);">(just now)</span></h4>' +
+                  '<p>' + escapeHtml(String(latestBlock.appHash || '').slice(0, 18)) + '... • ' + Number(latestBlock.txCount) + ' tx(s)</p>' +
                 '</div>' +
               '</div>' +
               '<div class="item-right">' +
-                '<span class="amount">+' + latestBlock.rewardSov + ' SOV</span>' +
+                '<span class="amount">+' + escapeHtml(latestBlock.rewardSov) + ' SOV</span>' +
                 '<span class="sub">Reward</span>' +
               '</div>';
             obEl.insertBefore(blockDiv, obEl.firstChild);

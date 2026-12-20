@@ -69,16 +69,19 @@ function makeRequest(
 
 describe('🚀 SOVRA GLOBAL COMMERCIAL EXPANSION: IOS APP STORE, MPC KEY RECOVERY, ON-DEVICE AI & EDGE CDN PROTOCOL', () => {
   const ts = Date.now();
-  const testUserDid = `did:sovra:commercial_user_${ts}`;
+  let testUserDid = `did:sovra:commercial_user_${ts}`;
   const testGuardianDid = `did:sovra:trusted_guardian_${ts}`;
+  let userToken = '';
 
-  beforeAll(() => {
-    sovraDb.registerUser({
-      did: testUserDid,
-      handle: `@commercial_lead_${ts}`,
-      displayName: 'Commercial Lead',
-      balanceSov: 1000.0,
+  beforeAll(async () => {
+    const res = await makeRequest('/api/user/register', {
+      method: 'POST',
+      body: { handle: `@commercial_lead_${ts}`, displayName: 'Commercial Lead' },
     });
+    expect(res.status).toBe(200);
+    testUserDid = res.data.user.did;
+    userToken = res.data.sessionToken;
+    sovraDb.getSqliteEngine()?.getRawDb()?.prepare('UPDATE users SET balance_sov = 1000.0 WHERE did = ?').run(testUserDid);
   });
 
   // ==========================================================================
@@ -106,6 +109,7 @@ describe('🚀 SOVRA GLOBAL COMMERCIAL EXPANSION: IOS APP STORE, MPC KEY RECOVER
       const token = `apns_mock_token_${ts}_xyz789`;
       const res = await makeRequest('/api/push/apns/register', {
         method: 'POST',
+        headers: { Authorization: `Bearer ${userToken}` },
         body: {
           did: testUserDid,
           deviceToken: token,
@@ -120,11 +124,13 @@ describe('🚀 SOVRA GLOBAL COMMERCIAL EXPANSION: IOS APP STORE, MPC KEY RECOVER
       expect(res.data.platform).toBe('ios');
     });
 
-    it('should translate and dispatch blind wakeup to Apple APNs HTTP/2 format', async () => {
+    it('should fail closed (503) on APNs dispatch when live APNS credentials are not configured', async () => {
       const token = `apns_mock_token_${ts}_xyz789`;
       const res = await makeRequest('/api/push/apns/dispatch-wakeup', {
         method: 'POST',
+        headers: { Authorization: `Bearer ${userToken}` },
         body: {
+          did: testUserDid,
           deviceToken: token,
           payload: {
             aps: {
@@ -137,13 +143,10 @@ describe('🚀 SOVRA GLOBAL COMMERCIAL EXPANSION: IOS APP STORE, MPC KEY RECOVER
         },
       });
 
-      expect(res.status).toBe(200);
-      expect(res.data.ok).toBe(true);
-      expect(res.data.dispatched).toBe(true);
-      expect(res.data.apnsId).toMatch(/^apns-uuid-/);
-      expect(res.data.apnsHeaders['apns-topic']).toBe('app.sovra.network');
-      expect(res.data.apnsHeaders['apns-priority']).toBe('10');
-      expect(res.data.deviceToken).toBe(token);
+      expect(res.status).toBe(503);
+      expect(res.data.ok).toBe(false);
+      expect(res.data.dispatched).toBe(false);
+      expect(res.data.error).toContain('ERR_APNS_NOT_CONFIGURED');
     });
 
     it('should verify Capacitor iOS config metadata exists and matches package standards', () => {
@@ -276,6 +279,7 @@ describe('🚀 SOVRA GLOBAL COMMERCIAL EXPANSION: IOS APP STORE, MPC KEY RECOVER
     it('should hire autonomous AI agent with escrow budget via POST /api/ai/agents/hire', async () => {
       const res = await makeRequest('/api/ai/agents/hire', {
         method: 'POST',
+        headers: { Authorization: `Bearer ${userToken}` },
         body: {
           agentId: 'agent_moderator_auto_v1',
           employerDid: testUserDid,

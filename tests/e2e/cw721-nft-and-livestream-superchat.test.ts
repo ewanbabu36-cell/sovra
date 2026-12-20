@@ -16,22 +16,64 @@ import { describe, it, expect } from 'vitest';
 const BASE_URL = process.env.SOVRA_BASE_URL || 'http://localhost:3001';
 
 describe('CosmWasm CW721 NFT Collectibles & Live Stream SuperChat Suite', () => {
-  const creatorDid = 'did:sovra:creator_nft_test_' + Date.now();
+  let creatorDid = '';
   const creatorAddress = 'sovra12a806ca82d506a025d580d40600abc77a69e10e7';
   const fanAliceAddress = 'sovra1fan_alice_' + Date.now().toString(36);
   const fanBobAddress = 'sovra1fan_bob_' + Date.now().toString(36);
 
+  let creatorToken = '';
+  let aliceDid = '';
+  let aliceToken = '';
+  let bobDid = '';
+  let bobToken = '';
   let dropId = '';
   let nftContractAddress = '';
   let mintedTokenId1 = '';
-  let liveSessionId = 'live_session_stream_' + Date.now();
+  const liveSessionId = 'live_session_stream_' + Date.now();
+
+  it('provisions authenticated creator, Alice, and Bob identities (Zero-Trust)', async () => {
+    const ts = Date.now();
+    const regUser = async (handle: string, name: string) => {
+      const r = await fetch(`${BASE_URL}/api/user/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ handle, name }),
+      });
+      expect(r.status).toBe(200);
+      return await r.json();
+    };
+    const c = await regUser(`@nft_creator_${ts}`, 'NFT Creator');
+    creatorDid = c.user.did;
+    creatorToken = c.sessionToken;
+
+    const a = await regUser(`@fan_alice_${ts}`, 'Fan Alice');
+    aliceDid = a.user.did;
+    aliceToken = a.sessionToken;
+
+    const b = await regUser(`@fan_bob_${ts}`, 'Fan Bob');
+    bobDid = b.user.did;
+    bobToken = b.sessionToken;
+  });
 
   // 1. Creator Studio CW721 NFT Drop Launchpad
   describe('Creator Studio CW721 NFT Drop Launchpad (POST /api/studio/nft/drop)', () => {
-    it('deploys and initializes a new CW721 VIP pass NFT collection', async () => {
+    it('rejects forged credentials with 401 and deploys authenticated VIP pass collection', async () => {
+      const forged = await fetch(`${BASE_URL}/api/studio/nft/drop`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer forged_invalid_token_xyz',
+        },
+        body: JSON.stringify({ name: 'Unauthorized Drop', symbol: 'UNAUTH', creatorDid }),
+      });
+      expect(forged.status).toBe(401);
+
       const res = await fetch(`${BASE_URL}/api/studio/nft/drop`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${creatorToken}`,
+        },
         body: JSON.stringify({
           name: 'Inner Circle VIP Pass',
           symbol: 'VIP',
@@ -86,11 +128,14 @@ describe('CosmWasm CW721 NFT Collectibles & Live Stream SuperChat Suite', () => 
     it('mints VIP Pass #1 to Fan Alice', async () => {
       const res = await fetch(`${BASE_URL}/api/nft/mint`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${aliceToken}`,
+        },
         body: JSON.stringify({
           dropId,
           buyerAddress: fanAliceAddress,
-          buyerDid: 'did:sovra:fan_alice'
+          buyerDid: aliceDid,
         })
       });
 
@@ -109,11 +154,14 @@ describe('CosmWasm CW721 NFT Collectibles & Live Stream SuperChat Suite', () => 
     it('mints VIP Pass #2 to Fan Bob and tracks accumulated creator revenue', async () => {
       const res = await fetch(`${BASE_URL}/api/nft/mint`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${bobToken}`,
+        },
         body: JSON.stringify({
           dropId,
           buyerAddress: fanBobAddress,
-          buyerDid: 'did:sovra:fan_bob'
+          buyerDid: bobDid,
         })
       });
 
@@ -130,7 +178,9 @@ describe('CosmWasm CW721 NFT Collectibles & Live Stream SuperChat Suite', () => 
   // 3. Multi-Asset Wallet Drawer NFT Inventory
   describe('Multi-Asset Wallet Drawer NFT Inventory (GET /api/wallet/assets)', () => {
     it('returns owned CW721 NFT pass in Alice wallet portfolio', async () => {
-      const res = await fetch(`${BASE_URL}/api/wallet/assets?address=${encodeURIComponent(fanAliceAddress)}`);
+      const res = await fetch(`${BASE_URL}/api/wallet/assets?address=${encodeURIComponent(fanAliceAddress)}&did=${encodeURIComponent(aliceDid)}`, {
+        headers: { Authorization: `Bearer ${aliceToken}` },
+      });
       expect(res.status).toBe(200);
       const data = await res.json();
       expect(data.ok).toBe(true);
@@ -148,7 +198,9 @@ describe('CosmWasm CW721 NFT Collectibles & Live Stream SuperChat Suite', () => 
   // 4. Creator Studio Monetization Dashboard NFT Revenue Reflection
   describe('Creator Studio Monetization Dashboard (GET /api/studio/dashboard)', () => {
     it('reflects NFT drops and accumulated primary sales revenue in studio metrics', async () => {
-      const res = await fetch(`${BASE_URL}/api/studio/dashboard?creatorDid=${encodeURIComponent(creatorDid)}`);
+      const res = await fetch(`${BASE_URL}/api/studio/dashboard?creatorDid=${encodeURIComponent(creatorDid)}`, {
+        headers: { Authorization: `Bearer ${creatorToken}` },
+      });
       expect(res.status).toBe(200);
       const data = await res.json();
       expect(data.ok).toBe(true);
@@ -164,11 +216,15 @@ describe('CosmWasm CW721 NFT Collectibles & Live Stream SuperChat Suite', () => 
     it('broadcasts Gold Tier SuperChat (100 FAN tokens) via POST /api/livestream/superchat', async () => {
       const res = await fetch(`${BASE_URL}/api/livestream/superchat`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${aliceToken}`,
+        },
         body: JSON.stringify({
           sessionId: liveSessionId,
           creatorDid,
           creatorAddress,
+          senderDid: aliceDid,
           senderAddress: fanAliceAddress,
           senderName: 'Alice Music Lover',
           amount: '100000000', // 100 FAN tokens
@@ -195,11 +251,15 @@ describe('CosmWasm CW721 NFT Collectibles & Live Stream SuperChat Suite', () => 
     it('broadcasts Diamond Tier SuperChat (500 FAN tokens) and updates Leaderboard ranking', async () => {
       const res = await fetch(`${BASE_URL}/api/livestream/superchat`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${bobToken}`,
+        },
         body: JSON.stringify({
           sessionId: liveSessionId,
           creatorDid,
           creatorAddress,
+          senderDid: bobDid,
           senderAddress: fanBobAddress,
           senderName: 'Bob Whale Patron',
           amount: '500000000', // 500 FAN tokens

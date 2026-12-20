@@ -5,6 +5,20 @@ metadata:
   labels:
     app.kubernetes.io/part-of: sovra-platform
 ---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sovra-api-sa
+  namespace: sovra-system
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sovra-validator-sa
+  namespace: sovra-system
+automountServiceAccountToken: false
+---
 # NOTE: Create `sovra-enterprise-secrets` via ExternalSecrets / Vault prior to applying:
 # keys required: admin-secret-key, internal-service-secret, database-url, redis-url, turn-secret
 apiVersion: apps/v1
@@ -29,18 +43,26 @@ spec:
         prometheus.io/path: "/metrics"
         prometheus.io/port: "3001"
     spec:
+      serviceAccountName: sovra-api-sa
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
         fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: sovra-api
-          image: ghcr.io/sovra-network/sovra-api:latest
+          # Replace digest placeholder with published release image @sha256 digest from CI provenance
+          image: ghcr.io/sovra-network/sovra-api:v0.1.0@sha256:RELEASE_IMAGE_SHA256_DIGEST_REQUIRED
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             runAsNonRoot: true
             runAsUser: 10001
+            capabilities:
+              drop: ["ALL"]
           ports:
             - name: http
               containerPort: 3001
@@ -51,7 +73,7 @@ spec:
             - name: PORT
               value: "3001"
             - name: SOVRA_L1_RPC_URLS
-              value: "http://sovra-validators-0.sovra-validators:26657,http://sovra-validators-1.sovra-validators:26657,http://sovra-validators-2.sovra-validators:26657,http://sovra-validators-3.sovra-validators:26657"
+              value: "https://sovra-validators-0.sovra-validators:26657,https://sovra-validators-1.sovra-validators:26657,https://sovra-validators-2.sovra-validators:26657,https://sovra-validators-3.sovra-validators:26657"
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
@@ -199,10 +221,26 @@ spec:
         prometheus.io/path: "/metrics"
         prometheus.io/port: "26660"
     spec:
+      serviceAccountName: sovra-validator-sa
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10002
+        fsGroup: 10002
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: sovrad
-          image: ghcr.io/sovra-network/sovrad:latest
+          # Replace digest placeholder with published validator image @sha256 digest from CI provenance
+          image: ghcr.io/sovra-network/sovrad:v0.1.0@sha256:RELEASE_VALIDATOR_SHA256_DIGEST_REQUIRED
           imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10002
+            capabilities:
+              drop: ["ALL"]
           ports:
             - name: p2p
               containerPort: 26656
@@ -213,27 +251,38 @@ spec:
           env:
             - name: SOVRA_VALIDATOR_HOME
               value: "/var/lib/sovra-chain"
+            - name: SOVRA_PRIVVAL_TLS_REQUIRED
+              value: "true"
+            - name: SOVRA_P2P_STRICT_TLS
+              value: "true"
             - name: TMKMS_ADDRESS
               valueFrom:
                 secretKeyRef:
                   name: sovra-kms-config
                   key: tmkms-laddr
-                  optional: true
+                  optional: false
           volumeMounts:
             - name: validator-data
               mountPath: /var/lib/sovra-chain
+            - name: validator-tmp
+              mountPath: /tmp
           livenessProbe:
             httpGet:
               path: /health
               port: 26657
+              scheme: HTTPS
             initialDelaySeconds: 20
             periodSeconds: 15
           readinessProbe:
             httpGet:
               path: /status
               port: 26657
+              scheme: HTTPS
             initialDelaySeconds: 10
             periodSeconds: 10
+      volumes:
+        - name: validator-tmp
+          emptyDir: {}
   volumeClaimTemplates:
     - metadata:
         name: validator-data
@@ -270,3 +319,69 @@ spec:
                 name: sovra-api-service
                 port:
                   number: 80
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: sovra-api-pdb
+  namespace: sovra-system
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sovra-api
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: sovra-validators-pdb
+  namespace: sovra-system
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sovra-validator
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sovra-api-netpol
+  namespace: sovra-system
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: sovra-api
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 3001
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sovra-validators-netpol
+  namespace: sovra-system
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: sovra-validator
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 26656
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: sovra-api
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: sovra-validator
+      ports:
+        - protocol: TCP
+          port: 26657
+        - protocol: TCP
+          port: 26660

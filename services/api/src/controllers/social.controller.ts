@@ -12,6 +12,7 @@
 
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { apiDurableStore } from '../storage/api-durable-store.js';
 
 export interface PostRecord {
   id: string;
@@ -54,6 +55,11 @@ export class SocialController {
   }
 
   private seedDefaultPosts(): void {
+    const existing = apiDurableStore.listPosts();
+    if (existing.length > 0) {
+      this.posts = existing;
+      return;
+    }
     const defaultAuthor = {
       authorDid: 'did:sovra:protocol_genesis',
       authorHandle: 'sovra_network',
@@ -61,7 +67,7 @@ export class SocialController {
       authorAvatar: 'https://api.dicebear.com/7.x/identicon/svg?seed=sovra_genesis',
     };
 
-    this.posts.push({
+    const genesisPost: PostRecord = {
       id: 'post_genesis_001',
       ...defaultAuthor,
       content: 'Welcome to Sovra — the world’s first authentic Decentralized Sovereign Smartphone OS. 100% user-owned identity, private P2P communications, and zero algorithm surveillance.',
@@ -74,7 +80,9 @@ export class SocialController {
       isDeleted: false,
       createdAt: Date.now() - 3600000,
       updatedAt: Date.now() - 3600000,
-    });
+    };
+    this.posts.push(genesisPost);
+    apiDurableStore.upsertPost(genesisPost);
   }
 
   private sendJson(res: ServerResponse, statusCode: number, data: any): void {
@@ -118,7 +126,9 @@ export class SocialController {
     const limit = Math.min(Math.max(parseInt(url.searchParams.get('limit') || '20', 10), 1), 50);
     const cursor = url.searchParams.get('cursor');
 
-    // Filter out soft-deleted posts
+    // Filter out soft-deleted posts (refresh from durable SQLite/Postgres store when populated)
+    const dbPosts = apiDurableStore.listPosts();
+    if (dbPosts.length > 0) this.posts = dbPosts;
     let active = this.posts.filter(p => !p.isDeleted);
 
     if (cursor) {
@@ -196,6 +206,7 @@ export class SocialController {
       };
 
       this.posts.unshift(post);
+      apiDurableStore.upsertPost(post);
 
       this.sendJson(res, 201, {
         ok: true,
@@ -227,6 +238,7 @@ export class SocialController {
 
     post.isDeleted = true;
     post.updatedAt = Date.now();
+    apiDurableStore.upsertPost(post);
 
     this.sendJson(res, 200, {
       ok: true,
@@ -286,6 +298,7 @@ export class SocialController {
         }
       }
 
+      apiDurableStore.upsertPost(post);
       this.sendJson(res, 200, {
         ok: true,
         reactions: post.reactions,
@@ -301,7 +314,8 @@ export class SocialController {
    * GET /api/posts/:id/comments: Fetch comments.
    */
   public handleGetComments(res: ServerResponse, postId: string): void {
-    const postComments = this.comments.filter(c => c.postId === postId);
+    const dbComments = apiDurableStore.listComments(postId);
+    const postComments = dbComments.length > 0 ? dbComments : this.comments.filter(c => c.postId === postId);
     this.sendJson(res, 200, {
       ok: true,
       comments: postComments,
@@ -352,6 +366,8 @@ export class SocialController {
 
       this.comments.push(comment);
       post.commentsCount = (post.commentsCount || 0) + 1;
+      apiDurableStore.insertComment(comment);
+      apiDurableStore.upsertPost(post);
 
       this.sendJson(res, 201, {
         ok: true,
