@@ -38,6 +38,13 @@ import {
   applyRollingRewardVestingSov,
 } from './economy.routes.ts';
 import { riskManagementEngine } from '../risk-management-engine.ts';
+import {
+  deriveCosmosAddressFromDid,
+  FAUCET_RESERVE_POOL_ID,
+  POU_REQUIRED_SECONDS,
+  sovToUsov,
+  usovToSovNumber,
+} from '../core/monetary-policy.ts';
 import { resolveFiatPayoutProvider, StripePayoutAdapter, RazorpayXPayoutAdapter } from '../payments/fiat-gateway.ts';
 import { resolveKycProvider, SumsubKycAdapter, OnfidoKycAdapter, StripeIdentityKycAdapter } from '../payments/kyc-provider.ts';
 import { KYC_TIER_LIMITS } from '../storage/sovra-store.ts';
@@ -125,7 +132,7 @@ export interface WalletRouteContext {
 function resolveUserAddress(ctx: WalletRouteContext): string {
   const principal = ctx.resolvePrincipal(ctx.req);
   if (principal && principal.did) {
-    return 'sovra1' + crypto.createHash('sha256').update(principal.did).digest('hex').slice(0, 38);
+    return deriveCosmosAddressFromDid(principal.did);
   }
   const qAddr = ctx.url.searchParams.get('address') || ctx.url.searchParams.get('addr');
   if (qAddr && qAddr.trim().length > 0) {
@@ -133,7 +140,7 @@ function resolveUserAddress(ctx: WalletRouteContext): string {
   }
   const qDid = ctx.url.searchParams.get('did');
   if (qDid && qDid.trim().length > 0) {
-    return 'sovra1' + crypto.createHash('sha256').update(qDid.trim()).digest('hex').slice(0, 38);
+    return deriveCosmosAddressFromDid(qDid.trim());
   }
   return '';
 }
@@ -445,25 +452,26 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
           return true;
         }
 
-        // Enforce real local SOV debit unless executed on L1 chain via signedTx
-        const inputSov = Math.round((Number(inputAmt) / 1_000_000) * 10_000) / 10_000;
+        // Enforce real local SOV debit in exact integer uSOV unless executed on L1 chain via signedTx
+        const inputUsov = inputAmt;
+        const inputSov = usovToSovNumber(inputUsov);
         if (!l1TxResult && rawDb) {
           rawDb.exec('BEGIN IMMEDIATE');
           try {
-            const upd = rawDb.prepare(
-              'UPDATE users SET balance_sov = ROUND(balance_sov - ?, 4), updated_at = ? WHERE did = ? AND balance_sov >= ?'
-            ).run(inputSov, Date.now(), principal.did, inputSov);
-            if (upd.changes !== 1) {
+            const curRow = rawDb.prepare('SELECT balance_sov FROM users WHERE did = ?').get(principal.did) as any;
+            const curUsov = curRow ? sovToUsov(Number(curRow.balance_sov || 0).toFixed(6)) : -1n;
+            if (curUsov < inputUsov) {
               rawDb.exec('ROLLBACK');
               res.writeHead(400, { 'Content-Type': 'application/json' });
               res.end(JSON.stringify({ ok: false, error: `Insufficient SOV balance for swap (required: ${inputSov} SOV)` }));
               return true;
             }
-            const uRow = rawDb.prepare('SELECT balance_sov FROM users WHERE did = ?').get(principal.did) as any;
+            const nextBal = usovToSovNumber(curUsov - inputUsov);
+            rawDb.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?').run(nextBal, Date.now(), principal.did);
             const memUser = sovraDb.findUserByDid(principal.did);
-            if (memUser && uRow) {
-              memUser.balanceSov = Number(uRow.balance_sov);
-              memUser.balance_sov = Number(uRow.balance_sov);
+            if (memUser) {
+              memUser.balanceSov = nextBal;
+              memUser.balance_sov = nextBal;
             }
             rawDb.exec('COMMIT');
           } catch (txErr) {
@@ -520,18 +528,17 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
         const fee = (grossSov * 1n) / 100n;
         royaltyFee = fee.toString();
         const netSov = grossSov - fee;
-        const creditSov = Math.round((Number(netSov) / 1_000_000) * 10_000) / 10_000;
-        if (!l1TxResult && rawDb && creditSov > 0) {
+        if (!l1TxResult && rawDb && netSov > 0n) {
           rawDb.exec('BEGIN IMMEDIATE');
           try {
-            rawDb.prepare(
-              'UPDATE users SET balance_sov = ROUND(balance_sov + ?, 4), updated_at = ? WHERE did = ?'
-            ).run(creditSov, Date.now(), principal.did);
-            const uRow = rawDb.prepare('SELECT balance_sov FROM users WHERE did = ?').get(principal.did) as any;
+            const curRow = rawDb.prepare('SELECT balance_sov FROM users WHERE did = ?').get(principal.did) as any;
+            const curUsov = curRow ? sovToUsov(Number(curRow.balance_sov || 0).toFixed(6)) : 0n;
+            const nextBal = usovToSovNumber(curUsov + netSov);
+            rawDb.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?').run(nextBal, Date.now(), principal.did);
             const memUser = sovraDb.findUserByDid(principal.did);
-            if (memUser && uRow) {
-              memUser.balanceSov = Number(uRow.balance_sov);
-              memUser.balance_sov = Number(uRow.balance_sov);
+            if (memUser) {
+              memUser.balanceSov = nextBal;
+              memUser.balance_sov = nextBal;
             }
             rawDb.exec('COMMIT');
           } catch (txErr) {
@@ -957,7 +964,57 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
     return true;
   }
 
-  // 6. POST /api/wallet/faucet/claim - Genesis 50 SOV Starter Grant
+  // 5b. GET /api/wallet/pou/status - 24-hour Proof-of-Usage Accumulator Status
+  if (url.pathname === '/api/wallet/pou/status' && req.method === 'GET') {
+    const principal = ctx.enforceAuth(req, res);
+    if (!principal) return true;
+    const sqEng = (sovraDb as any).getSqliteEngine?.();
+    if (!sqEng || typeof sqEng.getUsageAccumulator !== 'function') {
+      res.writeHead(503, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: 'PoU SQLite accumulator unavailable' }));
+      return true;
+    }
+    const status = sqEng.getUsageAccumulator(principal.did);
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, ...status }));
+    return true;
+  }
+
+  // 5c. POST /api/wallet/pou/heartbeat - Monotonic Replay-Protected Proof-of-Usage Heartbeat
+  if (url.pathname === '/api/wallet/pou/heartbeat' && req.method === 'POST') {
+    const { body, ok } = await readBoundedBody(req, res, 16 * 1024);
+    if (!ok) return true;
+    try {
+      const parsed = JSON.parse(body || '{}');
+      const principal = ctx.enforceAuth(req, res);
+      if (!principal) return true;
+      const requestedTarget = parsed.did || parsed.userDid;
+      if (requestedTarget && requestedTarget !== principal.did) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Forbidden: cannot submit PoU heartbeat for another DID' }));
+        return true;
+      }
+      const sqEng = (sovraDb as any).getSqliteEngine?.();
+      if (!sqEng || typeof sqEng.recordUsageHeartbeat !== 'function') {
+        res.writeHead(503, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'PoU SQLite accumulator unavailable' }));
+        return true;
+      }
+      const hb = sqEng.recordUsageHeartbeat({
+        userDid: principal.did,
+        sessionNonce: String(parsed.sessionNonce || ''),
+        attestationRef: String(parsed.attestationRef || ''),
+      });
+      res.writeHead(hb.statusCode, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(hb));
+    } catch (err: any) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: err?.message || 'Invalid PoU heartbeat request' }));
+    }
+    return true;
+  }
+
+  // 6. POST /api/wallet/faucet/claim - Genesis 50 SOV Starter Grant (24h PoU-gated, capped reserve pool, integer uSOV)
   if (url.pathname === '/api/wallet/faucet/claim' && req.method === 'POST') {
     const { body, ok } = await readBoundedBody(req, res, 64 * 1024);
     if (!ok) return true;
@@ -980,16 +1037,56 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
       const targetDid = principal.did;
       const requestedAmount = Number(parsed.amount || 50);
       const amount = Math.min(50, Math.max(1, isNaN(requestedAmount) ? 50 : requestedAmount));
+      const amountUsov = sovToUsov(amount.toFixed(6));
 
-      // Atomic 24-hour rate limiting & faucet credit inside a single BEGIN IMMEDIATE transaction
-      const sqlite = (sovraDb as any).getSqliteEngine?.()?.db;
+      // Atomic 24h PoU gate + 24h cooldown + capped reserve pool debit (integer uSOV) inside BEGIN IMMEDIATE
+      const sqEng = (sovraDb as any).getSqliteEngine?.();
+      const sqlite = sqEng?.db;
       const txId = 'tx_faucet_' + Date.now() + '_' + crypto.randomBytes(4).toString('hex');
       const now = Date.now();
-      let newBalance = amount;
+      let newBalance = usovToSovNumber(amountUsov);
+      let poolRemainingUsov: string | undefined;
 
-      if (sqlite) {
+      if (sqlite && sqEng) {
+        // Ensure schema tables exist before opening write transaction
+        if (typeof sqEng.getUsageAccumulator === 'function') {
+          sqEng.getUsageAccumulator(targetDid, now);
+        }
         sqlite.exec('BEGIN IMMEDIATE');
         try {
+          // 1. Strict 24-hour Proof-of-Usage gate (never bypassable in production!)
+          const enforcePou = process.env.NODE_ENV === 'production' || process.env.SOVRA_ENFORCE_POU !== 'false';
+          if (enforcePou) {
+            const currentWindow = new Date(now).toISOString().slice(0, 10);
+            const pouRow = sqlite.prepare(
+              'SELECT epoch_window, verified_seconds, attestation_ref FROM user_usage_accumulators WHERE user_did = ?'
+            ).get(targetDid) as any;
+            const verifiedSec = pouRow && pouRow.epoch_window === currentWindow ? Number(pouRow.verified_seconds || 0) : 0;
+            if (verifiedSec < POU_REQUIRED_SECONDS) {
+              sqlite.exec('ROLLBACK');
+              res.writeHead(403, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({
+                ok: false,
+                code: 'ERR_POU_NOT_SATISFIED',
+                error: `24-hour Proof-of-Usage required before claiming faucet grant (${verifiedSec}/${POU_REQUIRED_SECONDS}s verified).`,
+                verifiedSeconds: verifiedSec,
+                requiredSeconds: POU_REQUIRED_SECONDS,
+              }));
+              return true;
+            }
+            if (process.env.NODE_ENV === 'production' && (!pouRow || String(pouRow.attestation_ref || '').trim().length < 8)) {
+              sqlite.exec('ROLLBACK');
+              res.writeHead(403, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({
+                ok: false,
+                code: 'ERR_POU_ATTESTATION_REQUIRED',
+                error: 'Verified device/WebAuthn attestation is required for faucet claim in production.',
+              }));
+              return true;
+            }
+          }
+
+          // 2. Per-DID 24-hour cooldown
           const lastClaim = sqlite.prepare(`
             SELECT created_at FROM token_transfers
             WHERE tx_type = 'FAUCET_CLAIM' AND to_did = ?
@@ -1007,7 +1104,7 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
             }
           }
 
-          // Global 24h Risk Policy faucet cap guard & P&L cost tracking
+          // 3. Global 24h Risk Policy faucet cap guard & P&L cost tracking
           const faucetGuard = riskManagementEngine.checkAndRecordFaucetClaim(targetDid, amount);
           if (!faucetGuard.allowed) {
             sqlite.exec('ROLLBACK');
@@ -1016,37 +1113,46 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
             return true;
           }
 
-          // Ensure user exists in SQLite (with collision-safe unique handle derived from DID)
-          const user = sqlite.prepare('SELECT balance_sov FROM users WHERE did = ?').get(targetDid) as any;
-          if (!user) {
-            const baseHandle = String(principal.displayName || 'user').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 16) || 'user';
-            const uniqueHandle = `@${baseHandle}_${targetDid.slice(-6)}_${crypto.randomBytes(2).toString('hex')}`;
-            sqlite.prepare(`
-              INSERT INTO users (did, handle, display_name, avatar, avatar_bg, balance_sov, device_type, created_at, updated_at)
-              VALUES (?, ?, ?, '🎨', '#10b981', 0.0, 'BROWSER', ?, ?)
-            `).run(targetDid, uniqueHandle, principal.displayName || 'User', now, now);
+          // 4. Atomic integer uSOV reserve-pool deduction + 100M lifetime cap enforcement
+          const debit = sqEng.debitReservePoolAtomic({
+            poolId: FAUCET_RESERVE_POOL_ID,
+            toDid: targetDid,
+            amountUsov,
+            txType: 'FAUCET_CLAIM',
+            txId,
+            displayName: principal.displayName || 'User',
+            inTransaction: true,
+            nowMs: now,
+          });
+          if (!debit.ok) {
+            sqlite.exec('ROLLBACK');
+            res.writeHead(debit.statusCode, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, code: debit.code, error: debit.error }));
+            return true;
           }
+          newBalance = debit.newBalanceSov ?? newBalance;
+          poolRemainingUsov = debit.poolRemainingUsov?.toString();
 
-          sqlite.prepare('UPDATE users SET balance_sov = balance_sov + ?, updated_at = ? WHERE did = ?').run(amount, now, targetDid);
+          // Update cumulative claimed uSOV on PoU accumulator
           sqlite.prepare(`
-            INSERT INTO token_transfers (id, from_did, to_did, amount_sov, fee_sov, tx_type, created_at)
-            VALUES (?, 'did:sov:treasury_genesis', ?, ?, 0.0, 'FAUCET_CLAIM', ?)
-          `).run(txId, targetDid, amount, now);
+            UPDATE user_usage_accumulators
+            SET total_claimed_usov = CAST(CAST(total_claimed_usov AS INTEGER) + ? AS TEXT), updated_at = ?
+            WHERE user_did = ?
+          `).run(amountUsov.toString(), now, targetDid);
 
-          const updatedUser = sqlite.prepare('SELECT balance_sov FROM users WHERE did = ?').get(targetDid) as any;
-          newBalance = updatedUser ? Number(updatedUser.balance_sov) : amount;
           sqlite.exec('COMMIT');
         } catch (sqlErr) {
           try { sqlite.exec('ROLLBACK'); } catch {}
           throw sqlErr;
         }
       } else {
-        const faucetGuard = riskManagementEngine.checkAndRecordFaucetClaim(targetDid, amount);
-        if (!faucetGuard.allowed) {
-          res.writeHead(429, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: false, error: faucetGuard.reason || 'Global faucet budget exceeded', code: faucetGuard.code }));
-          return true;
-        }
+        res.writeHead(503, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          ok: false,
+          code: 'ERR_LEDGER_UNAVAILABLE',
+          error: 'Transactional SQLite ledger required for PoU-gated faucet claims.',
+        }));
+        return true;
       }
 
       // Sync memory
@@ -1061,7 +1167,7 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
         sovraDb.recordAnalyticsEvent({
           eventType: 'FAUCET_CLAIM',
           userDid: targetDid,
-          metadataJson: JSON.stringify({ amount, txType: 'GENESIS_TESTNET_FAUCET', txId })
+          metadataJson: JSON.stringify({ amount, amountUsov: amountUsov.toString(), txType: 'GENESIS_TESTNET_FAUCET', txId })
         });
       } catch (_) {}
 
@@ -1069,10 +1175,12 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
       res.end(JSON.stringify({
         ok: true,
         claimed: amount,
+        claimedUsov: amountUsov.toString(),
         amount,
         newBalance,
         newBalanceFiat: Number((newBalance * 3.0).toFixed(2)),
         currency: 'SOV',
+        poolRemainingUsov,
         txHash: txId,
         message: `🎁 ${amount.toFixed(2)} SOV Genesis Starter Grant claimed successfully!`,
       }));
@@ -1775,12 +1883,30 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
     const { body, ok } = await readBoundedBody(req, res, 64 * 1024);
     if (!ok) return true;
     try {
-      const webhookSecret = process.env.FIAT_WEBHOOK_SECRET || (process.env.NODE_ENV === 'test' ? 'sovra_test_webhook_secret_2026' : '');
+      const webhookSecret = process.env.FIAT_WEBHOOK_SECRET || '';
       const sigHeader = req.headers['x-webhook-signature'] || req.headers['x-provider-signature'];
       const signatureStr = Array.isArray(sigHeader) ? sigHeader[0] : sigHeader;
+      const tsHeader = req.headers['x-webhook-timestamp'];
+      const tsStr = Array.isArray(tsHeader) ? tsHeader[0] : tsHeader;
+
+      // Optional timestamp replay guard when header is supplied (max 5 min skew)
+      if (tsStr !== undefined && String(tsStr).trim() !== '') {
+        const tsNum = Number(tsStr);
+        if (!Number.isFinite(tsNum) || Math.abs(Date.now() - (tsNum < 1e12 ? tsNum * 1000 : tsNum)) > 5 * 60 * 1000) {
+          res.writeHead(401, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: false, error: 'Unauthorized: Webhook timestamp expired or invalid' }));
+          return true;
+        }
+      }
+
+      if (!webhookSecret) {
+        res.writeHead(503, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Webhook secret is not configured' }));
+        return true;
+      }
 
       let signatureValid = false;
-      if (webhookSecret && signatureStr) {
+      if (signatureStr) {
         try {
           const expectedSig = crypto.createHmac('sha256', webhookSecret).update(body || '').digest('hex');
           const sigBuf = Buffer.from(signatureStr, 'utf8');
@@ -1789,13 +1915,6 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
             signatureValid = true;
           }
         } catch (_) {}
-      } else if (
-        process.env.NODE_ENV !== 'production' &&
-        (process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST)) &&
-        !signatureStr
-      ) {
-        // In local test suite execution without explicit secret headers, permit test mocks
-        signatureValid = true;
       }
 
       if (!signatureValid) {
@@ -1826,7 +1945,8 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
         return true;
       }
 
-      const sovToCredit = Number((amountFiat / 10).toFixed(4));
+      const reqSovUsov = sovToUsov((Number(amountFiat) / 10).toFixed(6));
+      const sovToCredit = usovToSovNumber(reqSovUsov);
       const fiatGuard = riskManagementEngine.checkAndRecordFiatOnRamp(userDid, sovToCredit, finalPaymentId);
       if (!fiatGuard.allowed) {
         res.writeHead(429, { 'Content-Type': 'application/json' });
@@ -1846,8 +1966,7 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
       const targetPool = payload.tokenAddress
         ? (dbAny.db?.amm_pools || []).find((pl: any) => pl.tokenAddress === String(payload.tokenAddress).trim())
         : null;
-      const reqSovUsov = BigInt(Math.round(sovToCredit * 1_000_000));
-      let nextBal = Math.round(((Number(user.balanceSov ?? user.balance_sov ?? 0)) + sovToCredit) * 10_000) / 10_000;
+      let nextBal = usovToSovNumber(sovToUsov(Number(user.balanceSov ?? user.balance_sov ?? 0).toFixed(6)) + reqSovUsov);
 
       if (sqliteRaw) {
         sqliteRaw.exec('BEGIN IMMEDIATE');
@@ -2177,9 +2296,11 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
           if (sqliteRaw) {
             sqliteRaw.exec('BEGIN IMMEDIATE');
             try {
-              sqliteRaw.prepare('UPDATE users SET balance_sov = balance_sov + ?, updated_at = ? WHERE did = ?').run(amountSov, Date.now(), principal.did);
-              const r = sqliteRaw.prepare('SELECT balance_sov FROM users WHERE did = ?').get(principal.did) as any;
-              if (r && typeof r.balance_sov === 'number') refundedBal = Math.round(r.balance_sov * 10_000) / 10_000;
+              const curRow = sqliteRaw.prepare('SELECT balance_sov FROM users WHERE did = ?').get(principal.did) as any;
+              const refundUsov = sovToUsov(amountSov.toFixed(6));
+              const nextUsov = sovToUsov(Number(curRow?.balance_sov || 0).toFixed(6)) + refundUsov;
+              refundedBal = usovToSovNumber(nextUsov);
+              sqliteRaw.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?').run(refundedBal, Date.now(), principal.did);
               sqliteRaw.exec('COMMIT');
             } catch {
               try { sqliteRaw.exec('ROLLBACK'); } catch {}
@@ -2712,11 +2833,11 @@ export async function handleWalletRoutes(ctx: WalletRouteContext): Promise<boole
       if (sqliteRaw) {
         sqliteRaw.exec('BEGIN IMMEDIATE');
         try {
-          sqliteRaw.prepare('UPDATE users SET balance_sov = balance_sov + ?, updated_at = ? WHERE did = ?').run(existing.amountSov, now, existing.userDid);
-          const row = sqliteRaw.prepare('SELECT balance_sov FROM users WHERE did = ?').get(existing.userDid) as any;
-          if (row && typeof row.balance_sov === 'number') {
-            refundedBalFromDb = Math.round(row.balance_sov * 10_000) / 10_000;
-          }
+          const curRow = sqliteRaw.prepare('SELECT balance_sov FROM users WHERE did = ?').get(existing.userDid) as any;
+          const refundUsov = sovToUsov(Number(existing.amountSov || 0).toFixed(6));
+          const nextUsov = sovToUsov(Number(curRow?.balance_sov || 0).toFixed(6)) + refundUsov;
+          refundedBalFromDb = usovToSovNumber(nextUsov);
+          sqliteRaw.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?').run(refundedBalFromDb, now, existing.userDid);
           sqliteRaw.exec('COMMIT');
         } catch (sqlErr) {
           try { sqliteRaw.exec('ROLLBACK'); } catch {}

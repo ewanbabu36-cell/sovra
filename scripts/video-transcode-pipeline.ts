@@ -19,7 +19,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { execSync, spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { sovraDb } from './database-engine.ts';
 
 export interface TranscodeJobOptions {
@@ -804,7 +804,13 @@ export class VideoTranscodePipeline {
         // Extract real storyboard thumbnail frames via FFmpeg
         const thumbFormat = path.join(storyboardDir, 'thumb_%d.jpg');
         try {
-          execSync(`"${bin}" -y -i "${rawFilePath}" -vf "fps=1/${Math.ceil(segmentDuration)},scale=320:180" -q:v 3 "${thumbFormat}"`, {
+          execFileSync(bin, [
+            '-y',
+            '-i', rawFilePath,
+            '-vf', `fps=1/${Math.ceil(segmentDuration)},scale=320:180`,
+            '-q:v', '3',
+            thumbFormat,
+          ], {
             stdio: 'ignore',
             timeout: 30000,
           });

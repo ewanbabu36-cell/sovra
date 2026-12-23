@@ -746,6 +746,60 @@ export const MIGRATIONS: Migration[] = [
     },
     down: (db: DatabaseSync) => {},
   },
+  // -------------------------------------------------------------
+  // MIGRATION 011: Proof-of-Usage Accumulator & Capped Reserve Pools
+  // -------------------------------------------------------------
+  {
+    version: 11,
+    name: '011_pou_and_reserve_pools',
+    checksum: 'sha256_011_pou_and_reserve_pools_v1',
+    up: (db: DatabaseSync) => {
+      const now = Date.now();
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS user_usage_accumulators (
+          user_did TEXT PRIMARY KEY,
+          epoch_window TEXT NOT NULL,
+          verified_seconds INTEGER NOT NULL DEFAULT 0,
+          attestation_ref TEXT NOT NULL DEFAULT '',
+          last_heartbeat_at INTEGER NOT NULL DEFAULT 0,
+          session_nonce_hash TEXT NOT NULL DEFAULT '',
+          heartbeat_count INTEGER NOT NULL DEFAULT 0,
+          total_claimed_usov TEXT NOT NULL DEFAULT '0',
+          updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_pou_epoch ON user_usage_accumulators(epoch_window);
+
+        CREATE TABLE IF NOT EXISTS pou_heartbeat_nonces (
+          nonce_hash TEXT PRIMARY KEY,
+          user_did TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_pou_nonces_user ON pou_heartbeat_nonces(user_did, created_at);
+
+        CREATE TABLE IF NOT EXISTS monetary_reserve_pools (
+          pool_id TEXT PRIMARY KEY,
+          cap_usov TEXT NOT NULL,
+          remaining_usov TEXT NOT NULL,
+          disbursed_usov TEXT NOT NULL DEFAULT '0',
+          updated_at INTEGER NOT NULL
+        );
+      `);
+      // Seed capped sub-pools allocated from genesis/community reserve (500K faucet + 1M referral).
+      db.prepare(`
+        INSERT OR IGNORE INTO monetary_reserve_pools (pool_id, cap_usov, remaining_usov, disbursed_usov, updated_at)
+        VALUES ('community_faucet', '500000000000', '500000000000', '0', ?)
+      `).run(now);
+      db.prepare(`
+        INSERT OR IGNORE INTO monetary_reserve_pools (pool_id, cap_usov, remaining_usov, disbursed_usov, updated_at)
+        VALUES ('community_referral', '1000000000000', '1000000000000', '0', ?)
+      `).run(now);
+    },
+    down: (db: DatabaseSync) => {
+      db.exec('DROP TABLE IF EXISTS pou_heartbeat_nonces;');
+      db.exec('DROP TABLE IF EXISTS user_usage_accumulators;');
+      db.exec('DROP TABLE IF EXISTS monetary_reserve_pools;');
+    },
+  },
 ];
 
 export class SqliteMigrationRunner {

@@ -339,7 +339,7 @@ export async function handleVideoRoutes(ctx: VideoRouteContext): Promise<boolean
         ...found,
         views: realViews > 0 ? realViews : (found.views || 0),
         viewsText: realViews > 0
-          ? (realViews >= 1000 ? `${(realViews / 1000).toFixed(1)}K views` : `${realViews} views`)
+          ? (realViews >= 1000 ? `${(realViews / 1000).toFixed(1)}K views` : `${realViews} ${realViews === 1 ? 'view' : 'views'}`)
           : (found.viewsText || '0 views'),
       };
     }

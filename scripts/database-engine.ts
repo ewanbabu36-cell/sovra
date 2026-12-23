@@ -28,6 +28,7 @@ import {
   formatScaledToFiat,
 } from './core/ledger-math.ts';
 import { SovraStore } from './storage/sovra-store.ts';
+import { sovToUsov, usovToSovNumber } from './core/monetary-policy.ts';
 import { generateBip39RecoveryPhrase, validateBip39RecoveryPhrase, BIP39_ENGLISH_WORDLIST } from './bip39.ts';
 import {
   evaluatePsiBlindedQueries,
@@ -3645,7 +3646,7 @@ export class SovraDatabaseEngine {
       this.db.reels = this.getSeedReels();
     }
     if (!Array.isArray(this.db.posts) || this.db.posts.length === 0) {
-      this.db.posts = this.getSeedPosts();
+      this.db.posts = process.env.SOVRA_ENABLE_SEED_FEED === 'true' ? this.getSeedPosts() : [];
     }
     return this.db;
   }
@@ -4085,9 +4086,11 @@ export class SovraDatabaseEngine {
       });
     }
 
+    this.syncAuthorProfileAcrossPosts(record);
     this.saveHotPath(true);
     try {
       this.sqliteEngine?.upsertUser(record);
+      this.sqliteEngine?.updateAuthorAcrossPosts?.(record);
     } catch (_) {}
     return record;
   }
@@ -4120,11 +4123,29 @@ export class SovraDatabaseEngine {
     }
 
     this.logActivity('PROFILE_UPDATED', user.did, user.handle, `Updated profile photo for ${user.displayName}`);
+    this.syncAuthorProfileAcrossPosts(user);
     this.save();
     try {
       this.sqliteEngine?.upsertUser(user);
+      this.sqliteEngine?.updateAuthorAcrossPosts?.(user);
     } catch (_) {}
     return user;
+  }
+
+  private syncAuthorProfileAcrossPosts(user: UserRecord): void {
+    if (!user?.did || !Array.isArray(this.db.posts)) return;
+    const nextName = (user.displayName || user.name || '').trim();
+    for (const p of this.db.posts) {
+      if (!p || p.authorDid !== user.did) continue;
+      if ((p as any).authorType === 'page' || (p as any).authorType === 'channel') continue;
+      if (nextName) p.authorName = nextName;
+      if (user.handle) (p as any).authorHandle = user.handle;
+      if (user.avatar) p.authorAvatar = user.avatar;
+      if (user.avatarBg) p.authorAvatarBg = user.avatarBg;
+      if (user.avatarDataUrl) p.authorAvatarDataUrl = user.avatarDataUrl;
+      else delete p.authorAvatarDataUrl;
+    }
+    this.invalidateFeedCache();
   }
 
   public updateUserCover(did: string, coverDataUrl: string): UserRecord | undefined {
@@ -4842,13 +4863,39 @@ export class SovraDatabaseEngine {
           'Cycle 3 Test Post',
           'Stress test post'
         ];
+        const badAuthors = new Set([
+          'Sovereign Author',
+          'Alice Sovereign',
+          'Bench User',
+          'User',
+          'Alice Sec',
+          'Alice PreLaunch Auditor',
+          'Alice Race Leader',
+          'Alice',
+          'Fediverse Creator',
+          'Creator Node',
+          'SEC-07 Session User',
+          'Bob Operator',
+          'Cycle 3 Hardening User',
+          'Cycle 5 Hardening User',
+          'Twitter Parity Tester',
+          'Media Creator Alice',
+          'Offline Sync User',
+          'Persona Author Node',
+          'Global Mesh Dispatches',
+          'Metropolis Roastery',
+          'Sovereign Publisher',
+          'Alice ⚡ P2P Architect',
+          'Mesh Labs AI',
+        ]);
         for (const sqp of sqPosts) {
           if (sqp && sqp.caption === undefined) {
             sqp.caption = (sqp as any).text ?? (sqp as any).title ?? '';
           }
-          if (!isTestEnv && sqp && sqp.caption) {
-            const cap = String(sqp.caption);
-            if (badPatterns.some(pat => cap.includes(pat))) {
+          if (!isTestEnv && sqp) {
+            const cap = String(sqp.caption || '');
+            const aName = String(sqp.authorName || '').trim();
+            if (badPatterns.some(pat => cap.includes(pat)) || badAuthors.has(aName) || String(sqp.id || '').startsWith('post-seed-') || String(sqp.id || '').startsWith('audit_post_') || String(sqp.id || '').startsWith('csam_test_') || String(sqp.id || '').startsWith('pol_post_') || String(sqp.id || '').startsWith('post_mod_')) {
               continue;
             }
           }
@@ -4863,9 +4910,41 @@ export class SovraDatabaseEngine {
             if ((!existing.comments || existing.comments.length === 0) && sqp.comments && sqp.comments.length > 0) {
               existing.comments = sqp.comments;
             }
+            if ((!existing.reactions || Object.keys(existing.reactions).length === 0) && (sqp as any).reactions && Object.keys((sqp as any).reactions).length > 0) {
+              existing.reactions = (sqp as any).reactions;
+              existing.likedByDids = sqp.likedByDids || existing.likedByDids || [];
+              existing.likesCount = Math.max(Number(existing.likesCount || 0), Number(sqp.likesCount || 0));
+            }
           }
         }
       } catch (_) {}
+    }
+    const userByDid = new Map<string, UserRecord>();
+    for (const u of this.db.users) {
+      if (u?.did) userByDid.set(u.did, u);
+    }
+    for (const p of posts) {
+      if (!p || !p.authorDid) continue;
+      if ((p as any).authorType === 'page' || (p as any).authorType === 'channel') continue;
+      let author = userByDid.get(p.authorDid);
+      if (!author && this.sqliteEngine && !this.unknownDids.has(p.authorDid)) {
+        try {
+          const sqU = this.sqliteEngine.getUserByDid(p.authorDid);
+          if (sqU) {
+            userByDid.set(p.authorDid, sqU);
+            author = sqU;
+          }
+        } catch (_) {}
+      }
+      if (author) {
+        const latestName = (author.displayName || author.name || '').trim();
+        if (latestName) p.authorName = latestName;
+        if (author.handle) (p as any).authorHandle = author.handle;
+        if (author.avatar) p.authorAvatar = author.avatar;
+        if (author.avatarBg) p.authorAvatarBg = author.avatarBg;
+        if (author.avatarDataUrl) p.authorAvatarDataUrl = author.avatarDataUrl;
+        else delete p.authorAvatarDataUrl;
+      }
     }
     return posts;
   }
@@ -4894,12 +4973,15 @@ export class SovraDatabaseEngine {
     }
     this.load();
     const sourcePosts = this.getAllPosts();
+    const allowSeeds = process.env.SOVRA_ENABLE_SEED_FEED === 'true';
+    const isSeedId = (id?: string) => Boolean(id && String(id).startsWith('post-seed-'));
     if (!viewerDid) {
       const publicFiltered = sourcePosts.filter(p => {
+        if (!allowSeeds && isSeedId(p.id)) return false;
         if (p.moderationState === 'HIDDEN' || p.moderationState === 'REMOVED') return false;
         return (p.visibility || 'public') === 'public';
       });
-      if (publicFiltered.length < 5) {
+      if (allowSeeds && publicFiltered.length < 5) {
         const existingIds = new Set(publicFiltered.map(p => p.id));
         const seeds = this.getSeedPosts();
         for (const s of seeds) {
@@ -4909,6 +4991,7 @@ export class SovraDatabaseEngine {
           }
         }
       }
+      publicFiltered.sort((a, b) => (Number(b.timestamp || (b as any).createdAt || 0) - Number(a.timestamp || (a as any).createdAt || 0)));
       this.cachedFeedPostsMap.set(cacheKey, { time: now, posts: publicFiltered });
       return publicFiltered;
     }
@@ -4928,6 +5011,7 @@ export class SovraDatabaseEngine {
     }
 
     const filtered = sourcePosts.filter(p => {
+      if (!allowSeeds && isSeedId(p.id)) return false;
       if (p.moderationState === 'HIDDEN' || p.moderationState === 'REMOVED') return false;
       if (Array.isArray(p.hiddenByDids) && p.hiddenByDids.includes(viewerDid)) return false;
       if (viewerBlockedDids.has(p.authorDid)) return false;
@@ -4942,9 +5026,7 @@ export class SovraDatabaseEngine {
       return true;
     });
 
-    // Cold-Start Elimination: If user's visible feed has fewer than 5 posts,
-    // seamlessly blend in high-reputation sovereign seed posts so new users never face an empty room.
-    if (filtered.length < 5) {
+    if (allowSeeds && filtered.length < 5) {
       const existingIds = new Set(filtered.map(p => p.id));
       const seeds = this.getSeedPosts();
       for (const s of seeds) {
@@ -4955,6 +5037,7 @@ export class SovraDatabaseEngine {
       }
     }
 
+    filtered.sort((a, b) => (Number(b.timestamp || (b as any).createdAt || 0) - Number(a.timestamp || (a as any).createdAt || 0)));
     this.cachedFeedPostsMap.set(cacheKey, { time: now, posts: filtered });
     return filtered;
   }
@@ -5220,8 +5303,13 @@ export class SovraDatabaseEngine {
     }
     const count = Object.keys(post.reactions).length;
     post.likesCount = count;
-    this.save();
-    return { ok: true, reaction: post.reactions[userDid] || '', reactionsCount: count, reactions: post.reactions, summary };
+    post.isLiked = Boolean(post.reactions[userDid]);
+    this.invalidateFeedCache();
+    this.saveHotPath(true);
+    try {
+      this.sqliteEngine?.recordPostReactions?.(postId, post.reactions, post.likedByDids, count);
+    } catch (_) {}
+    return { ok: true, reaction: post.reactions[userDid] || '', reactionsCount: count, reactions: { ...post.reactions }, summary };
   }
 
   public getPostReactionsBreakdown(postId: string): { ok: boolean; totalCount: number; reactions: Record<string, string>; summary: Record<string, number>; users: Array<{ did: string; name: string; avatar?: string; emoji: string }> } {
@@ -8887,15 +8975,15 @@ export class SovraDatabaseEngine {
           uRow = { balance_sov: 0.0 };
         }
         const nowTs = Date.now();
-        sqDb.prepare('UPDATE users SET balance_sov = balance_sov + ?, updated_at = ? WHERE did = ?').run(amount, nowTs, creatorDid);
+        const payoutUsov = sovToUsov(Number(amount).toFixed(6));
+        const curUsov = sovToUsov(Number(uRow?.balance_sov || 0).toFixed(6));
+        const nextDbBal = usovToSovNumber(curUsov + payoutUsov);
+        sqDb.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?').run(nextDbBal, nowTs, creatorDid);
         sqDb.prepare(`
           INSERT INTO token_transfers (id, from_did, to_did, amount_sov, fee_sov, tx_type, created_at)
           VALUES (?, 'did:sov:creator_vault', ?, ?, 0.0, 'CREATOR_PAYOUT', ?)
-        `).run(payoutId, creatorDid, amount, nowTs);
-        const refetched = sqDb.prepare('SELECT balance_sov FROM users WHERE did = ?').get(creatorDid);
-        if (refetched && typeof refetched.balance_sov === 'number') {
-          newBal = refetched.balance_sov;
-        }
+        `).run(payoutId, creatorDid, usovToSovNumber(payoutUsov), nowTs);
+        newBal = nextDbBal;
       } catch (sqlErr) {
         console.warn('[claimCreatorPayout] SQLite sync error:', sqlErr);
       }
@@ -9316,9 +9404,20 @@ export class SovraDatabaseEngine {
     sourceTx?: string;
   }): { ok: boolean; newBalance: number; depositRecord?: any; error?: string } {
     this.load();
-    const amount = Number(params.amount);
-    if (isNaN(amount) || amount <= 0) {
+    const amountNum = Number(params.amount);
+    if (!Number.isFinite(amountNum) || amountNum <= 0) {
       return { ok: false, newBalance: 0, error: 'Invalid deposit amount specified' };
+    }
+    const deltaUsov = BigInt(Math.round(amountNum * 1_000_000));
+    if (deltaUsov <= 0n) {
+      return { ok: false, newBalance: 0, error: 'Deposit amount below 1 uSOV minimum' };
+    }
+    const maxCapUsov = 100_000_000_000_000n;
+    if (this.sqliteEngine && typeof (this.sqliteEngine as any).getTotalUserBalancesUsov === 'function') {
+      const totalUsov: bigint = (this.sqliteEngine as any).getTotalUserBalancesUsov();
+      if (totalUsov + deltaUsov > maxCapUsov) {
+        return { ok: false, newBalance: 0, error: 'ERR_GLOBAL_SUPPLY_CAP_EXCEEDED: 100M SOV hard cap reached' };
+      }
     }
     let user = this.db.users.find(u => u.did === params.did);
     if (!user) {
@@ -9341,29 +9440,46 @@ export class SovraDatabaseEngine {
         } catch (_) {}
       }
     }
-    const currentBalance = typeof user.balanceSov === 'number' ? user.balanceSov : 0.0;
-    const newBalance = Math.round((currentBalance + amount) * 100) / 100;
-    user.balanceSov = newBalance;
+    const currentUsov = BigInt(Math.round((typeof user.balanceSov === 'number' && Number.isFinite(user.balanceSov) ? user.balanceSov : 0.0) * 1_000_000));
+    let newUsov = currentUsov + deltaUsov;
     if (this.sqliteEngine) {
-      try {
-        const rawDb = this.sqliteEngine.getRawDb?.();
-        if (rawDb) {
-          rawDb.prepare('UPDATE users SET balance_sov = ? WHERE did = ?').run(newBalance, params.did);
+      const rawDb = this.sqliteEngine.getRawDb?.();
+      if (rawDb) {
+        rawDb.exec('BEGIN IMMEDIATE');
+        try {
+          const row = rawDb.prepare('SELECT balance_sov FROM users WHERE did = ?').get(params.did) as any;
+          const dbCurUsov = row ? BigInt(Math.round(Number(row.balance_sov || 0) * 1_000_000)) : currentUsov;
+          newUsov = dbCurUsov + deltaUsov;
+          const totalRow = rawDb.prepare('SELECT COALESCE(SUM(ROUND(balance_sov * 1000000)), 0) AS t FROM users').get() as any;
+          if (BigInt(Math.round(Number(totalRow?.t || 0))) + deltaUsov > maxCapUsov) {
+            rawDb.exec('ROLLBACK');
+            return { ok: false, newBalance: Number(dbCurUsov) / 1_000_000, error: 'ERR_GLOBAL_SUPPLY_CAP_EXCEEDED: 100M SOV hard cap reached' };
+          }
+          const newBalDb = Number(newUsov) / 1_000_000;
+          rawDb.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?').run(newBalDb, Date.now(), params.did);
+          rawDb.exec('COMMIT');
+        } catch (err) {
+          try { rawDb.exec('ROLLBACK'); } catch {}
+          throw err;
         }
-      } catch (_) {}
+      }
     }
+    const newBalance = Number(newUsov) / 1_000_000;
+    const amount = Number(deltaUsov) / 1_000_000;
+    user.balanceSov = newBalance;
 
+    const voucherId = 'deposit_' + Date.now() + '_' + crypto.randomBytes(6).toString('hex');
     const record = {
-      voucherId: 'deposit_' + Date.now() + '_' + crypto.randomBytes(6).toString('hex'),
+      voucherId,
       type: 'deposit',
       recipientDid: params.did,
-      sourceTx: params.sourceTx || ('0x' + crypto.randomBytes(32).toString('hex')),
+      sourceTx: params.sourceTx || (`local_deposit:${voucherId}`),
       totalAmount: amount.toString(),
       creatorAmount: amount.toString(),
       seederAmount: '0',
       platformAmount: '0',
       timestamp: Date.now(),
-      status: 'confirmed_on_l1',
+      status: params.sourceTx ? 'pending_verification' : 'local_ledger_recorded',
     };
     if (!Array.isArray(this.db.tip_vouchers)) {
       this.db.tip_vouchers = [];
@@ -12918,6 +13034,20 @@ export class SovraDatabaseEngine {
     if (!Array.isArray(this.db.notifications)) this.db.notifications = [];
     if (notif.recipientDid === notif.senderDid) return {} as any;
 
+    if (notif.type === 'friend_request' || notif.type === 'friend_accept') {
+      const now = Date.now();
+      const existingDup = this.db.notifications.find(n =>
+        n.recipientDid === notif.recipientDid &&
+        n.senderDid === notif.senderDid &&
+        n.type === notif.type &&
+        (
+          (notif.type === 'friend_request' && !n.isRead) ||
+          (now - Number(n.createdAt || 0) < 60000)
+        )
+      );
+      if (existingDup) return existingDup;
+    }
+
     const sender = this.db.users.find(u => u.did === notif.senderDid);
     const record: NotificationRecord = {
       id: 'notif-' + Date.now() + '-' + crypto.randomBytes(4).toString('hex'),
@@ -15466,14 +15596,15 @@ export class SovraDatabaseEngine {
             Date.now(),
           );
         }
-        const updateRes = sqDb
-          .prepare('UPDATE users SET balance_sov = ROUND(balance_sov - ?, 4), updated_at = ? WHERE did = ? AND balance_sov >= ?')
-          .run(amountNum, Date.now(), user.did, amountNum);
-        if (updateRes.changes !== 1) {
+        const curRow = sqDb.prepare('SELECT balance_sov FROM users WHERE did = ?').get(user.did) as any;
+        const curUsov = curRow ? sovToUsov(Number(curRow.balance_sov || 0).toFixed(6)) : -1n;
+        const debitUsov = sovToUsov(amountNum.toFixed(6));
+        if (curUsov < debitUsov) {
           throw new Error(`Insufficient SQLite balance or missing user for bridge transfer (${user.did})`);
         }
-        const updatedRow = sqDb.prepare('SELECT balance_sov FROM users WHERE did = ?').get(user.did) as any;
-        persistedBalance = Number(updatedRow?.balance_sov);
+        const nextDbBal = usovToSovNumber(curUsov - debitUsov);
+        sqDb.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?').run(nextDbBal, Date.now(), user.did);
+        persistedBalance = nextDbBal;
         sqDb.exec('COMMIT');
       } catch (err) {
         try { sqDb.exec('ROLLBACK'); } catch {}
@@ -19363,32 +19494,87 @@ export class SovraDatabaseEngine {
       this.db.financial_ledger = [];
     }
 
-    const gross = Number(entry.grossAmountSov || entry.grossSov || 0);
+    const grossRaw = Number(entry.grossAmountSov || entry.grossSov || 0);
+    const grossUsov = BigInt(Math.max(0, Math.round((Number.isFinite(grossRaw) ? grossRaw : 0) * 1_000_000)));
     const configuredRate = Number((this.sqliteEngine as any)?.getPlatformTakeRate?.() ?? 5.0);
     const effectiveRatePct = Math.max(2.5, Number.isFinite(configuredRate) && configuredRate > 0 ? configuredRate : 5.0);
-    const platformFee = Math.round(gross * (effectiveRatePct / 100) * 1000) / 1000;
-    const netCreator = Math.round((gross - platformFee) * 1000) / 1000;
+    const rateBps = BigInt(Math.round(effectiveRatePct * 100));
+    const platformFeeUsov = (grossUsov * rateBps) / 10_000n;
+    const netCreatorUsov = grossUsov - platformFeeUsov;
     const customerDid = entry.customerDid || entry.payerDid || '';
 
-    // Check referral attribution (2% viral referral reward)
+    // Referral attribution (up to 2% funded STRICTLY out of platformFeeUsov — zero unbacked minting!)
     let referrerDid: string | undefined;
-    let referralRewardSov: number | undefined;
+    let referralRewardUsov = 0n;
     const referrals = this.db.creator_referrals || [];
     const ref = referrals.find(r => r.refereeDid === customerDid && r.expiresAt > Date.now());
-    if (ref) {
+    if (ref && grossUsov > 0n) {
       referrerDid = ref.referrerDid;
-      referralRewardSov = Math.round(gross * 0.02 * 1000) / 1000;
-      const referrerUser = this.findUserByDid(referrerDid);
-      if (referrerUser) {
-        referrerUser.balanceSov = Math.round(((referrerUser.balanceSov || 0) + referralRewardSov) * 100) / 100;
-      }
+      const desiredRefUsov = (grossUsov * 200n) / 10_000n;
+      referralRewardUsov = desiredRefUsov <= platformFeeUsov ? desiredRefUsov : platformFeeUsov;
+    }
+    const netPlatformFeeUsov = platformFeeUsov - referralRewardUsov;
+    // Conservation assertion: creator + referrer + netPlatform == gross
+    if (netCreatorUsov + referralRewardUsov + netPlatformFeeUsov !== grossUsov) {
+      throw new Error('LEDGER_CONSERVATION_VIOLATION: split sum != gross uSOV');
     }
 
-    // Direct instant settlement into creator wallet
-    if (entry.creatorDid && entry.creatorDid !== 'did:sovra:network_treasury') {
-      const creatorUser = this.findUserByDid(entry.creatorDid);
-      if (creatorUser) {
-        creatorUser.balanceSov = Math.round(((creatorUser.balanceSov || 0) + netCreator) * 100) / 100;
+    const gross = Number(grossUsov) / 1_000_000;
+    const platformFee = Number(netPlatformFeeUsov) / 1_000_000;
+    const netCreator = Number(netCreatorUsov) / 1_000_000;
+    const referralRewardSov = referralRewardUsov > 0n ? Number(referralRewardUsov) / 1_000_000 : undefined;
+
+    // Atomic settlement to SQLite (when available) + memory mirror
+    const rawDb = this.sqliteEngine?.getRawDb?.();
+    if (rawDb && (referralRewardUsov > 0n || (entry.creatorDid && entry.creatorDid !== 'did:sovra:network_treasury' && netCreatorUsov > 0n))) {
+      const settleNow = Date.now();
+      rawDb.exec('BEGIN IMMEDIATE');
+      try {
+        if (referralRewardUsov > 0n && referrerDid) {
+          const rRow = rawDb.prepare('SELECT balance_sov FROM users WHERE did = ?').get(referrerDid) as any;
+          if (rRow) {
+            const nextRef = Number(BigInt(Math.round(Number(rRow.balance_sov || 0) * 1_000_000)) + referralRewardUsov) / 1_000_000;
+            rawDb.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?').run(nextRef, settleNow, referrerDid);
+            const referrerUser = this.findUserByDid(referrerDid);
+            if (referrerUser) referrerUser.balanceSov = nextRef;
+          } else {
+            const referrerUser = this.findUserByDid(referrerDid);
+            if (referrerUser) {
+              referrerUser.balanceSov = Number(BigInt(Math.round((referrerUser.balanceSov || 0) * 1_000_000)) + referralRewardUsov) / 1_000_000;
+            }
+          }
+        }
+        if (entry.creatorDid && entry.creatorDid !== 'did:sovra:network_treasury' && netCreatorUsov > 0n) {
+          const cRow = rawDb.prepare('SELECT balance_sov FROM users WHERE did = ?').get(entry.creatorDid) as any;
+          if (cRow) {
+            const nextCre = Number(BigInt(Math.round(Number(cRow.balance_sov || 0) * 1_000_000)) + netCreatorUsov) / 1_000_000;
+            rawDb.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?').run(nextCre, settleNow, entry.creatorDid);
+            const creatorUser = this.findUserByDid(entry.creatorDid);
+            if (creatorUser) creatorUser.balanceSov = nextCre;
+          } else {
+            const creatorUser = this.findUserByDid(entry.creatorDid);
+            if (creatorUser) {
+              creatorUser.balanceSov = Number(BigInt(Math.round((creatorUser.balanceSov || 0) * 1_000_000)) + netCreatorUsov) / 1_000_000;
+            }
+          }
+        }
+        rawDb.exec('COMMIT');
+      } catch (err) {
+        try { rawDb.exec('ROLLBACK'); } catch {}
+        throw err;
+      }
+    } else {
+      if (referralRewardUsov > 0n && referrerDid) {
+        const referrerUser = this.findUserByDid(referrerDid);
+        if (referrerUser) {
+          referrerUser.balanceSov = Number(BigInt(Math.round((referrerUser.balanceSov || 0) * 1_000_000)) + referralRewardUsov) / 1_000_000;
+        }
+      }
+      if (entry.creatorDid && entry.creatorDid !== 'did:sovra:network_treasury' && netCreatorUsov > 0n) {
+        const creatorUser = this.findUserByDid(entry.creatorDid);
+        if (creatorUser) {
+          creatorUser.balanceSov = Number(BigInt(Math.round((creatorUser.balanceSov || 0) * 1_000_000)) + netCreatorUsov) / 1_000_000;
+        }
       }
     }
 

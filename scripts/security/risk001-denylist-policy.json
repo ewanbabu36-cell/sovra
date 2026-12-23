@@ -1,89 +1,188 @@
 {
-  "version": 1,
+  "version": 2,
   "productionCriticalPatterns": [
     "chain/genesis.json",
     "chain/sovra-mainnet-node/genesis.json",
     "chain/sovra-mainnet-node/config.json",
     "chain/sovra-mainnet-node/keyring/",
     "deploy/",
-    "docker/"
+    "docker/",
+    "infra/"
+  ],
+  "publicDenylistFiles": [
+    {
+      "path": "experimental/sovra-cosmos/x/sovragov/denylist.go",
+      "allowedFingerprints": [
+        "2a806ca82d506a02",
+        "664a83c922035ce2",
+        "cb55be9a3d2afab1",
+        "d96f6140a4c4ae79",
+        "d59f04a06ab02d38"
+      ],
+      "justification": "Intentional runtime denylist module containing public-only SHA-256 fingerprints and legacy addresses of the 5 burned 9bc310b keys so consensus/governance rejects them permanently. Zero private key material present.",
+      "allowOnlyPublicMetadata": true
+    }
   ],
   "historicalExceptions": [
     {
       "path": "chain/genesis-phase2-public.json",
-      "justification": "Archived Phase 2 public testnet genesis fixture (public keys/addresses only; chain_id=sovra-testnet-0)",
+      "allowedFingerprints": [
+        "2a806ca82d506a02",
+        "664a83c922035ce2",
+        "cb55be9a3d2afab1",
+        "d96f6140a4c4ae79"
+      ],
+      "justification": "Archived Phase 2 public testnet genesis fixture (public keys/addresses only; chain_id=sovra-testnet-0); note total accounts=31T uSOV fails GenesisCap=30T",
+      "owner": "PENDING_OWNER_ASSIGNMENT",
       "approvedBy": "PENDING_OWNER_SIGN_OFF",
       "expiresOn": "2027-03-31",
+      "activeDeploymentExclusion": "Not mounted by docker/, deploy/, or infra/; chain_id=sovra-testnet-0 (referenced only by legacy Phase 2 scripts join-testnet-validator.{sh,ps1} & orchestrate-phase2-seeds.ps1 — scripts must be retired before approval)",
+      "ciBehaviorAfterExpiry": "FAIL_CLOSED",
       "allowOnlyPublicMetadata": true
     },
     {
       "path": "chain/mytestnet/node0/config.json",
-      "justification": "Archived local testnet config fixture (public node_address only; chain_id=sovra-testnet-0)",
+      "allowedFingerprints": [
+        "2a806ca82d506a02"
+      ],
+      "justification": "Archived local loopback testnet config fixture (public node_address only; chain_id=sovra-testnet-0, 127.0.0.1)",
+      "owner": "PENDING_OWNER_ASSIGNMENT",
       "approvedBy": "PENDING_OWNER_SIGN_OFF",
       "expiresOn": "2027-03-31",
+      "activeDeploymentExclusion": "Loopback-only (127.0.0.1:26656); not referenced by docker/, deploy/, or infra/; chain/mytestnet/node0 is default dev home for scripts/chain-supervisor.ts & start-remote-signer-node.ps1",
+      "ciBehaviorAfterExpiry": "FAIL_CLOSED",
       "allowOnlyPublicMetadata": true
     },
     {
       "path": "chain/mytestnet/node0/genesis.json",
-      "justification": "Archived local testnet genesis fixture (public keys/addresses only; chain_id=sovra-testnet-0)",
+      "allowedFingerprints": [
+        "2a806ca82d506a02",
+        "664a83c922035ce2",
+        "cb55be9a3d2afab1",
+        "d96f6140a4c4ae79"
+      ],
+      "justification": "Archived local loopback testnet genesis fixture (public keys/addresses only; chain_id=sovra-testnet-0)",
+      "owner": "PENDING_OWNER_ASSIGNMENT",
       "approvedBy": "PENDING_OWNER_SIGN_OFF",
       "expiresOn": "2027-03-31",
+      "activeDeploymentExclusion": "Not mounted by docker/, deploy/, or infra/; read only by local dev scripts/chain-supervisor.ts & phase13/15 audit scripts; retire after test migration",
+      "ciBehaviorAfterExpiry": "FAIL_CLOSED",
       "allowOnlyPublicMetadata": true
     },
     {
       "path": "chain/mytestnet/node1/config.json",
-      "justification": "Archived local testnet config fixture (public node_address only; chain_id=sovra-testnet-0)",
+      "allowedFingerprints": [
+        "664a83c922035ce2"
+      ],
+      "justification": "Archived local loopback testnet config fixture (public node_address only; chain_id=sovra-testnet-0, 127.0.0.1:26666)",
+      "owner": "PENDING_OWNER_ASSIGNMENT",
       "approvedBy": "PENDING_OWNER_SIGN_OFF",
       "expiresOn": "2027-03-31",
+      "activeDeploymentExclusion": "Loopback-only (127.0.0.1:26666); not referenced by docker/, deploy/, or infra/",
+      "ciBehaviorAfterExpiry": "FAIL_CLOSED",
       "allowOnlyPublicMetadata": true
     },
     {
       "path": "chain/mytestnet/node1/genesis.json",
-      "justification": "Archived local testnet genesis fixture (public keys/addresses only; chain_id=sovra-testnet-0)",
+      "allowedFingerprints": [
+        "2a806ca82d506a02",
+        "664a83c922035ce2",
+        "cb55be9a3d2afab1",
+        "d96f6140a4c4ae79"
+      ],
+      "justification": "Archived local loopback testnet genesis fixture (public keys/addresses only; chain_id=sovra-testnet-0)",
+      "owner": "PENDING_OWNER_ASSIGNMENT",
       "approvedBy": "PENDING_OWNER_SIGN_OFF",
       "expiresOn": "2027-03-31",
+      "activeDeploymentExclusion": "Not mounted by docker/, deploy/, or infra/; historical local testnet node1 only",
+      "ciBehaviorAfterExpiry": "FAIL_CLOSED",
       "allowOnlyPublicMetadata": true
     },
     {
       "path": "chain/mytestnet/node2/config.json",
-      "justification": "Archived local testnet config fixture (public node_address only; chain_id=sovra-testnet-0)",
+      "allowedFingerprints": [
+        "cb55be9a3d2afab1"
+      ],
+      "justification": "Archived local loopback testnet config fixture (public node_address only; chain_id=sovra-testnet-0, 127.0.0.1:26676)",
+      "owner": "PENDING_OWNER_ASSIGNMENT",
       "approvedBy": "PENDING_OWNER_SIGN_OFF",
       "expiresOn": "2027-03-31",
+      "activeDeploymentExclusion": "Loopback-only (127.0.0.1:26676); not referenced by docker/, deploy/, or infra/",
+      "ciBehaviorAfterExpiry": "FAIL_CLOSED",
       "allowOnlyPublicMetadata": true
     },
     {
       "path": "chain/mytestnet/node2/genesis.json",
-      "justification": "Archived local testnet genesis fixture (public keys/addresses only; chain_id=sovra-testnet-0)",
+      "allowedFingerprints": [
+        "2a806ca82d506a02",
+        "664a83c922035ce2",
+        "cb55be9a3d2afab1",
+        "d96f6140a4c4ae79"
+      ],
+      "justification": "Archived local loopback testnet genesis fixture (public keys/addresses only; chain_id=sovra-testnet-0)",
+      "owner": "PENDING_OWNER_ASSIGNMENT",
       "approvedBy": "PENDING_OWNER_SIGN_OFF",
       "expiresOn": "2027-03-31",
+      "activeDeploymentExclusion": "Not mounted by docker/, deploy/, or infra/; historical local testnet node2 only",
+      "ciBehaviorAfterExpiry": "FAIL_CLOSED",
       "allowOnlyPublicMetadata": true
     },
     {
       "path": "chain/mytestnet/node3/config.json",
-      "justification": "Archived local testnet config fixture (public node_address only; chain_id=sovra-testnet-0)",
+      "allowedFingerprints": [
+        "d96f6140a4c4ae79"
+      ],
+      "justification": "Archived local loopback testnet config fixture (public node_address only; chain_id=sovra-testnet-0, 127.0.0.1:26686)",
+      "owner": "PENDING_OWNER_ASSIGNMENT",
       "approvedBy": "PENDING_OWNER_SIGN_OFF",
       "expiresOn": "2027-03-31",
+      "activeDeploymentExclusion": "Loopback-only (127.0.0.1:26686); not referenced by docker/, deploy/, or infra/",
+      "ciBehaviorAfterExpiry": "FAIL_CLOSED",
       "allowOnlyPublicMetadata": true
     },
     {
       "path": "chain/mytestnet/node3/genesis.json",
-      "justification": "Archived local testnet genesis fixture (public keys/addresses only; chain_id=sovra-testnet-0)",
+      "allowedFingerprints": [
+        "2a806ca82d506a02",
+        "664a83c922035ce2",
+        "cb55be9a3d2afab1",
+        "d96f6140a4c4ae79"
+      ],
+      "justification": "Archived local loopback testnet genesis fixture (public keys/addresses only; chain_id=sovra-testnet-0)",
+      "owner": "PENDING_OWNER_ASSIGNMENT",
       "approvedBy": "PENDING_OWNER_SIGN_OFF",
       "expiresOn": "2027-03-31",
+      "activeDeploymentExclusion": "Not mounted by docker/, deploy/, or infra/; historical local testnet node3 only",
+      "ciBehaviorAfterExpiry": "FAIL_CLOSED",
       "allowOnlyPublicMetadata": true
     },
     {
       "path": "chain/mytestnet/node4/config.json",
-      "justification": "Archived local testnet config fixture (public node_address only; chain_id=sovra-testnet-0)",
+      "allowedFingerprints": [
+        "d59f04a06ab02d38"
+      ],
+      "justification": "Archived local loopback testnet participant config fixture (public node_address only; chain_id=sovra-testnet-0, 127.0.0.1:26696)",
+      "owner": "PENDING_OWNER_ASSIGNMENT",
       "approvedBy": "PENDING_OWNER_SIGN_OFF",
       "expiresOn": "2027-03-31",
+      "activeDeploymentExclusion": "Loopback-only (127.0.0.1:26696); not referenced by docker/, deploy/, or infra/; default target of scripts/join-testnet.ps1 (retire before approval)",
+      "ciBehaviorAfterExpiry": "FAIL_CLOSED",
       "allowOnlyPublicMetadata": true
     },
     {
       "path": "chain/mytestnet/node4/genesis.json",
-      "justification": "Archived local testnet genesis fixture (public keys/addresses only; chain_id=sovra-testnet-0)",
+      "allowedFingerprints": [
+        "2a806ca82d506a02",
+        "664a83c922035ce2",
+        "cb55be9a3d2afab1",
+        "d96f6140a4c4ae79"
+      ],
+      "justification": "Archived local loopback testnet participant genesis fixture (public keys/addresses only; chain_id=sovra-testnet-0)",
+      "owner": "PENDING_OWNER_ASSIGNMENT",
       "approvedBy": "PENDING_OWNER_SIGN_OFF",
       "expiresOn": "2027-03-31",
+      "activeDeploymentExclusion": "Not mounted by docker/, deploy/, or infra/; historical local testnet node4 only",
+      "ciBehaviorAfterExpiry": "FAIL_CLOSED",
       "allowOnlyPublicMetadata": true
     }
   ]

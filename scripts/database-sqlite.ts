@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { SqliteMigrationRunner } from './database-migrations.ts';
 import { ModerationEngine } from './database-moderation.ts';
+import { sovToUsov, usovToSovNumber } from './core/monetary-policy.ts';
 function maskIpAddress(ip: string): string {
   if (!ip || ip === 'Unknown') return '0.0.0.0';
   if (ip.includes('.')) {
@@ -3525,9 +3526,22 @@ this.db.exec('COMMIT;');
 
   public recordPostLike(postId: string, likedByDids: string[], likesCount: number): void {
     try {
-      this.prepareCached('UPDATE posts SET likes_count = ?, liked_by_dids_json = ? WHERE id = ?').run(
+      this.prepareCached('UPDATE posts SET likes_count = ?, liked_by_dids_json = ?, updated_at = ? WHERE id = ?').run(
         likesCount,
         JSON.stringify(likedByDids),
+        Date.now(),
+        postId
+      );
+    } catch (_) {}
+  }
+
+  public recordPostReactions(postId: string, reactions: Record<string, string>, likedByDids: string[], likesCount: number): void {
+    try {
+      this.prepareCached('UPDATE posts SET likes_count = ?, liked_by_dids_json = ?, reactions_json = ?, updated_at = ? WHERE id = ?').run(
+        likesCount,
+        JSON.stringify(likedByDids),
+        JSON.stringify(reactions || {}),
+        Date.now(),
         postId
       );
     } catch (_) {}
@@ -3540,6 +3554,28 @@ this.db.exec('COMMIT;');
         reason || null,
         postId
       );
+    } catch (_) {}
+  }
+
+  public updateAuthorAcrossPosts(user: { did: string; displayName?: string; name?: string; avatar?: string; avatarBg?: string }): void {
+    if (!user?.did) return;
+    try {
+      const nextName = (user.displayName || user.name || '').trim();
+      const nextAvatar = (user.avatar || '').trim();
+      const nextBg = (user.avatarBg || '').trim();
+      if (nextName) {
+        this.prepareCached('UPDATE posts SET author_name = ?, updated_at = ? WHERE author_did = ?').run(
+          nextName,
+          Date.now(),
+          user.did
+        );
+      }
+      if (nextAvatar) {
+        this.prepareCached('UPDATE posts SET author_avatar = ? WHERE author_did = ?').run(nextAvatar, user.did);
+      }
+      if (nextBg) {
+        this.prepareCached('UPDATE posts SET author_avatar_bg = ? WHERE author_did = ?').run(nextBg, user.did);
+      }
     } catch (_) {}
   }
 
@@ -3565,6 +3601,13 @@ this.db.exec('COMMIT;');
         JSON.stringify(comment.likedByDids || []),
         comment.timestamp || Date.now()
       );
+      if (!comment.parentId) {
+        this.prepareCached('UPDATE posts SET comments_count = (SELECT COUNT(*) FROM comments WHERE post_id = ? AND parent_id IS NULL), updated_at = ? WHERE id = ?').run(
+          postId,
+          Date.now(),
+          postId
+        );
+      }
     } catch (_) {}
   }
 
@@ -3631,6 +3674,13 @@ this.db.exec('COMMIT;');
         }));
       })(),
       likedByDids: JSON.parse(r.liked_by_dids_json || '[]'),
+      reactions: (() => {
+        try { return r.reactions_json ? JSON.parse(r.reactions_json) : {}; } catch (_) { return {}; }
+      })(),
+      commentsCount: (() => {
+        const top = comments.filter(c => !c.parent_id).length;
+        return Math.max(top, Number(r.comments_count || 0));
+      })(),
       visibility: r.visibility,
       sharesCount: r.shares_count,
       repostsCount: r.reposts_count,
@@ -5398,21 +5448,25 @@ this.db.exec('COMMIT;');
     }
     try {
       let fromBalance = 0;
+      const amtUsov = sovToUsov(Number(amountSov).toFixed(6));
+      const feeUsov = sovToUsov(Number(feeSov).toFixed(6));
+      const totalDebitUsov = amtUsov + feeUsov;
       if (params.fromDid !== 'did:sov:treasury_genesis' && !params.fromDid.startsWith('did:sov:mint:')) {
         const sender = this.db.prepare('SELECT balance_sov FROM users WHERE did = ?').get(params.fromDid) as any;
         if (!sender) {
           throw new Error(`Sender DID ${params.fromDid} not found`);
         }
-        fromBalance = Number(sender.balance_sov || 0);
-        if (fromBalance < (amountSov + feeSov)) {
-          throw new Error(`Insufficient balance: sender has ${fromBalance} SOV, requested ${amountSov + feeSov} SOV`);
+        const senderUsov = sovToUsov(Number(sender.balance_sov || 0).toFixed(6));
+        if (senderUsov < totalDebitUsov) {
+          throw new Error(`Insufficient balance: sender has ${usovToSovNumber(senderUsov)} SOV, requested ${usovToSovNumber(totalDebitUsov)} SOV`);
         }
-        const debitRes = this.db.prepare('UPDATE users SET balance_sov = balance_sov - ?, updated_at = ? WHERE did = ? AND balance_sov >= ?')
-          .run(amountSov + feeSov, Date.now(), params.fromDid, amountSov + feeSov);
+        const nextSenderBal = usovToSovNumber(senderUsov - totalDebitUsov);
+        const debitRes = this.db.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?')
+          .run(nextSenderBal, Date.now(), params.fromDid);
         if (debitRes.changes !== 1) {
           throw new Error('Concurrent debit conflict or insufficient balance');
         }
-        fromBalance = fromBalance - (amountSov + feeSov);
+        fromBalance = nextSenderBal;
       }
 
       let toBalance = 0;
@@ -5423,17 +5477,20 @@ this.db.exec('COMMIT;');
         params.toDid.startsWith('did:sov:burn:')
       ) {
         this.ensureConsensusBurnSinkAccount();
-        this.db.prepare('UPDATE users SET balance_sov = balance_sov + ?, updated_at = ? WHERE did = ?')
-          .run(amountSov, Date.now(), SqliteSocialDatabaseEngine.CONSENSUS_BURN_SINK_DID);
-        toBalance = Number(this.getCumulativeBurnedSov());
+        const burnRow = this.db.prepare('SELECT balance_sov FROM users WHERE did = ?').get(SqliteSocialDatabaseEngine.CONSENSUS_BURN_SINK_DID) as any;
+        const nextBurnBal = usovToSovNumber(sovToUsov(Number(burnRow?.balance_sov || 0).toFixed(6)) + amtUsov);
+        this.db.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?')
+          .run(nextBurnBal, Date.now(), SqliteSocialDatabaseEngine.CONSENSUS_BURN_SINK_DID);
+        toBalance = nextBurnBal;
       } else if (params.toDid !== 'did:sov:treasury_burn') {
         const receiver = this.db.prepare('SELECT balance_sov FROM users WHERE did = ?').get(params.toDid) as any;
         if (!receiver) {
           throw new Error(`Receiver DID ${params.toDid} not found`);
         }
-        this.db.prepare('UPDATE users SET balance_sov = balance_sov + ?, updated_at = ? WHERE did = ?')
-          .run(amountSov, Date.now(), params.toDid);
-        toBalance = Number(receiver.balance_sov || 0) + amountSov;
+        const nextRecvBal = usovToSovNumber(sovToUsov(Number(receiver.balance_sov || 0).toFixed(6)) + amtUsov);
+        this.db.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?')
+          .run(nextRecvBal, Date.now(), params.toDid);
+        toBalance = nextRecvBal;
       }
 
       const txId = 'tx_' + crypto.randomUUID().slice(0, 12);
@@ -5441,14 +5498,17 @@ this.db.exec('COMMIT;');
       this.db.prepare(`
         INSERT INTO token_transfers (id, from_did, to_did, amount_sov, fee_sov, tx_type, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
-      `).run(txId, params.fromDid, params.toDid, amountSov, feeSov, params.txType || 'ADMIN_LEDGER_TRANSFER', now);
+      `).run(txId, params.fromDid, params.toDid, usovToSovNumber(amtUsov), usovToSovNumber(feeUsov), params.txType || 'ADMIN_LEDGER_TRANSFER', now);
 
       // Route 50% of gas fees permanently to Consensus Burn Sink (EIP-1559 Style Sound Money)
-      if (feeSov > 0) {
-        const gasBurnSov = Math.round((feeSov * 0.50) * 1000000) / 1000000;
+      if (feeUsov > 0n) {
+        const gasBurnUsov = (feeUsov * 5000n) / 10000n;
+        const gasBurnSov = usovToSovNumber(gasBurnUsov);
         this.ensureConsensusBurnSinkAccount();
-        this.db.prepare('UPDATE users SET balance_sov = balance_sov + ?, updated_at = ? WHERE did = ?')
-          .run(gasBurnSov, now, SqliteSocialDatabaseEngine.CONSENSUS_BURN_SINK_DID);
+        const sinkRow = this.db.prepare('SELECT balance_sov FROM users WHERE did = ?').get(SqliteSocialDatabaseEngine.CONSENSUS_BURN_SINK_DID) as any;
+        const nextSinkBal = usovToSovNumber(sovToUsov(Number(sinkRow?.balance_sov || 0).toFixed(6)) + gasBurnUsov);
+        this.db.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?')
+          .run(nextSinkBal, now, SqliteSocialDatabaseEngine.CONSENSUS_BURN_SINK_DID);
         this.db.prepare(`
           INSERT INTO token_transfers (id, from_did, to_did, amount_sov, fee_sov, tx_type, created_at)
           VALUES (?, ?, ?, ?, 0.0, 'GAS_FEE_BURN', ?)
@@ -5755,29 +5815,40 @@ this.db.exec('COMMIT;');
         receiver = { balance_sov: 0.0 };
       }
 
-      // Execute balance debit and credit atomically
+      // Execute balance debit and credit atomically in exact integer uSOV
       const now = Date.now();
-      this.db.prepare('UPDATE users SET balance_sov = balance_sov - ?, updated_at = ? WHERE did = ?')
-        .run(totalDeduction, now, params.fromDid);
-      this.db.prepare('UPDATE users SET balance_sov = balance_sov + ?, updated_at = ? WHERE did = ?')
-        .run(amountSov, now, params.toDid);
+      const sUsov = sovToUsov(Number(senderBal || 0).toFixed(6));
+      const amtU = sovToUsov(Number(amountSov).toFixed(6));
+      const feeU = sovToUsov(Number(feeSov).toFixed(6));
+      const totU = amtU + feeU;
+      if (sUsov < totU) {
+        throw new Error(`Insufficient balance: sender has ${usovToSovNumber(sUsov)} SOV, requested ${usovToSovNumber(totU)} SOV`);
+      }
+      const fromBalanceAfter = usovToSovNumber(sUsov - totU);
+      const rUsov = sovToUsov(Number(receiver.balance_sov || 0).toFixed(6));
+      const toBalanceAfter = usovToSovNumber(rUsov + amtU);
 
-      const fromBalanceAfter = Math.round((senderBal - totalDeduction) * 100) / 100;
-      const toBalanceAfter = Math.round((Number(receiver.balance_sov || 0) + amountSov) * 100) / 100;
+      this.db.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?')
+        .run(fromBalanceAfter, now, params.fromDid);
+      this.db.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?')
+        .run(toBalanceAfter, now, params.toDid);
 
       // Insert token_transfers row with idempotency_key
       const txId = 'tx_' + crypto.randomUUID().slice(0, 12);
       this.db.prepare(`
         INSERT INTO token_transfers (id, from_did, to_did, amount_sov, fee_sov, tx_type, created_at, idempotency_key)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(txId, params.fromDid, params.toDid, amountSov, feeSov, params.txType || 'TIP', now, rawKey || null);
+      `).run(txId, params.fromDid, params.toDid, usovToSovNumber(amtU), usovToSovNumber(feeU), params.txType || 'TIP', now, rawKey || null);
 
       // Route 50% of gas fees permanently to Consensus Burn Sink (EIP-1559 Style Sound Money)
-      if (feeSov > 0) {
-        const gasBurnSov = Math.round((feeSov * 0.50) * 1000000) / 1000000;
+      if (feeU > 0n) {
+        const gasBurnU = (feeU * 5000n) / 10000n;
+        const gasBurnSov = usovToSovNumber(gasBurnU);
         this.ensureConsensusBurnSinkAccount();
-        this.db.prepare('UPDATE users SET balance_sov = balance_sov + ?, updated_at = ? WHERE did = ?')
-          .run(gasBurnSov, now, SqliteSocialDatabaseEngine.CONSENSUS_BURN_SINK_DID);
+        const sinkRow = this.db.prepare('SELECT balance_sov FROM users WHERE did = ?').get(SqliteSocialDatabaseEngine.CONSENSUS_BURN_SINK_DID) as any;
+        const nextSinkBal = usovToSovNumber(sovToUsov(Number(sinkRow?.balance_sov || 0).toFixed(6)) + gasBurnU);
+        this.db.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?')
+          .run(nextSinkBal, now, SqliteSocialDatabaseEngine.CONSENSUS_BURN_SINK_DID);
         this.db.prepare(`
           INSERT INTO token_transfers (id, from_did, to_did, amount_sov, fee_sov, tx_type, created_at)
           VALUES (?, ?, ?, ?, 0.0, 'GAS_FEE_BURN', ?)
@@ -7406,12 +7477,15 @@ this.db.exec('COMMIT;');
     }
     this.ensureConsensusBurnSinkAccount();
 
-    const rounded = Math.round(amountSov * 1000000) / 1000000;
+    const burnUsov = sovToUsov(Number(amountSov).toFixed(6));
+    const rounded = usovToSovNumber(burnUsov);
     const now = Date.now();
     const burnTxId = 'tx_burn_' + now + '_' + crypto.randomBytes(4).toString('hex');
 
-    this.db.prepare('UPDATE users SET balance_sov = balance_sov + ?, updated_at = ? WHERE did = ?')
-      .run(rounded, now, SqliteSocialDatabaseEngine.CONSENSUS_BURN_SINK_DID);
+    const sinkRow = this.db.prepare('SELECT balance_sov FROM users WHERE did = ?').get(SqliteSocialDatabaseEngine.CONSENSUS_BURN_SINK_DID) as any;
+    const nextSinkBal = usovToSovNumber(sovToUsov(Number(sinkRow?.balance_sov || 0).toFixed(6)) + burnUsov);
+    this.db.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?')
+      .run(nextSinkBal, now, SqliteSocialDatabaseEngine.CONSENSUS_BURN_SINK_DID);
 
     this.db.prepare(`
       INSERT INTO token_transfers (id, from_did, to_did, amount_sov, fee_sov, tx_type, created_at)
@@ -7455,17 +7529,16 @@ this.db.exec('COMMIT;');
     burnTxId: string;
     payoutTxId: string;
   } {
-    const totalSpend = Math.round(Number(params.totalSpendSov) * 1000000) / 1000000;
-    if (totalSpend <= 0) throw new Error('Ad spend amount must be strictly positive');
+    const totalSpendUsov = sovToUsov(Number(params.totalSpendSov).toFixed(6));
+    if (totalSpendUsov <= 0n) throw new Error('Ad spend amount must be strictly positive');
     if (!params.advertiserDid || !params.publisherDid) throw new Error('Both advertiserDid and publisherDid are required');
 
-    const advertiser = this.db.prepare('SELECT balance_sov FROM users WHERE did = ?').get(params.advertiserDid) as any;
-    if (!advertiser || Number(advertiser.balance_sov || 0) < totalSpend) {
-      throw new Error(`Insufficient advertiser balance: has ${advertiser?.balance_sov || 0} SOV, requires ${totalSpend} SOV`);
-    }
-
-    const burnAmount = Math.round((totalSpend * 0.20) * 1000000) / 1000000; // 20% permanent burn
-    const publisherNet = Math.round((totalSpend - burnAmount) * 1000000) / 1000000; // 80% net
+    // Exact integer 20% permanent burn / 80% publisher payout (conservation: burn + net === total)
+    const burnUsov = (totalSpendUsov * 2000n) / 10000n;
+    const pubUsov = totalSpendUsov - burnUsov;
+    const totalSpend = usovToSovNumber(totalSpendUsov);
+    const burnAmount = usovToSovNumber(burnUsov);
+    const publisherNet = usovToSovNumber(pubUsov);
 
     this.ensureConsensusBurnSinkAccount();
     const now = Date.now();
@@ -7474,17 +7547,25 @@ this.db.exec('COMMIT;');
 
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      // 1. Debit advertiser full spend
-      this.db.prepare('UPDATE users SET balance_sov = balance_sov - ?, updated_at = ? WHERE did = ?')
-        .run(totalSpend, now, params.advertiserDid);
+      const advRow = this.db.prepare('SELECT balance_sov FROM users WHERE did = ?').get(params.advertiserDid) as any;
+      const advUsov = advRow ? sovToUsov(Number(advRow.balance_sov || 0).toFixed(6)) : -1n;
+      if (advUsov < totalSpendUsov) {
+        throw new Error(`Insufficient advertiser balance: has ${advRow?.balance_sov || 0} SOV, requires ${totalSpend} SOV`);
+      }
+      const pubRow = this.db.prepare('SELECT balance_sov FROM users WHERE did = ?').get(params.publisherDid) as any;
+      const sinkRow = this.db.prepare('SELECT balance_sov FROM users WHERE did = ?').get(SqliteSocialDatabaseEngine.CONSENSUS_BURN_SINK_DID) as any;
 
-      // 2. Credit publisher 80%
-      this.db.prepare('UPDATE users SET balance_sov = balance_sov + ?, updated_at = ? WHERE did = ?')
-        .run(publisherNet, now, params.publisherDid);
+      // 1. Debit advertiser full spend (exact uSOV)
+      this.db.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?')
+        .run(usovToSovNumber(advUsov - totalSpendUsov), now, params.advertiserDid);
 
-      // 3. Credit 20% to Consensus Burn Sink
-      this.db.prepare('UPDATE users SET balance_sov = balance_sov + ?, updated_at = ? WHERE did = ?')
-        .run(burnAmount, now, SqliteSocialDatabaseEngine.CONSENSUS_BURN_SINK_DID);
+      // 2. Credit publisher 80% (exact uSOV)
+      this.db.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?')
+        .run(usovToSovNumber(sovToUsov(Number(pubRow?.balance_sov || 0).toFixed(6)) + pubUsov), now, params.publisherDid);
+
+      // 3. Credit 20% to Consensus Burn Sink (exact uSOV)
+      this.db.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?')
+        .run(usovToSovNumber(sovToUsov(Number(sinkRow?.balance_sov || 0).toFixed(6)) + burnUsov), now, SqliteSocialDatabaseEngine.CONSENSUS_BURN_SINK_DID);
 
       // 4. Record transfers
       this.db.prepare(`
@@ -7805,9 +7886,15 @@ this.db.exec('COMMIT;');
         `).run(params.recipientDid, '@peer_' + params.recipientDid.slice(-6), 'Peer', now, now);
       }
 
-      // 4. Reserve balance: Deduct from sender balance (held in escrow state)
-      this.db.prepare('UPDATE users SET balance_sov = balance_sov - ?, updated_at = ? WHERE did = ?')
-        .run(totalDeduction, now, params.senderDid);
+      // 4. Reserve balance: Deduct from sender balance in exact integer uSOV (held in escrow state)
+      const senderUsov = sovToUsov(Number(senderBal || 0).toFixed(6));
+      const debitUsov = sovToUsov(Number(totalDeduction).toFixed(6));
+      if (senderUsov < debitUsov) {
+        this.db.exec('ROLLBACK');
+        return { ok: false, statusCode: 400, error: `Insufficient balance: sender has ${usovToSovNumber(senderUsov)} SOV, required ${usovToSovNumber(debitUsov)} SOV` };
+      }
+      this.db.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?')
+        .run(usovToSovNumber(senderUsov - debitUsov), now, params.senderDid);
 
       // 5. Insert settlement intent in RESERVED state
       this.db.prepare(`
@@ -7894,9 +7981,13 @@ this.db.exec('COMMIT;');
         return { ok: false, error: `Settlement intent ${intent.id} is no longer eligible for commit` };
       }
 
-      // Credit recipient
-      this.db.prepare('UPDATE users SET balance_sov = balance_sov + ?, updated_at = ? WHERE did = ?')
-        .run(intent.amount_sov, now, intent.recipient_did);
+      // Credit recipient in exact integer uSOV
+      const recRow = this.db.prepare('SELECT balance_sov FROM users WHERE did = ?').get(intent.recipient_did) as any;
+      const nextRecBal = usovToSovNumber(
+        sovToUsov(Number(recRow?.balance_sov || 0).toFixed(6)) + sovToUsov(Number(intent.amount_sov || 0).toFixed(6)),
+      );
+      this.db.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?')
+        .run(nextRecBal, now, intent.recipient_did);
 
       // Record double-entry ledger entry in token_transfers (ignore duplicate ID if retried)
       this.db.prepare(`
@@ -7966,10 +8057,12 @@ this.db.exec('COMMIT;');
         return { ok: false, error: `Settlement intent ${intent.id} could not transition to FAILED` };
       }
 
-      // Refund sender the full reserved amount (amount + fee)
-      const totalRefund = Number(intent.amount_sov) + Number(intent.fee_sov || 0);
-      this.db.prepare('UPDATE users SET balance_sov = balance_sov + ?, updated_at = ? WHERE did = ?')
-        .run(totalRefund, now, intent.sender_did);
+      // Refund sender the full reserved amount (amount + fee) in exact integer uSOV
+      const refundUsov = sovToUsov(Number(intent.amount_sov || 0).toFixed(6)) + sovToUsov(Number(intent.fee_sov || 0).toFixed(6));
+      const senderRow = this.db.prepare('SELECT balance_sov FROM users WHERE did = ?').get(intent.sender_did) as any;
+      const nextSenderBal = usovToSovNumber(sovToUsov(Number(senderRow?.balance_sov || 0).toFixed(6)) + refundUsov);
+      this.db.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?')
+        .run(nextSenderBal, now, intent.sender_did);
 
       this.db.exec('COMMIT');
       return { ok: true, refunded: true };
@@ -8505,6 +8598,316 @@ this.db.exec('COMMIT;');
       purgedNotifications = Number(n.changes || 0);
     } catch {}
     return { purgedAuditLogs, purgedNotifications };
+  }
+
+  // =========================================================================
+  // PHASE 2: 24-HOUR PROOF-OF-USAGE ACCUMULATOR & CAPPED RESERVE POOLS (uSOV)
+  // =========================================================================
+
+  private ensurePouAndReserveTables(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS user_usage_accumulators (
+        user_did TEXT PRIMARY KEY,
+        epoch_window TEXT NOT NULL,
+        verified_seconds INTEGER NOT NULL DEFAULT 0,
+        attestation_ref TEXT NOT NULL DEFAULT '',
+        last_heartbeat_at INTEGER NOT NULL DEFAULT 0,
+        session_nonce_hash TEXT NOT NULL DEFAULT '',
+        heartbeat_count INTEGER NOT NULL DEFAULT 0,
+        total_claimed_usov TEXT NOT NULL DEFAULT '0',
+        updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS pou_heartbeat_nonces (
+        nonce_hash TEXT PRIMARY KEY,
+        user_did TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS monetary_reserve_pools (
+        pool_id TEXT PRIMARY KEY,
+        cap_usov TEXT NOT NULL,
+        remaining_usov TEXT NOT NULL,
+        disbursed_usov TEXT NOT NULL DEFAULT '0',
+        updated_at INTEGER NOT NULL
+      );
+    `);
+    const now = Date.now();
+    this.db.prepare(`
+      INSERT OR IGNORE INTO monetary_reserve_pools (pool_id, cap_usov, remaining_usov, disbursed_usov, updated_at)
+      VALUES ('community_faucet', '500000000000', '500000000000', '0', ?)
+    `).run(now);
+    this.db.prepare(`
+      INSERT OR IGNORE INTO monetary_reserve_pools (pool_id, cap_usov, remaining_usov, disbursed_usov, updated_at)
+      VALUES ('community_referral', '1000000000000', '1000000000000', '0', ?)
+    `).run(now);
+  }
+
+  private getCurrentUtcEpochWindow(nowMs: number): string {
+    return new Date(nowMs).toISOString().slice(0, 10);
+  }
+
+  public getUsageAccumulator(userDid: string, nowMs: number = Date.now()): {
+    userDid: string;
+    epochWindow: string;
+    verifiedSeconds: number;
+    requiredSeconds: number;
+    eligible: boolean;
+    attestationRef: string;
+    lastHeartbeatAt: number;
+    heartbeatCount: number;
+    totalClaimedUsov: string;
+  } {
+    this.ensurePouAndReserveTables();
+    const currentWindow = this.getCurrentUtcEpochWindow(nowMs);
+    const requiredSeconds = 86_400;
+    const row = this.db.prepare('SELECT * FROM user_usage_accumulators WHERE user_did = ?').get(userDid) as any;
+    if (!row) {
+      return {
+        userDid,
+        epochWindow: currentWindow,
+        verifiedSeconds: 0,
+        requiredSeconds,
+        eligible: false,
+        attestationRef: '',
+        lastHeartbeatAt: 0,
+        heartbeatCount: 0,
+        totalClaimedUsov: '0',
+      };
+    }
+    const verifiedSeconds = row.epoch_window === currentWindow ? Number(row.verified_seconds || 0) : 0;
+    return {
+      userDid,
+      epochWindow: currentWindow,
+      verifiedSeconds,
+      requiredSeconds,
+      eligible: verifiedSeconds >= requiredSeconds,
+      attestationRef: String(row.attestation_ref || ''),
+      lastHeartbeatAt: Number(row.last_heartbeat_at || 0),
+      heartbeatCount: Number(row.heartbeat_count || 0),
+      totalClaimedUsov: String(row.total_claimed_usov || '0'),
+    };
+  }
+
+  public recordUsageHeartbeat(params: {
+    userDid: string;
+    sessionNonce: string;
+    attestationRef?: string;
+    nowMs?: number;
+  }): {
+    ok: boolean;
+    statusCode: number;
+    code?: string;
+    error?: string;
+    verifiedSeconds?: number;
+    creditedSeconds?: number;
+    epochWindow?: string;
+    eligible?: boolean;
+  } {
+    const cleanDid = String(params.userDid || '').trim();
+    const cleanNonce = String(params.sessionNonce || '').trim();
+    const attestationRef = String(params.attestationRef || '').trim();
+    if (!cleanDid) {
+      return { ok: false, statusCode: 400, code: 'ERR_MISSING_DID', error: 'userDid is required' };
+    }
+    if (cleanNonce.length < 16) {
+      return { ok: false, statusCode: 400, code: 'ERR_INVALID_NONCE', error: 'sessionNonce must be at least 16 characters' };
+    }
+    if (process.env.NODE_ENV === 'production' && attestationRef.length < 8) {
+      return {
+        ok: false,
+        statusCode: 403,
+        code: 'ERR_POU_ATTESTATION_REQUIRED',
+        error: 'Verified device/WebAuthn attestationRef is required for Proof-of-Usage in production',
+      };
+    }
+
+    this.ensurePouAndReserveTables();
+    const now = typeof params.nowMs === 'number' && Number.isFinite(params.nowMs) ? params.nowMs : Date.now();
+    const epochWindow = this.getCurrentUtcEpochWindow(now);
+    const nonceHash = crypto.createHash('sha256').update(`${cleanDid}|${cleanNonce}`).digest('hex');
+
+    const MAX_SLICE_SEC = 300;
+    const MIN_INTERVAL_MS = 5_000;
+    const INITIAL_SEC = 10;
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const nonceInsert = this.db.prepare(
+        'INSERT OR IGNORE INTO pou_heartbeat_nonces (nonce_hash, user_did, created_at) VALUES (?, ?, ?)'
+      ).run(nonceHash, cleanDid, now);
+      if (!nonceInsert || Number(nonceInsert.changes || 0) !== 1) {
+        this.db.exec('ROLLBACK');
+        return { ok: false, statusCode: 409, code: 'ERR_POU_NONCE_REPLAY', error: 'Heartbeat sessionNonce already consumed' };
+      }
+
+      const existing = this.db.prepare('SELECT * FROM user_usage_accumulators WHERE user_did = ?').get(cleanDid) as any;
+      if (existing) {
+        const lastAt = Number(existing.last_heartbeat_at || 0);
+        if (lastAt > 0 && now < lastAt) {
+          this.db.exec('ROLLBACK');
+          return { ok: false, statusCode: 409, code: 'ERR_POU_CLOCK_REGRESSION', error: 'Heartbeat timestamp precedes previous heartbeat' };
+        }
+        if (lastAt > 0 && now - lastAt < MIN_INTERVAL_MS) {
+          this.db.exec('ROLLBACK');
+          return { ok: false, statusCode: 429, code: 'ERR_POU_BURST_REJECTED', error: 'Heartbeat submitted too quickly; wait at least 5 seconds' };
+        }
+        const sameWindow = existing.epoch_window === epochWindow;
+        const baseSeconds = sameWindow ? Number(existing.verified_seconds || 0) : 0;
+        const elapsedSec = lastAt > 0 ? Math.floor((now - lastAt) / 1000) : INITIAL_SEC;
+        const creditedSeconds = Math.min(MAX_SLICE_SEC, Math.max(0, sameWindow ? elapsedSec : Math.min(elapsedSec, INITIAL_SEC)));
+        const nextSeconds = Math.min(86_400, baseSeconds + creditedSeconds);
+        const nextCount = sameWindow ? Number(existing.heartbeat_count || 0) + 1 : 1;
+        this.db.prepare(`
+          UPDATE user_usage_accumulators
+          SET epoch_window = ?, verified_seconds = ?, attestation_ref = ?, last_heartbeat_at = ?,
+              session_nonce_hash = ?, heartbeat_count = ?, updated_at = ?
+          WHERE user_did = ?
+        `).run(epochWindow, nextSeconds, attestationRef || String(existing.attestation_ref || ''), now, nonceHash, nextCount, now, cleanDid);
+        this.db.exec('COMMIT');
+        return {
+          ok: true,
+          statusCode: 200,
+          verifiedSeconds: nextSeconds,
+          creditedSeconds,
+          epochWindow,
+          eligible: nextSeconds >= 86_400,
+        };
+      }
+
+      this.db.prepare(`
+        INSERT INTO user_usage_accumulators (
+          user_did, epoch_window, verified_seconds, attestation_ref, last_heartbeat_at,
+          session_nonce_hash, heartbeat_count, total_claimed_usov, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 1, '0', ?)
+      `).run(cleanDid, epochWindow, INITIAL_SEC, attestationRef, now, nonceHash, now);
+      this.db.exec('COMMIT');
+      return {
+        ok: true,
+        statusCode: 200,
+        verifiedSeconds: INITIAL_SEC,
+        creditedSeconds: INITIAL_SEC,
+        epochWindow,
+        eligible: false,
+      };
+    } catch (err: any) {
+      try { this.db.exec('ROLLBACK'); } catch {}
+      throw err;
+    }
+  }
+
+  public getReservePool(poolId: string): { poolId: string; capUsov: bigint; remainingUsov: bigint; disbursedUsov: bigint } | null {
+    this.ensurePouAndReserveTables();
+    const row = this.db.prepare('SELECT * FROM monetary_reserve_pools WHERE pool_id = ?').get(poolId) as any;
+    if (!row) return null;
+    return {
+      poolId: String(row.pool_id),
+      capUsov: BigInt(String(row.cap_usov || '0')),
+      remainingUsov: BigInt(String(row.remaining_usov || '0')),
+      disbursedUsov: BigInt(String(row.disbursed_usov || '0')),
+    };
+  }
+
+  public getTotalUserBalancesUsov(): bigint {
+    const row = this.db.prepare('SELECT COALESCE(SUM(ROUND(balance_sov * 1000000)), 0) AS total_usov FROM users').get() as any;
+    const raw = row?.total_usov ?? 0;
+    return BigInt(Math.max(0, Math.round(Number(raw || 0))));
+  }
+
+  /**
+   * Atomically debits a capped community reserve pool and credits recipient in exact integer uSOV.
+   * Caller may already hold a BEGIN IMMEDIATE transaction (pass inTransaction: true).
+   */
+  public debitReservePoolAtomic(params: {
+    poolId: string;
+    toDid: string;
+    amountUsov: bigint;
+    txType: string;
+    txId: string;
+    displayName?: string;
+    inTransaction?: boolean;
+    nowMs?: number;
+  }): {
+    ok: boolean;
+    statusCode: number;
+    code?: string;
+    error?: string;
+    newBalanceUsov?: bigint;
+    newBalanceSov?: number;
+    poolRemainingUsov?: bigint;
+  } {
+    if (params.amountUsov <= 0n) {
+      return { ok: false, statusCode: 400, code: 'ERR_INVALID_AMOUNT', error: 'amountUsov must be positive' };
+    }
+    const maxCapUsov = BigInt(SqliteSocialDatabaseEngine.MAX_LIFETIME_SOV_CAP) * 1_000_000n;
+    const now = typeof params.nowMs === 'number' ? params.nowMs : Date.now();
+    const manageTx = !params.inTransaction;
+
+    if (manageTx) {
+      this.ensurePouAndReserveTables();
+      this.db.exec('BEGIN IMMEDIATE');
+    }
+    try {
+      const poolRow = this.db.prepare('SELECT cap_usov, remaining_usov, disbursed_usov FROM monetary_reserve_pools WHERE pool_id = ?').get(params.poolId) as any;
+      if (!poolRow) {
+        if (manageTx) this.db.exec('ROLLBACK');
+        return { ok: false, statusCode: 404, code: 'ERR_RESERVE_POOL_NOT_FOUND', error: `Reserve pool ${params.poolId} not found` };
+      }
+      const remaining = BigInt(String(poolRow.remaining_usov || '0'));
+      const disbursed = BigInt(String(poolRow.disbursed_usov || '0'));
+      if (remaining < params.amountUsov) {
+        if (manageTx) this.db.exec('ROLLBACK');
+        return { ok: false, statusCode: 429, code: 'ERR_RESERVE_POOL_EXHAUSTED', error: `Reserve pool ${params.poolId} exhausted` };
+      }
+
+      const totalUsersUsov = this.getTotalUserBalancesUsov();
+      if (totalUsersUsov + params.amountUsov > maxCapUsov) {
+        if (manageTx) this.db.exec('ROLLBACK');
+        return { ok: false, statusCode: 409, code: 'ERR_GLOBAL_SUPPLY_CAP_EXCEEDED', error: '100M SOV lifetime hard cap would be exceeded' };
+      }
+
+      const userRow = this.db.prepare('SELECT balance_sov FROM users WHERE did = ?').get(params.toDid) as any;
+      let curUserUsov = 0n;
+      if (!userRow) {
+        const baseHandle = String(params.displayName || 'user').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 16) || 'user';
+        const uniqueHandle = `@${baseHandle}_${params.toDid.slice(-6)}_${crypto.randomBytes(2).toString('hex')}`;
+        this.db.prepare(`
+          INSERT INTO users (did, handle, display_name, avatar, avatar_bg, balance_sov, device_type, created_at, updated_at)
+          VALUES (?, ?, ?, '🎨', '#10b981', 0.0, 'BROWSER', ?, ?)
+        `).run(params.toDid, uniqueHandle, params.displayName || 'User', now, now);
+      } else {
+        curUserUsov = BigInt(Math.round(Number(userRow.balance_sov || 0) * 1_000_000));
+      }
+
+      const nextUserUsov = curUserUsov + params.amountUsov;
+      const nextUserSov = Number(nextUserUsov) / 1_000_000;
+      const amountSov = Number(params.amountUsov) / 1_000_000;
+      const nextRemaining = remaining - params.amountUsov;
+      const nextDisbursed = disbursed + params.amountUsov;
+
+      this.db.prepare('UPDATE monetary_reserve_pools SET remaining_usov = ?, disbursed_usov = ?, updated_at = ? WHERE pool_id = ?')
+        .run(nextRemaining.toString(), nextDisbursed.toString(), now, params.poolId);
+
+      this.db.prepare('UPDATE users SET balance_sov = ?, updated_at = ? WHERE did = ?')
+        .run(nextUserSov, now, params.toDid);
+
+      this.db.prepare(`
+        INSERT INTO token_transfers (id, from_did, to_did, amount_sov, fee_sov, tx_type, created_at)
+        VALUES (?, ?, ?, ?, 0.0, ?, ?)
+      `).run(params.txId, `did:sov:reserve:${params.poolId}`, params.toDid, amountSov, params.txType, now);
+
+      if (manageTx) this.db.exec('COMMIT');
+      return {
+        ok: true,
+        statusCode: 200,
+        newBalanceUsov: nextUserUsov,
+        newBalanceSov: nextUserSov,
+        poolRemainingUsov: nextRemaining,
+      };
+    } catch (err: any) {
+      if (manageTx) {
+        try { this.db.exec('ROLLBACK'); } catch {}
+      }
+      throw err;
+    }
   }
 
   public close(): void {

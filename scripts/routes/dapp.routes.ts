@@ -311,17 +311,59 @@ export async function handleDAppRoutes(
           return true;
         }
 
-        const updatedBalance = Math.round((currentBal - amount) * 1000) / 1000;
+        // Fixed-point uSOV arithmetic + double-entry ledger recording (credit developer or treasury)
+        const dapp = sovraDb.getMiniDAppById(session.dappId);
+        const recipientDid = (dapp?.authorDid && dapp.authorDid !== session.userDid)
+          ? dapp.authorDid
+          : ((dapp as any)?.creatorDid && (dapp as any).creatorDid !== session.userDid
+              ? (dapp as any).creatorDid
+              : 'did:sovra:treasury');
+        const amountUsov = BigInt(Math.round(amount * 1_000_000));
+        const curUsov = BigInt(Math.round(currentBal * 1_000_000));
+        if (curUsov < amountUsov) {
+          sendJson(res, 400, { ok: false, error: 'Insufficient SOV balance' }, req);
+          return true;
+        }
+        const nextSenderUsov = curUsov - amountUsov;
+        const updatedBalance = Number(nextSenderUsov) / 1_000_000;
         user.balance_sov = updatedBalance;
         user.balanceSov = updatedBalance;
+
+        const recipientUser = sovraDb.getUserByDid(recipientDid);
+        if (recipientUser) {
+          const recBal = typeof recipientUser.balanceSov === 'number'
+            ? recipientUser.balanceSov
+            : (typeof recipientUser.balance_sov === 'number' ? recipientUser.balance_sov : 0);
+          const nextRecBal = Number(BigInt(Math.round(recBal * 1_000_000)) + amountUsov) / 1_000_000;
+          recipientUser.balance_sov = nextRecBal;
+          recipientUser.balanceSov = nextRecBal;
+        }
+
+        const txId = `tx_dapp_${crypto.randomBytes(6).toString('hex')}`;
+        const dbAny = sovraDb as any;
+        if (dbAny?.db && Array.isArray(dbAny.db.transactions)) {
+          dbAny.db.transactions.push({
+            id: txId,
+            fromDid: session.userDid,
+            toDid: recipientDid,
+            amount,
+            amountUsov: amountUsov.toString(),
+            txType: 'dapp_payment',
+            memo,
+            dappId: session.dappId,
+            timestamp: Date.now(),
+            status: 'CONFIRMED',
+          });
+        }
         sovraDb.save(true);
 
         sendJson(res, 200, {
           ok: true,
           result: {
             status: 'CONFIRMED',
-            txId: `tx_dapp_${crypto.randomBytes(6).toString('hex')}`,
+            txId,
             amount,
+            recipientDid,
             remainingBalance: updatedBalance,
             memo,
           },

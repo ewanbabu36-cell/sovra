@@ -10,12 +10,26 @@ export const FIAT_PRECISION_DECIMALS = 4;
 export const FIAT_BASE_UNIT_SCALE = 10_000n;
 
 export function parseSovraToUsov(sovStr: string | number): bigint {
-  if (typeof sovStr === 'number') sovStr = sovStr.toString();
-  const trimmed = (sovStr || '0').trim();
+  if (typeof sovStr === 'number') {
+    if (!Number.isFinite(sovStr)) {
+      throw new RangeError('Invalid SOV amount: must be a finite number');
+    }
+    if (sovStr < 0) {
+      throw new RangeError('Invalid SOV amount: negative values are forbidden');
+    }
+    sovStr = sovStr.toString();
+  }
+  const trimmed = String(sovStr ?? '0').trim();
   if (!trimmed || trimmed === '0') return 0n;
+  if (trimmed.startsWith('-')) {
+    throw new RangeError('Invalid SOV amount: negative values are forbidden');
+  }
+  if (!/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    throw new RangeError(`Invalid SOV amount format: '${trimmed}'`);
+  }
   const parts = trimmed.split('.');
-  const wholePart = parts[0]!.replace(/[^0-9]/g, '') || '0';
-  let fracPart = (parts[1] || '').replace(/[^0-9]/g, '');
+  const wholePart = parts[0] || '0';
+  let fracPart = parts[1] || '';
   if (fracPart.length > 6) {
     fracPart = fracPart.slice(0, 6);
   } else {
@@ -36,12 +50,26 @@ export function formatUsovToSovra(usov: bigint | string | number): string {
 }
 
 export function parseFiatToScaled(fiatStr: string | number): bigint {
-  if (typeof fiatStr === 'number') fiatStr = fiatStr.toString();
-  const trimmed = (fiatStr || '0').trim();
+  if (typeof fiatStr === 'number') {
+    if (!Number.isFinite(fiatStr)) {
+      throw new RangeError('Invalid fiat amount: must be a finite number');
+    }
+    if (fiatStr < 0) {
+      throw new RangeError('Invalid fiat amount: negative values are forbidden');
+    }
+    fiatStr = fiatStr.toString();
+  }
+  const trimmed = String(fiatStr ?? '0').trim();
   if (!trimmed || trimmed === '0') return 0n;
+  if (trimmed.startsWith('-')) {
+    throw new RangeError('Invalid fiat amount: negative values are forbidden');
+  }
+  if (!/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    throw new RangeError(`Invalid fiat amount format: '${trimmed}'`);
+  }
   const parts = trimmed.split('.');
-  const wholePart = parts[0]!.replace(/[^0-9]/g, '') || '0';
-  let fracPart = (parts[1] || '').replace(/[^0-9]/g, '');
+  const wholePart = parts[0] || '0';
+  let fracPart = parts[1] || '';
   if (fracPart.length > 4) {
     fracPart = fracPart.slice(0, 4);
   } else {

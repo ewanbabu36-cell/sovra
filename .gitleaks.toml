@@ -3,7 +3,7 @@ title = "Sovra Repository Gitleaks Policy"
 [extend]
 useDefault = true
 
-[allowlist]
+[[allowlists]]
 description = "Skip third-party caches, compiled asset bundles, and ephemeral local storage/test directories"
 paths = [
   '''node_modules/''',
@@ -24,4 +24,21 @@ regexes = [
   '''did:key:z6Mk[a-zA-Z0-9]+''',
   '''did:sovra:[a-zA-Z0-9_]+''',
   '''sovra_[a-z0-9_]+_v[0-9]+''',
+]
+
+[[allowlists]]
+description = "Public W3C DID identifiers (z6Mk Ed25519 multicodec) matched as generic-api-key secret after stripping did: prefix"
+regexTarget = "secret"
+targetRules = ["generic-api-key"]
+regexes = [
+  '''^z6Mk[a-zA-Z0-9_-]{6,}$''',
+  '''^sovra:[a-zA-Z0-9_.:-]{3,}$''',
+]
+
+[[allowlists]]
+description = "Auth method enum labels and protocol descriptors matched as generic-api-key (never suppresses stripe or key rules)"
+regexTarget = "match"
+targetRules = ["generic-api-key"]
+regexes = [
+  '''\bauth(?:entication)?Method\s*[:=]\s*['"][A-Z0-9_:-]{3,40}['"]''',
 ]

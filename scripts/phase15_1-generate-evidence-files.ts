@@ -37,7 +37,7 @@ async function main() {
       historicalCommitsWithExposedKeys: gitLogOutput.split('\n'),
       mainHistoryRewritten: false,
       isolatedBranchTestedForRewrite: 'test-scrub-verification',
-      blobHashNode0Key: '98a9f734a474c030915317d2b9fbe08b11f35497',
+      blobHashNode0Key: '98a9f734a474c030915317d2b9fbe08b11f35497', // gitleaks:allow (public Git blob SHA-1 hash)
       securityAssessment: 'HIGH_RISK_HISTORICAL_EXPOSURE',
       mandatoryRemediation: 'All 4 historical genesis validator keys must be declared DIRTY and revoked prior to public remote testnet. Fresh non-exportable enclave keys must be generated.'
     },

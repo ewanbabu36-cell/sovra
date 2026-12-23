@@ -6573,10 +6573,16 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
       var payload = {};
       try { payload = JSON.parse(rawPayload); } catch (err) { payload = { details: rawPayload }; }
 
+      var passkeySig = prompt('Enter Ed25519 / hardware passkey signature (hex) for this proposal:', '');
+      if (!passkeySig || !passkeySig.trim()) {
+        showOpsToast('Proposal cancelled: real cryptographic signature required.');
+        return;
+      }
+
       fetch('/api/admin/multisig/propose', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: action, payload: payload, passkeySignature: 'sig_passkey_' + Date.now() })
+        body: JSON.stringify({ action: action, payload: payload, passkeySignature: passkeySig.trim() })
       })
       .then(function(r) { return r.json(); })
       .then(function(d) {
@@ -6620,8 +6626,8 @@ export function renderAdminHtml(opts: AdminConsoleOptions): string {
     }
 
     function coSignGovernanceProposal(id) {
-      var passkey = prompt('Enter Co-Signer Passkey / Signature:', 'sig_passkey_' + Date.now());
-      if (!passkey) return;
+      var passkey = prompt('Enter Co-Signer Ed25519 / hardware passkey signature (hex):', '');
+      if (!passkey || !passkey.trim()) return;
       fetch('/api/admin/multisig/sign', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

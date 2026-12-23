@@ -266,7 +266,7 @@ export async function handleTradingRoutes(ctx: TradingRouteContext): Promise<boo
       const isDemo = Boolean(parsed.isDemo !== false); // Defaults to true in sandbox
       if (!isDemo) {
         if (process.env.FIAT_PAYOUT_PROVIDER_ENABLED !== 'true') {
-          res.writeHead(403, { 'Content-Type': 'application/json' });
+          res.writeHead(503, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({
             ok: false,
             code: 'ERR_FIAT_GATEWAY_DISABLED',
@@ -283,6 +283,28 @@ export async function handleTradingRoutes(ctx: TradingRouteContext): Promise<boo
             error: 'Verified KYC Tier >= 1 is required for live non-demo trading orders',
           }));
           return true;
+        }
+      }
+
+      // Orderbook Price-Deviation Circuit Breaker (protects against fat-finger / flash-crash manipulation)
+      if (orderType === 'limit' && priceScaled && priceScaled > 0n) {
+        const recent = sovraDb.getRecentTrades(1);
+        const refPriceRaw = recent && recent[0] ? recent[0].priceScaled : 0n;
+        const refPriceScaled = typeof refPriceRaw === 'bigint' ? refPriceRaw : BigInt(String(refPriceRaw || '0'));
+        const maxDevBps = Math.max(100, Math.min(9500, Number(process.env.SOVRA_TRADING_MAX_PRICE_DEVIATION_BPS || 2000)));
+        if (refPriceScaled > 0n) {
+          const absDiff = priceScaled > refPriceScaled ? priceScaled - refPriceScaled : refPriceScaled - priceScaled;
+          if (absDiff * 10_000n > refPriceScaled * BigInt(maxDevBps)) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({
+              ok: false,
+              code: 'ERR_PRICE_CIRCUIT_BREAKER',
+              error: `Limit price deviates beyond maximum ${maxDevBps / 100}% circuit-breaker band from last trade (${formatScaledToFiat(refPriceScaled)}).`,
+              referencePriceScaled: refPriceScaled.toString(),
+              maxDeviationBps: maxDevBps,
+            }));
+            return true;
+          }
         }
       }
 
@@ -484,6 +506,74 @@ export async function handleTradingRoutes(ctx: TradingRouteContext): Promise<boo
       ok: true,
       stats,
       complianceNotice: 'All data reflects deterministic double-entry sandbox ledger state.',
+    }));
+    return true;
+  }
+
+  // 11b. GET /api/admin/trading/tds-export - RBAC-Protected Section 194S (1% TDS) Ledger Export
+  if (url.pathname === '/api/admin/trading/tds-export' && req.method === 'GET') {
+    if (checkAdminRbac) {
+      const rbac = checkAdminRbac(req, 'trading:tds_export');
+      if (!rbac.authorized) {
+        res.writeHead(rbac.statusCode || 401, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: rbac.error || 'Unauthorized: Admin RBAC required for Section 194S TDS export' }));
+        return true;
+      }
+    } else {
+      const principal = enforceAuth(req, res);
+      if (!principal) return true;
+      const actor = sovraDb.findUserByDid(principal.did);
+      const role = String(actor?.role || '').toUpperCase();
+      if (!['ADMIN', 'SUPER_ADMIN', 'TREASURY_OFFICER', 'COMPLIANCE_OFFICER'].includes(role)) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, error: 'Forbidden: Admin/Compliance role required for Section 194S TDS export' }));
+        return true;
+      }
+    }
+
+    const limit = Math.min(5000, Math.max(1, Number(url.searchParams.get('limit') || 1000)));
+    const trades = sovraDb.getRecentTrades(limit);
+    let totalGrossScaled = 0n;
+    let totalTdsScaled = 0n;
+    const rows = trades.map((t) => {
+      const grossS = BigInt(String(t.grossFiatScaled || '0'));
+      const tdsS = BigInt(String(t.tdsWithheldScaled || '0'));
+      totalGrossScaled += grossS;
+      totalTdsScaled += tdsS;
+      return {
+        tradeId: t.tradeId || t.id,
+        sellerDid: t.sellerDid || '',
+        buyerDid: t.buyerDid || '',
+        quantityUsov: String(t.quantityUsov || '0'),
+        grossFiatScaled: grossS.toString(),
+        tdsWithheldScaled: tdsS.toString(),
+        tdsRateBps: 100,
+        executedAtIso: new Date(Number(t.executedAt || t.timestamp || Date.now())).toISOString(),
+      };
+    });
+
+    if (url.searchParams.get('format') === 'csv') {
+      const esc = (v: string) => `"${String(v).replace(/"/g, '""')}"`;
+      const header = 'trade_id,seller_did,buyer_did,quantity_usov,gross_fiat_scaled,tds_withheld_scaled,tds_rate_bps,executed_at_iso';
+      const lines = rows.map((r) => [r.tradeId, r.sellerDid, r.buyerDid, r.quantityUsov, r.grossFiatScaled, r.tdsWithheldScaled, String(r.tdsRateBps), r.executedAtIso].map(esc).join(','));
+      res.writeHead(200, {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': 'attachment; filename="sovra-section-194s-tds-ledger.csv"',
+      });
+      res.end([header, ...lines].join('\n'));
+      return true;
+    }
+
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({
+      ok: true,
+      section: '194S (1% VDA TDS)',
+      recordCount: rows.length,
+      totalGrossFiatScaled: totalGrossScaled.toString(),
+      totalTdsWithheldScaled: totalTdsScaled.toString(),
+      totalTdsFormatted: formatScaledToFiat(totalTdsScaled),
+      records: rows,
+      complianceStatus: 'INTERNAL_LEDGER_READY_FILING_BLOCKED_PENDING_FIU_IND',
     }));
     return true;
   }

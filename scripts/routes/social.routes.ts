@@ -1143,31 +1143,48 @@ export async function handleSocialRoutes(ctx: SocialRouteContext): Promise<boole
         }
       }
 
+      const existingRel = (sovraDb.getFriendRelationships?.(fromDid) || []).find(
+        r => (r.fromDid === fromDid && r.toDid === toDid) || (r.fromDid === toDid && r.toDid === fromDid)
+      );
+      const alreadyPendingSameDirection = Boolean(
+        existingRel && existingRel.status === 'pending' && existingRel.fromDid === fromDid && existingRel.toDid === toDid
+      );
+
       const rel = sovraDb.sendFriendRequest(fromDid, toDid);
       const senderUser = sovraDb.findUserByDid(fromDid);
+      const senderLabel = senderUser?.displayName || senderUser?.handle || 'A peer';
 
-      sovraDb.addNotification({
-        recipientDid: toDid,
-        senderDid: fromDid,
-        type: 'friend_request',
-        title: 'New Friend Request',
-        body: `${senderUser?.displayName || senderUser?.handle || 'A peer'} sent you a friend request`,
-        link: '/app',
-        data: { relId: rel.id, fromDid },
-      });
+      if (!alreadyPendingSameDirection) {
+        sovraDb.addNotification({
+          recipientDid: toDid,
+          senderDid: fromDid,
+          senderName: senderLabel,
+          senderHandle: senderUser?.handle,
+          senderAvatar: senderUser?.avatar,
+          type: 'friend_request',
+          title: 'New Friend Request',
+          body: `${senderLabel} sent you a friend request`,
+          link: '/app',
+          data: { relId: rel.id, fromDid },
+        });
 
-      if (broadcastChatEvent) {
-        broadcastChatEvent(toDid, { type: 'friend_request', rel, fromDid }, 'notification');
+        if (broadcastChatEvent) {
+          broadcastChatEvent(toDid, { type: 'friend_request', rel, fromDid }, 'notification');
+        }
+
+        try {
+          if (node?.pubsub) {
+            await node.pubsub.publish('sovra/social/friends', new TextEncoder().encode(JSON.stringify({
+              type: 'friend_request',
+              originPeerId: binding?.peerId,
+              rel: { ...rel, fromName: senderLabel },
+            })));
+          }
+        } catch {}
       }
 
-      try {
-        if (node?.pubsub) {
-          await node.pubsub.publish('sovra/social/friends', new TextEncoder().encode(JSON.stringify({ type: 'friend_request', rel })));
-        }
-      } catch {}
-
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, relationship: rel }));
+      res.end(JSON.stringify({ ok: true, relationship: rel, alreadyPending: alreadyPendingSameDirection }));
     } catch {
       res.writeHead(400, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: false, error: 'Invalid JSON' }));
@@ -1186,6 +1203,17 @@ export async function handleSocialRoutes(ctx: SocialRouteContext): Promise<boole
       let rel: FriendRelationshipRecord | null = null;
       const status = parsed.status === 'accept' ? 'accepted' : (parsed.status === 'reject' ? 'rejected' : parsed.status);
 
+      const priorRels = sovraDb.getFriendRelationships?.(principal.did) || [];
+      const priorRel = parsed.requestId
+        ? priorRels.find(r => r.id === String(parsed.requestId))
+        : (parsed.fromDid
+            ? priorRels.find(r =>
+                (r.fromDid === String(parsed.fromDid) && r.toDid === principal.did) ||
+                (r.fromDid === principal.did && r.toDid === String(parsed.fromDid))
+              )
+            : undefined);
+      const previousStatus = priorRel?.status;
+
       if (parsed.requestId) {
         rel = sovraDb.respondFriendRequestById(String(parsed.requestId), status, principal.did);
       } else if (parsed.fromDid) {
@@ -1199,14 +1227,18 @@ export async function handleSocialRoutes(ctx: SocialRouteContext): Promise<boole
       }
 
       const targetDid = rel.fromDid === principal.did ? rel.toDid : rel.fromDid;
-      if (status === 'accepted') {
+      if (status === 'accepted' && previousStatus !== 'accepted') {
         const senderUser = sovraDb.findUserByDid(principal.did);
+        const senderLabel = senderUser?.displayName || senderUser?.handle || 'A peer';
         sovraDb.addNotification({
           recipientDid: targetDid,
           senderDid: principal.did,
+          senderName: senderLabel,
+          senderHandle: senderUser?.handle,
+          senderAvatar: senderUser?.avatar,
           type: 'friend_accept',
           title: 'Friend Request Accepted',
-          body: `${senderUser?.displayName || senderUser?.handle || 'A peer'} accepted your friend request`,
+          body: `${senderLabel} accepted your friend request`,
           link: '/app',
           data: { friendDid: principal.did },
         });
@@ -1214,20 +1246,24 @@ export async function handleSocialRoutes(ctx: SocialRouteContext): Promise<boole
 
       try {
         const myNotifs = sovraDb.getNotifications(principal.did)?.notifications || [];
-        const reqNotif = myNotifs.find(n => n.type === 'friend_request' && (!n.isRead && !(n as any).read) &&
+        const matchingReqNotifs = myNotifs.filter(n => n.type === 'friend_request' && (!n.isRead && !(n as any).read) &&
           ((n.data && n.data.relId === rel?.id) || (n.data && n.data.fromDid === targetDid) || n.senderDid === targetDid));
-        if (reqNotif) {
+        for (const reqNotif of matchingReqNotifs) {
           sovraDb.markNotificationRead(reqNotif.id, principal.did);
         }
       } catch {}
 
-      if (broadcastChatEvent) {
+      if (broadcastChatEvent && previousStatus !== status) {
         broadcastChatEvent(targetDid, { type: status === 'accepted' ? 'friend_accept' : 'friend_respond', rel, fromDid: principal.did }, 'notification');
       }
 
       try {
-        if (node?.pubsub) {
-          await node.pubsub.publish('sovra/social/friends', new TextEncoder().encode(JSON.stringify({ type: 'friend_respond', rel })));
+        if (node?.pubsub && previousStatus !== status) {
+          await node.pubsub.publish('sovra/social/friends', new TextEncoder().encode(JSON.stringify({
+            type: 'friend_respond',
+            originPeerId: binding?.peerId,
+            rel,
+          })));
         }
       } catch {}
 

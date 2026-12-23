@@ -30,7 +30,11 @@ export class WalletController {
   constructor(store?: ApiDurableStore) {
     // Back wallet state with durable SQLite/Postgres store (never silent :memory: in production)
     this.store = store || apiDurableStore;
-    if (this.store.getBalance('system') === 0) {
+    if (
+      process.env.NODE_ENV === 'test' &&
+      process.env.SOVRA_ENABLE_MOCK_SEEDS === 'true' &&
+      this.store.getBalance('system') === 0
+    ) {
       this.store.creditBalance('system', 1000000.0);
     }
   }
@@ -66,16 +70,37 @@ export class WalletController {
   }
 
   private async parseJsonBody<T = any>(req: IncomingMessage): Promise<T> {
+    const MAX_BODY_BYTES = 1024 * 1024;
     if ((req as any).rawBody !== undefined) {
-      const data = (req as any).rawBody;
+      const data = String((req as any).rawBody || '');
+      if (Buffer.byteLength(data, 'utf8') > MAX_BODY_BYTES) {
+        const err: any = new Error('Payload too large');
+        err.statusCode = 413;
+        throw err;
+      }
       return data ? JSON.parse(data) : ({} as T);
     }
     return new Promise((resolve, reject) => {
-      let data = '';
+      let totalBytes = 0;
+      const chunks: Buffer[] = [];
+      let aborted = false;
       req.on('data', chunk => {
-        data += chunk;
+        if (aborted) return;
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        totalBytes += buf.length;
+        if (totalBytes > MAX_BODY_BYTES) {
+          aborted = true;
+          const err: any = new Error('Payload too large');
+          err.statusCode = 413;
+          req.destroy();
+          reject(err);
+          return;
+        }
+        chunks.push(buf);
       });
       req.on('end', () => {
+        if (aborted) return;
+        const data = Buffer.concat(chunks).toString('utf8');
         (req as any).rawBody = data;
         try {
           resolve(data ? JSON.parse(data) : ({} as T));
@@ -83,7 +108,9 @@ export class WalletController {
           reject(e);
         }
       });
-      req.on('error', reject);
+      req.on('error', err => {
+        if (!aborted) reject(err);
+      });
     });
   }
 
@@ -123,10 +150,10 @@ export class WalletController {
       const { recipientDid, amount } = body;
 
       const numAmount = Number(amount);
-      if (!recipientDid || isNaN(numAmount) || numAmount <= 0) {
+      if (!recipientDid || typeof recipientDid !== 'string' || !Number.isFinite(numAmount) || numAmount <= 0) {
         return this.sendJson(res, 400, {
           ok: false,
-          error: 'Valid recipient DID and positive amount required.',
+          error: 'Valid recipient DID and positive finite amount required.',
         });
       }
 

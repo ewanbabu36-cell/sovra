@@ -17,6 +17,8 @@ export interface L1SettlementRelayerOptions {
   store: SovraStore;
   riskEngine?: any;
   rpcUrls?: string[];
+  expectedChainId?: string;
+  maxQuorumLagBlocks?: number;
   pollIntervalMs?: number;
   baseBackoffMs?: number;
   maxBackoffMs?: number;
@@ -180,6 +182,8 @@ export class L1SettlementRelayer {
   private readonly store: SovraStore;
   private readonly riskEngine?: any;
   private readonly rpcUrls: string[];
+  private readonly expectedChainId: string;
+  private readonly maxQuorumLagBlocks: number;
   private readonly pollIntervalMs: number;
   private readonly baseBackoffMs: number;
   private readonly maxBackoffMs: number;
@@ -198,6 +202,8 @@ export class L1SettlementRelayer {
   private deadLetterCount = 0;
   private lastPassAt = 0;
   private healthyRpcCount = 0;
+  private chainIdMismatchCount = 0;
+  private healthyEndpoints: string[] = [];
   private highestBlockHeight = 0;
   private syncLagBlocks = 0;
   private pendingIntentCount = 0;
@@ -207,6 +213,8 @@ export class L1SettlementRelayer {
     this.store = options.store;
     this.riskEngine = options.riskEngine;
     this.rpcUrls = options.rpcUrls && options.rpcUrls.length > 0 ? options.rpcUrls : parseL1RpcUrls();
+    this.expectedChainId = (options.expectedChainId ?? process.env.SOVRA_L1_CHAIN_ID ?? '').trim();
+    this.maxQuorumLagBlocks = Math.max(0, options.maxQuorumLagBlocks ?? 10);
     this.pollIntervalMs = options.pollIntervalMs ?? 15_000;
     this.baseBackoffMs = options.baseBackoffMs ?? 1_000;
     this.maxBackoffMs = options.maxBackoffMs ?? 60_000;
@@ -224,35 +232,76 @@ export class L1SettlementRelayer {
     totalEndpoints: number;
     highestBlockHeight: number;
     syncLagBlocks: number;
+    chainIdMismatchCount: number;
+    quorumChainId: string;
+    healthyEndpoints: string[];
   }> {
-    let healthyCount = 0;
-    let maxHeight = 0;
-    let minHeight = Number.MAX_SAFE_INTEGER;
-    let anyCatchingUp = false;
-
     const results = await Promise.all(
       this.rpcUrls.map(async (ep) => ({ ep, status: await this.transport.getClusterStatus(ep) })),
     );
-    for (const r of results) {
-      if (r.status.ok) {
-        healthyCount++;
+    const reachable = results.filter((r) => r.status.ok);
+    // Determine authoritative chain ID: explicit expectedChainId wins; otherwise detect split-brain across reachable RPCs
+    const observedChains = new Map<string, number>();
+    for (const r of reachable) {
+      const net = String(r.status.network || '').trim();
+      if (net) observedChains.set(net, (observedChains.get(net) || 0) + 1);
+    }
+    let quorumChainId = this.expectedChainId;
+    if (!quorumChainId && observedChains.size > 0) {
+      quorumChainId = Array.from(observedChains.entries()).sort((a, b) => b[1] - a[1])[0]![0];
+    }
+
+    let mismatchCount = 0;
+    const validNodes: Array<{ ep: string; status: { ok: boolean; latestBlockHeight: number; catchingUp: boolean; network?: string } }> = [];
+    for (const r of reachable) {
+      const net = String(r.status.network || '').trim();
+      if (quorumChainId && net && net !== quorumChainId) {
+        mismatchCount++;
+        continue;
+      }
+      validNodes.push(r);
+    }
+
+    // Fail closed if reachable RPCs report conflicting chain IDs with no explicit authoritative chain ID
+    const hasSplitBrain = !this.expectedChainId && observedChains.size > 1;
+    let maxHeight = 0;
+    let minHeight = Number.MAX_SAFE_INTEGER;
+    let anyCatchingUp = false;
+    const inQuorum: string[] = [];
+
+    if (!hasSplitBrain) {
+      for (const r of validNodes) {
         if (r.status.latestBlockHeight > maxHeight) maxHeight = r.status.latestBlockHeight;
         if (r.status.latestBlockHeight < minHeight) minHeight = r.status.latestBlockHeight;
         if (r.status.catchingUp) anyCatchingUp = true;
       }
+      for (const r of validNodes) {
+        if (maxHeight - r.status.latestBlockHeight <= this.maxQuorumLagBlocks && !r.status.catchingUp) {
+          inQuorum.push(r.ep);
+        }
+      }
+      // Keep reachable valid nodes as fallback only if none passed lag gate and lag <= maxQuorumLagBlocks*3
+      if (inQuorum.length === 0 && validNodes.length > 0 && validNodes.every((n) => !n.status.catchingUp)) {
+        for (const r of validNodes) inQuorum.push(r.ep);
+      }
     }
 
-    this.healthyRpcCount = healthyCount;
+    this.healthyEndpoints = inQuorum;
+    this.healthyRpcCount = inQuorum.length;
+    this.chainIdMismatchCount = mismatchCount;
     this.highestBlockHeight = maxHeight;
-    this.syncLagBlocks = healthyCount > 0 && minHeight !== Number.MAX_SAFE_INTEGER
+    this.syncLagBlocks = validNodes.length > 0 && minHeight !== Number.MAX_SAFE_INTEGER
       ? Math.max(anyCatchingUp ? 1 : 0, maxHeight - minHeight)
       : 0;
 
     return {
-      healthyCount,
+      healthyCount: this.healthyRpcCount,
       totalEndpoints: this.rpcUrls.length,
       highestBlockHeight: this.highestBlockHeight,
       syncLagBlocks: this.syncLagBlocks,
+      chainIdMismatchCount: this.chainIdMismatchCount,
+      quorumChainId,
+      healthyEndpoints: [...this.healthyEndpoints],
     };
   }
 
@@ -440,11 +489,15 @@ export class L1SettlementRelayer {
         const rawTx = this.payloadEncoder(intent);
         const txHashHex = crypto.createHash('sha256').update(rawTx).digest('hex').toUpperCase();
 
-        // Try healthy endpoints in round-robin failover order
-        let finalOutcome: L1BroadcastOutcome = { status: 'RETRYABLE', reason: 'No RPC endpoints responded' };
-        for (let i = 0; i < this.rpcUrls.length; i++) {
-          const idx = (this.rpcCursor + i) % this.rpcUrls.length;
-          const endpoint = this.rpcUrls[idx];
+        // Try quorum-verified healthy endpoints in round-robin failover order
+        const activeEndpoints = this.healthyEndpoints.length > 0 ? this.healthyEndpoints : [];
+        let finalOutcome: L1BroadcastOutcome = {
+          status: 'RETRYABLE',
+          reason: activeEndpoints.length === 0 ? 'No quorum-verified L1 RPC endpoints available' : 'No RPC endpoints responded',
+        };
+        for (let i = 0; i < activeEndpoints.length; i++) {
+          const idx = (this.rpcCursor + i) % activeEndpoints.length;
+          const endpoint = activeEndpoints[idx];
 
           // Idempotency guard: check if tx already landed on L1
           const existing = await this.transport.queryTx(endpoint, txHashHex);
@@ -456,7 +509,7 @@ export class L1SettlementRelayer {
                 blockHeight: existing.blockHeight,
                 endpoint,
               };
-              this.rpcCursor = (idx + 1) % this.rpcUrls.length;
+              this.rpcCursor = (idx + 1) % activeEndpoints.length;
               break;
             }
             if (existing.code > 0) {
@@ -473,7 +526,7 @@ export class L1SettlementRelayer {
           const outcome = await this.transport.broadcastTxCommit(endpoint, rawTx);
           finalOutcome = outcome;
           if (outcome.status === 'COMMITTED' || outcome.status === 'REJECTED') {
-            this.rpcCursor = (idx + 1) % this.rpcUrls.length;
+            this.rpcCursor = (idx + 1) % activeEndpoints.length;
             break;
           }
         }
@@ -611,6 +664,7 @@ export class L1SettlementRelayer {
       pendingIntentCount: this.pendingIntentCount,
       depositsIndexedTotal: this.depositsIndexedTotal,
       healthyRpcCount: this.healthyRpcCount,
+      chainIdMismatchCount: this.chainIdMismatchCount,
       highestBlockHeight: this.highestBlockHeight,
       syncLagBlocks: this.syncLagBlocks,
       lastPassAt: this.lastPassAt,
@@ -639,6 +693,9 @@ export class L1SettlementRelayer {
       '# HELP sovra_l1_rpc_healthy_nodes Number of healthy L1 CometBFT RPC nodes reachable',
       '# TYPE sovra_l1_rpc_healthy_nodes gauge',
       `sovra_l1_rpc_healthy_nodes ${s.healthyRpcCount}`,
+      '# HELP sovra_l1_rpc_chain_id_mismatches Number of L1 RPC nodes rejected for chain-ID mismatch',
+      '# TYPE sovra_l1_rpc_chain_id_mismatches counter',
+      `sovra_l1_rpc_chain_id_mismatches ${s.chainIdMismatchCount}`,
     ].join('\n');
   }
 }

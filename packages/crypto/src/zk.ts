@@ -203,7 +203,7 @@ export function verifyGroth16Proof(
  * Sourced from the official trusted setup ceremony (Groth16 on BN254 / alt_bn128).
  * Public inputs: [merkleTreeRoot, nullifierHash, signalHash, externalNullifierHash] (nPublic: 4)
  */
-export const DEFAULT_SEMAPHORE_HUMANITY_VKEY: Groth16VerificationKey = {
+export const DEFAULT_SEMAPHORE_HUMANITY_VKEY: Groth16VerificationKey = { // gitleaks:allow (public Semaphore v3 Groth16 BN254 verification key)
   protocol: 'groth16',
   curve: 'bn128',
   nPublic: 4,
@@ -277,7 +277,7 @@ export const PINNED_SEMAPHORE_VKEY_HASH = computeVerificationKeyHash(DEFAULT_SEM
 export function verifySemaphoreHumanityProof(
   proof: Groth16Proof,
   publicSignals: (string | bigint)[],
-  vKey: Groth16VerificationKey = DEFAULT_SEMAPHORE_HUMANITY_VKEY
+  vKey: Groth16VerificationKey = DEFAULT_SEMAPHORE_HUMANITY_VKEY // gitleaks:allow (public verification key parameter default)
 ): ZkVerificationResult {
   return verifyGroth16Proof(proof, publicSignals, vKey, {
     pinnedVKeyHash: PINNED_SEMAPHORE_VKEY_HASH,

@@ -1777,6 +1777,10 @@ function resolveGuardianPubKey(guardianId: string, guardianUser?: any): Uint8Arr
         }
       }
       const existingUser = sovraDb.findUserByDid(targetDid);
+      const prevName = existingUser?.displayName || existingUser?.name || '';
+      const prevBio = existingUser?.bio || '';
+      const prevAvatar = existingUser?.avatarDataUrl || '';
+      const prevCover = existingUser?.coverDataUrl || '';
       const cleanHandle = parsed.handle ? (String(parsed.handle).startsWith('@') ? String(parsed.handle).trim() : '@' + String(parsed.handle).trim()) : (existingUser?.handle || '@user');
       const cleanAvatarDataUrl = parsed.avatarDataUrl !== undefined 
         ? (parsed.avatarDataUrl && parsed.avatarDataUrl !== 'remove' ? String(parsed.avatarDataUrl) : '') 
@@ -1800,6 +1804,52 @@ function resolveGuardianPubKey(guardianId: string, guardianUser?: any): Uint8Arr
         publicKey: parsed.publicKey ? String(parsed.publicKey) : existingUser?.publicKey,
         privacySettings: parsed.privacySettings || existingUser?.privacySettings,
       });
+      if (existingUser && user && !(user as any).error) {
+        const avatarChanged = cleanAvatarDataUrl !== undefined && cleanAvatarDataUrl !== '' && cleanAvatarDataUrl !== prevAvatar;
+        const coverChanged = cleanCoverDataUrl !== undefined && cleanCoverDataUrl !== '' && cleanCoverDataUrl !== prevCover;
+        const nameChanged = parsed.name !== undefined && String(user.displayName || '').trim() !== prevName.trim();
+        const bioChanged = parsed.bio !== undefined && String(user.bio || '').trim() !== prevBio.trim();
+        if (avatarChanged || coverChanged || nameChanged || bioChanged) {
+          const updateMsg = avatarChanged
+            ? 'Updated profile photo'
+            : coverChanged
+              ? 'Updated cover photo'
+              : (nameChanged ? `Updated profile name to ${user.displayName}` : 'Updated profile bio');
+          try {
+            const pMedia = avatarChanged ? cleanAvatarDataUrl : (coverChanged ? cleanCoverDataUrl : undefined);
+            const post = sovraDb.createPost({
+              authorDid: user.did,
+              authorName: user.displayName || user.name || 'Sovereign Peer',
+              authorHandle: user.handle,
+              authorAvatar: user.avatar || 'S',
+              authorAvatarBg: user.avatarBg || '#6366f1',
+              authorAvatarDataUrl: user.avatarDataUrl,
+              authorType: 'personal',
+              caption: bioChanged && user.bio ? `${updateMsg}: "${user.bio.slice(0, 140)}"` : updateMsg,
+              postType: pMedia ? 'photo' : 'text',
+              mediaImage: pMedia,
+              visibility: 'friends',
+              tags: '#profile',
+            } as any);
+            const friends = sovraDb.getFriends(user.did);
+            for (const f of friends) {
+              if (!f?.did || f.did === user.did) continue;
+              sovraDb.addNotification({
+                recipientDid: f.did,
+                senderDid: user.did,
+                senderHandle: user.handle,
+                senderName: user.displayName,
+                senderAvatar: user.avatar,
+                type: 'profile_update',
+                title: `${user.displayName} updated their profile`,
+                body: updateMsg,
+                targetId: post.id,
+                data: { postId: post.id, senderDid: user.did, senderHandle: user.handle, senderName: user.displayName },
+              });
+            }
+          } catch (_) {}
+        }
+      }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, user: toPublicUserDTO(user) }));
     } catch (err: any) {
@@ -1889,6 +1939,39 @@ function resolveGuardianPubKey(guardianId: string, guardianUser?: any): Uint8Arr
         res.end(JSON.stringify({ ok: false, error: 'User not found' }));
         return true;
       }
+
+      try {
+        const post = sovraDb.createPost({
+          authorDid: user.did,
+          authorName: user.displayName || user.name || 'Sovereign Peer',
+          authorHandle: user.handle,
+          authorAvatar: user.avatar || 'S',
+          authorAvatarBg: user.avatarBg || '#6366f1',
+          authorAvatarDataUrl: user.avatarDataUrl,
+          authorType: 'personal',
+          caption: 'Updated profile photo',
+          postType: 'photo',
+          mediaImage: avatarUrl || avatarDataUrl,
+          visibility: 'friends',
+          tags: '#profile',
+        } as any);
+        const friends = sovraDb.getFriends(user.did);
+        for (const f of friends) {
+          if (!f?.did || f.did === user.did) continue;
+          sovraDb.addNotification({
+            recipientDid: f.did,
+            senderDid: user.did,
+            senderHandle: user.handle,
+            senderName: user.displayName,
+            senderAvatar: user.avatar,
+            type: 'profile_update',
+            title: `${user.displayName} updated their profile photo`,
+            body: 'Tap to view on the feed',
+            targetId: post.id,
+            data: { postId: post.id, senderDid: user.did, senderHandle: user.handle, senderName: user.displayName },
+          });
+        }
+      } catch (_) {}
 
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, user: toPublicUserDTO(user), avatarUrl }));
@@ -1993,6 +2076,39 @@ function resolveGuardianPubKey(guardianId: string, guardianUser?: any): Uint8Arr
         res.end(JSON.stringify({ ok: false, error: 'User not found' }));
         return true;
       }
+
+      try {
+        const post = sovraDb.createPost({
+          authorDid: user.did,
+          authorName: user.displayName || user.name || 'Sovereign Peer',
+          authorHandle: user.handle,
+          authorAvatar: user.avatar || 'S',
+          authorAvatarBg: user.avatarBg || '#6366f1',
+          authorAvatarDataUrl: user.avatarDataUrl,
+          authorType: 'personal',
+          caption: 'Updated cover photo',
+          postType: 'photo',
+          mediaImage: coverUrl || coverDataUrl,
+          visibility: 'friends',
+          tags: '#profile',
+        } as any);
+        const friends = sovraDb.getFriends(user.did);
+        for (const f of friends) {
+          if (!f?.did || f.did === user.did) continue;
+          sovraDb.addNotification({
+            recipientDid: f.did,
+            senderDid: user.did,
+            senderHandle: user.handle,
+            senderName: user.displayName,
+            senderAvatar: user.avatar,
+            type: 'profile_update',
+            title: `${user.displayName} updated their cover photo`,
+            body: 'Tap to view on the feed',
+            targetId: post.id,
+            data: { postId: post.id, senderDid: user.did, senderHandle: user.handle, senderName: user.displayName },
+          });
+        }
+      } catch (_) {}
 
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, user: toPublicUserDTO(user), coverUrl }));

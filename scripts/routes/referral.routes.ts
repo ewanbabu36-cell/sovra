@@ -15,6 +15,7 @@ import { logger } from './observability.ts';
 import crypto from 'node:crypto';
 import { sovraDb } from '../database-engine.ts';
 import { riskManagementEngine } from '../risk-management-engine.ts';
+import { REFERRAL_RESERVE_POOL_ID, sovToUsov, usovToSovNumber } from '../core/monetary-policy.ts';
 import { isStrictAuthRequired, hasAuthCredentials, enforceActorOwnership, sendSecureJson } from './route-security.ts';
 import type { AuthenticatedPrincipal } from '../../packages/identity/dist/index.js';
 
@@ -260,40 +261,80 @@ export async function handleReferralRoutes(ctx: ReferralRouteContext): Promise<b
 
     const now = Date.now();
     const claimId = `ref_${now}_${crypto.randomBytes(4).toString('hex')}`;
+    const inviterUsov = sovToUsov(REWARD_INVITER_SOV.toFixed(6));
+    const inviteeUsov = sovToUsov(REWARD_INVITEE_SOV.toFixed(6));
 
-    // Auto-credit +50 SOV to Inviter
-    try {
-      sovraDb.depositFunds({
-        did: inviter.did,
-        amount: REWARD_INVITER_SOV,
-        sourceTx: `referral_reward_${claimId}`,
-      });
-    } catch (err) {
-      logger.warn('[Referral] Could not credit inviter', { error: (err as any)?.message || String(err) });
+    // Atomic integer uSOV deduction from capped 'community_referral' reserve pool (zero unbacked minting!)
+    const sqEng = dbAny.getSqliteEngine?.();
+    const sqliteRaw = sqEng?.db;
+    if (!sqEng || !sqliteRaw || typeof sqEng.debitReservePoolAtomic !== 'function') {
+      res.writeHead(503, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: false,
+        code: 'ERR_LEDGER_UNAVAILABLE',
+        error: 'Transactional SQLite reserve pool required for referral bonus disbursement.',
+      }));
+      return true;
     }
 
-    // Auto-credit +25 SOV to Invitee
-    let newInviteeBalance = REWARD_INVITEE_SOV;
+    let newInviteeBalance = usovToSovNumber(inviteeUsov);
+    let inviterNewBalance = 0;
+    // Ensure reserve pool tables exist before entering transaction
+    if (typeof sqEng.getReservePool === 'function') sqEng.getReservePool(REFERRAL_RESERVE_POOL_ID);
+
+    sqliteRaw.exec('BEGIN IMMEDIATE');
     try {
-      const inviteeUser = (dbAny.db.users || []).find((u: any) => u.did === cleanInviteeDid);
-      if (inviteeUser) {
-        const dep = sovraDb.depositFunds({
-          did: cleanInviteeDid,
-          amount: REWARD_INVITEE_SOV,
-          sourceTx: `referral_welcome_${claimId}`,
-        });
-        if (dep.ok) newInviteeBalance = dep.newBalance;
-      } else {
-        // Invitee not yet in memory cache: issue exact welcome bonus cleanly without synthetic +500 seed
-        const dep = sovraDb.depositFunds({
-          did: cleanInviteeDid,
-          amount: REWARD_INVITEE_SOV,
-          sourceTx: `referral_welcome_${claimId}`,
-        });
-        newInviteeBalance = dep.ok ? dep.newBalance : REWARD_INVITEE_SOV;
+      const invDebit = sqEng.debitReservePoolAtomic({
+        poolId: REFERRAL_RESERVE_POOL_ID,
+        toDid: inviter.did,
+        amountUsov: inviterUsov,
+        txType: 'REFERRAL_REWARD_INVITER',
+        txId: `tx_ref_inv_${claimId}`,
+        displayName: inviter.displayName || inviter.handle || 'Inviter',
+        inTransaction: true,
+        nowMs: now,
+      });
+      if (!invDebit.ok) {
+        sqliteRaw.exec('ROLLBACK');
+        res.writeHead(invDebit.statusCode, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, code: invDebit.code, error: invDebit.error }));
+        return true;
       }
+      inviterNewBalance = invDebit.newBalanceSov ?? 0;
+
+      const eeDebit = sqEng.debitReservePoolAtomic({
+        poolId: REFERRAL_RESERVE_POOL_ID,
+        toDid: cleanInviteeDid,
+        amountUsov: inviteeUsov,
+        txType: 'REFERRAL_REWARD_INVITEE',
+        txId: `tx_ref_ee_${claimId}`,
+        displayName: cleanInviteeHandle,
+        inTransaction: true,
+        nowMs: now,
+      });
+      if (!eeDebit.ok) {
+        sqliteRaw.exec('ROLLBACK');
+        res.writeHead(eeDebit.statusCode, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: false, code: eeDebit.code, error: eeDebit.error }));
+        return true;
+      }
+      newInviteeBalance = eeDebit.newBalanceSov ?? newInviteeBalance;
+
+      sqliteRaw.exec('COMMIT');
     } catch (err) {
-      logger.warn('[Referral] Could not credit invitee', { error: (err as any)?.message || String(err) });
+      try { sqliteRaw.exec('ROLLBACK'); } catch {}
+      logger.warn('[Referral] Atomic reserve debit failed', { error: (err as any)?.message || String(err) });
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: false, error: 'Referral bonus disbursement failed atomically.' }));
+      return true;
+    }
+
+    // Sync memory balances cleanly
+    if (Array.isArray(dbAny.db.users)) {
+      const memInv = dbAny.db.users.find((u: any) => u.did === inviter.did);
+      if (memInv) memInv.balanceSov = inviterNewBalance;
+      const memEe = dbAny.db.users.find((u: any) => u.did === cleanInviteeDid);
+      if (memEe) memEe.balanceSov = newInviteeBalance;
     }
 
     // Record verified referral in ledger

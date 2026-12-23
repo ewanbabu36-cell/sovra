@@ -42,7 +42,9 @@ export class LocalDiskMediaDriver implements IMediaStorageDriver {
 
   public async save(cid: string, buffer: Buffer, mimeType: string): Promise<StoredMediaMetadata> {
     const isVideo = mimeType.startsWith('video/');
-    const ext = isVideo ? (mimeType.includes('webm') ? 'webm' : 'mp4') : (mimeType.includes('png') ? 'png' : 'webp');
+    const ext = isVideo
+      ? (mimeType.includes('webm') ? 'webm' : 'mp4')
+      : (mimeType.includes('png') ? 'png' : (mimeType.includes('jpeg') || mimeType.includes('jpg') ? 'jpg' : (mimeType.includes('gif') ? 'gif' : 'webp')));
     const filePath = path.join(this.baseDir, `${cid}.${ext}`);
 
     await fs.promises.writeFile(filePath, buffer);
@@ -59,13 +61,14 @@ export class LocalDiskMediaDriver implements IMediaStorageDriver {
   }
 
   public async read(cid: string, ext?: string): Promise<{ buffer: Buffer; mimeType: string } | null> {
-    const extensions = ext ? [ext] : ['webp', 'png', 'jpg', 'jpeg', 'mp4', 'webm'];
+    const extensions = ext ? [ext] : ['webp', 'png', 'jpg', 'jpeg', 'gif', 'mp4', 'webm'];
     for (const testExt of extensions) {
       const candidatePath = path.join(this.baseDir, `${cid}.${testExt}`);
       if (fs.existsSync(candidatePath)) {
         const buffer = await fs.promises.readFile(candidatePath);
         const mimeType = testExt === 'png' ? 'image/png' :
                          (testExt === 'jpg' || testExt === 'jpeg') ? 'image/jpeg' :
+                         testExt === 'gif' ? 'image/gif' :
                          testExt === 'mp4' ? 'video/mp4' :
                          testExt === 'webm' ? 'video/webm' : 'image/webp';
         return { buffer, mimeType };
@@ -75,7 +78,7 @@ export class LocalDiskMediaDriver implements IMediaStorageDriver {
   }
 
   public async exists(cid: string, ext?: string): Promise<boolean> {
-    const extensions = ext ? [ext] : ['webp', 'png', 'jpg', 'jpeg', 'mp4', 'webm'];
+    const extensions = ext ? [ext] : ['webp', 'png', 'jpg', 'jpeg', 'gif', 'mp4', 'webm'];
     for (const testExt of extensions) {
       if (fs.existsSync(path.join(this.baseDir, `${cid}.${testExt}`))) {
         return true;
@@ -85,7 +88,7 @@ export class LocalDiskMediaDriver implements IMediaStorageDriver {
   }
 
   public async delete(cid: string, ext?: string): Promise<boolean> {
-    const extensions = ext ? [ext] : ['webp', 'png', 'jpg', 'jpeg', 'mp4', 'webm'];
+    const extensions = ext ? [ext] : ['webp', 'png', 'jpg', 'jpeg', 'gif', 'mp4', 'webm'];
     let removed = false;
     for (const testExt of extensions) {
       const candidatePath = path.join(this.baseDir, `${cid}.${testExt}`);

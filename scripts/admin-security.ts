@@ -66,6 +66,7 @@ export interface AdminSecurityPersistenceAdapter {
 
 export class SovereignAdminSecurityEngine {
   private proposals: Map<string, MultiSigProposal> = new Map();
+  private councilPublicKeys: Map<string, string> = new Map();
   private persistenceAdapter: AdminSecurityPersistenceAdapter | null = null;
   private circuitBreaker: CircuitBreakerState = {
     active: false,
@@ -161,6 +162,50 @@ export class SovereignAdminSecurityEngine {
     'did:sovra:council-5',
   ];
 
+  public registerCouncilPublicKey(did: string, ed25519PublicKeyHex: string): void {
+    const cleanDid = String(did || '').trim();
+    const cleanHex = String(ed25519PublicKeyHex || '').trim().toLowerCase();
+    if (!cleanDid || !/^[0-9a-f]{64}$/.test(cleanHex)) {
+      throw new Error('Valid council DID and 32-byte hex Ed25519 public key required');
+    }
+    this.councilPublicKeys.set(cleanDid, cleanHex);
+  }
+
+  private verifyCouncilSignature(signerDid: string, payloadHash: string, sig: string): { ok: boolean; error?: string } {
+    const trimmed = typeof sig === 'string' ? sig.trim() : '';
+    if (!trimmed) {
+      return { ok: false, error: 'Cryptographic passkey signature is mandatory for multi-sig governance' };
+    }
+    // Unconditionally reject auto-generated synthetic placeholder signatures
+    if (/^sig_passkey_\d+$/i.test(trimmed)) {
+      return { ok: false, error: 'Synthetic timestamp passkey signature rejected; real cryptographic signature required' };
+    }
+    const pubKeyHex = this.councilPublicKeys.get(signerDid);
+    const strictMode = process.env.NODE_ENV === 'production' || process.env.SOVRA_STRICT_MULTISIG === 'true';
+    if (!pubKeyHex) {
+      if (strictMode) {
+        return { ok: false, error: `No registered Ed25519 council public key for signer ${signerDid}` };
+      }
+      return { ok: true };
+    }
+    try {
+      const derPrefix = Buffer.from('302a300506032b6570032100', 'hex');
+      const keyObj = crypto.createPublicKey({
+        key: Buffer.concat([derPrefix, Buffer.from(pubKeyHex, 'hex')]),
+        format: 'der',
+        type: 'spki',
+      });
+      const sigBytes = Buffer.from(trimmed, 'hex');
+      if (sigBytes.length !== 64) {
+        return { ok: false, error: 'Invalid Ed25519 signature length (expected 64-byte hex)' };
+      }
+      const valid = crypto.verify(null, Buffer.from(payloadHash, 'utf8'), keyObj, sigBytes);
+      return valid ? { ok: true } : { ok: false, error: 'Invalid Ed25519 signature for proposal payload hash' };
+    } catch {
+      return { ok: false, error: 'Failed to verify Ed25519 council signature' };
+    }
+  }
+
   public createProposal(
     principal: AdminPrincipal,
     action: MultiSigAction,
@@ -172,11 +217,11 @@ export class SovereignAdminSecurityEngine {
       return { ok: false, error: `Role ${principal.role} is not authorized to submit multi-sig proposals` };
     }
 
-    if (!passkeySignature || typeof passkeySignature !== 'string' || passkeySignature.trim().length === 0) {
-      return { ok: false, error: 'Cryptographic passkey signature is mandatory for multi-sig governance proposal creation' };
-    }
-
     const payloadHash = crypto.createHash('sha256').update(JSON.stringify({ action, payload, proposerDid: principal.did })).digest('hex');
+    const sigCheck = this.verifyCouncilSignature(principal.did, payloadHash, passkeySignature);
+    if (!sigCheck.ok) {
+      return { ok: false, error: sigCheck.error };
+    }
     const id = 'prop_' + Date.now() + '_' + crypto.randomBytes(4).toString('hex');
     const required = options?.requiredSignatures ?? SovereignAdminSecurityEngine.CONSTITUTIONAL_THRESHOLD;
     const timelockDurationMs = options?.timelockDurationMs ?? (48 * 3600 * 1000); // 48-Hour Constitutional Timelock
@@ -219,8 +264,9 @@ export class SovereignAdminSecurityEngine {
       return { ok: false, error: `Proposal already ${proposal.status}` };
     }
 
-    if (!passkeySignature || typeof passkeySignature !== 'string' || passkeySignature.trim().length === 0) {
-      return { ok: false, error: 'Cryptographic passkey signature is mandatory for multi-sig governance co-signing' };
+    const sigCheck = this.verifyCouncilSignature(principal.did, proposal.payloadHash || '', passkeySignature);
+    if (!sigCheck.ok) {
+      return { ok: false, error: sigCheck.error };
     }
 
     if (!['SUPER_ADMIN', 'TREASURY_OFFICER'].includes(principal.role)) {

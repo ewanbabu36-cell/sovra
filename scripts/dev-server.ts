@@ -915,6 +915,7 @@ async function bootstrapLocalNode() {
     try {
       const parsed = JSON.parse(new TextDecoder().decode(msg.data));
       if (!parsed || typeof parsed !== 'object') return;
+      if (parsed.originPeerId && parsed.originPeerId === binding.peerId) return;
 
       // 🛡️ Discriminator for State Mutation Types (Comments, Replies, Likes, Reactions, Sync)
       if (parsed.type === 'FEED_COMMENT_ADDED') {
@@ -968,6 +969,7 @@ async function bootstrapLocalNode() {
       }
 
       if (parsed.type === 'FEED_POST_REACTED') {
+        if (parsed.originPeerId === binding.peerId) return;
         const { postId, emoji, userDid } = parsed;
         if (postId && emoji && userDid) {
           sovraDb.reactToPost(postId, userDid, emoji);
@@ -1079,18 +1081,25 @@ async function bootstrapLocalNode() {
   await node.pubsub.subscribe('sovra/social/friends', async msg => {
     try {
       const parsed = JSON.parse(new TextDecoder().decode(msg.data));
+      if (parsed && parsed.originPeerId && parsed.originPeerId === binding.peerId) return;
+      if (msg && msg.from && typeof msg.from.toString === 'function' && msg.from.toString() === binding.peerId) return;
       if (parsed && parsed.rel) {
         const { type, rel } = parsed;
         if (rel.fromDid && rel.toDid) {
           try {
             if (type === 'friend_request') {
               sovraDb.sendFriendRequest(rel.fromDid, rel.toDid);
+              const senderUser = sovraDb.findUserByDid(rel.fromDid);
+              const senderLabel = rel.fromName || senderUser?.displayName || senderUser?.handle || 'A peer';
               sovraDb.addNotification({
                 recipientDid: rel.toDid,
                 senderDid: rel.fromDid,
+                senderName: senderLabel,
+                senderHandle: senderUser?.handle,
+                senderAvatar: senderUser?.avatar,
                 type: 'friend_request',
                 title: 'New Friend Request',
-                body: `${rel.fromName || 'A peer'} sent you a friend request.`,
+                body: `${senderLabel} sent you a friend request`,
                 link: '/app#friends',
                 data: rel,
               });
@@ -1300,64 +1309,27 @@ async function bootstrapLocalNode() {
   };
 }
 
-const SOVRA_SVG_ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+const SOVRA_SVG_ICON = fs.existsSync(path.resolve(process.cwd(), 'public/sovra-icon.svg'))
+  ? fs.readFileSync(path.resolve(process.cwd(), 'public/sovra-icon.svg'), 'utf8')
+  : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <!-- Background Gradient -->
-    <linearGradient id="sovraBg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#080e1e"/>
-      <stop offset="50%" stop-color="#050811"/>
-      <stop offset="100%" stop-color="#020409"/>
+    <linearGradient id="svBg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0E1525"/>
+      <stop offset="52%" stop-color="#080C16"/>
+      <stop offset="100%" stop-color="#04060B"/>
     </linearGradient>
-
-    <!-- Center Radiant Glow -->
-    <radialGradient id="centerGlow" cx="50%" cy="50%" r="48%">
-      <stop offset="0%" stop-color="#6366f1" stop-opacity="0.38"/>
-      <stop offset="45%" stop-color="#00f0ff" stop-opacity="0.18"/>
-      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
-    </radialGradient>
-
-    <!-- Upper Sovereign 'S' Ribbon Gradient: Electric Cyan to Indigo -->
-    <linearGradient id="sUpperRibbon" x1="10%" y1="0%" x2="90%" y2="100%">
-      <stop offset="0%" stop-color="#00f0ff"/>
-      <stop offset="50%" stop-color="#38bdf8"/>
-      <stop offset="100%" stop-color="#6366f1"/>
-    </linearGradient>
-
-    <!-- Lower Sovereign 'S' Ribbon Gradient: Indigo to Vibrant Magenta -->
-    <linearGradient id="sLowerRibbon" x1="10%" y1="0%" x2="90%" y2="100%">
-      <stop offset="0%" stop-color="#6366f1"/>
-      <stop offset="50%" stop-color="#a855f7"/>
-      <stop offset="100%" stop-color="#ec4899"/>
-    </linearGradient>
-
-    <!-- Specular Highlight Core Line -->
-    <linearGradient id="specularCore" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#ffffff"/>
-      <stop offset="40%" stop-color="#ffffff" stop-opacity="0.9"/>
-      <stop offset="100%" stop-color="#c084fc" stop-opacity="0.7"/>
+    <linearGradient id="svBand" x1="138" y1="96" x2="374" y2="416" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="35%" stop-color="#22D3EE"/>
+      <stop offset="68%" stop-color="#6366F1"/>
+      <stop offset="100%" stop-color="#8B5CF6"/>
     </linearGradient>
   </defs>
-
-  <!-- 1. Squircle Container -->
-  <rect width="512" height="512" rx="118" fill="url(#sovraBg)"/>
-  <rect width="508" height="508" x="2" y="2" rx="116" fill="none" stroke="rgba(255,255,255,0.14)" stroke-width="2"/>
-  <rect width="504" height="504" x="4" y="4" rx="114" fill="none" stroke="rgba(0,240,255,0.22)" stroke-width="1.5"/>
-
-  <!-- 2. Ambient Radiant Aura -->
-  <circle cx="256" cy="256" r="185" fill="url(#centerGlow)"/>
-
-  <!-- 3. Dynamic Sovereign Bold Capital 'S' Ribbon -->
-  <!-- Top Loop -->
-  <path d="M 335 195 C 335 135 300 110 256 110 C 195 110 165 145 165 195 C 165 240 215 260 256 275"
-        fill="none" stroke="url(#sUpperRibbon)" stroke-width="78" stroke-linecap="round" stroke-linejoin="round"/>
-
-  <!-- Bottom Loop -->
-  <path d="M 256 275 C 298 290 347 310 347 355 C 347 405 315 440 256 440 C 200 440 165 415 165 360"
-        fill="none" stroke="url(#sLowerRibbon)" stroke-width="78" stroke-linecap="round" stroke-linejoin="round"/>
-
-  <!-- Specular Core Centerline -->
-  <path d="M 335 195 C 335 135 300 110 256 110 C 195 110 165 145 165 195 C 165 240 215 260 256 275 C 298 290 347 310 347 355 C 347 405 315 440 256 440 C 200 440 165 415 165 360"
-        fill="none" stroke="url(#specularCore)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" opacity="0.95"/>
+  <rect width="512" height="512" rx="114" fill="url(#svBg)"/>
+  <path d="M350,136 C332,114 300,104 256,104 C194,104 156,136 156,184 C156,232 194,252 256,262 C318,272 356,292 356,336 C356,384 316,412 256,412 C210,412 178,398 158,376"
+        fill="none" stroke="url(#svBand)" stroke-width="68" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="350" cy="136" r="14" fill="#FFFFFF" opacity="0.92"/>
+  <circle cx="158" cy="376" r="14" fill="#FFFFFF" opacity="0.92"/>
 </svg>`;
 
 function generateValidPngBuffer(width: number, height: number, isMaskable = false): Buffer {
@@ -1534,26 +1506,26 @@ function generateValidPngBuffer(width: number, height: number, isMaskable = fals
   ]);
 }
 
-const SOVRA_PNG_192_BUF = fs.existsSync(path.resolve(process.cwd(), 'public-icon-192.png'))
-  ? fs.readFileSync(path.resolve(process.cwd(), 'public-icon-192.png'))
+const SOVRA_PNG_192_BUF = fs.existsSync(path.resolve(process.cwd(), 'public/icon-192.png'))
+  ? fs.readFileSync(path.resolve(process.cwd(), 'public/icon-192.png'))
   : (fs.existsSync(path.resolve(process.cwd(), 'icon-192.png'))
     ? fs.readFileSync(path.resolve(process.cwd(), 'icon-192.png'))
     : generateValidPngBuffer(192, 192, false));
 
-const SOVRA_PNG_512_BUF = fs.existsSync(path.resolve(process.cwd(), 'public-icon-512.png'))
-  ? fs.readFileSync(path.resolve(process.cwd(), 'public-icon-512.png'))
+const SOVRA_PNG_512_BUF = fs.existsSync(path.resolve(process.cwd(), 'public/icon-512.png'))
+  ? fs.readFileSync(path.resolve(process.cwd(), 'public/icon-512.png'))
   : (fs.existsSync(path.resolve(process.cwd(), 'icon-512.png'))
     ? fs.readFileSync(path.resolve(process.cwd(), 'icon-512.png'))
     : generateValidPngBuffer(512, 512, false));
 
-const SOVRA_PNG_MASKABLE_BUF = fs.existsSync(path.resolve(process.cwd(), 'public-icon-maskable.png'))
-  ? fs.readFileSync(path.resolve(process.cwd(), 'public-icon-maskable.png'))
+const SOVRA_PNG_MASKABLE_BUF = fs.existsSync(path.resolve(process.cwd(), 'public/icon-maskable.png'))
+  ? fs.readFileSync(path.resolve(process.cwd(), 'public/icon-maskable.png'))
   : (fs.existsSync(path.resolve(process.cwd(), 'icon-maskable.png'))
     ? fs.readFileSync(path.resolve(process.cwd(), 'icon-maskable.png'))
     : generateValidPngBuffer(512, 512, true));
 
-const SOVRA_PNG_APPLE_BUF = fs.existsSync(path.resolve(process.cwd(), 'public-icon-apple.png'))
-  ? fs.readFileSync(path.resolve(process.cwd(), 'public-icon-apple.png'))
+const SOVRA_PNG_APPLE_BUF = fs.existsSync(path.resolve(process.cwd(), 'public/apple-touch-icon.png'))
+  ? fs.readFileSync(path.resolve(process.cwd(), 'public/apple-touch-icon.png'))
   : (fs.existsSync(path.resolve(process.cwd(), 'apple-touch-icon.png'))
     ? fs.readFileSync(path.resolve(process.cwd(), 'apple-touch-icon.png'))
     : generateValidPngBuffer(180, 180, false));
@@ -1562,42 +1534,41 @@ const SOVRA_PWA_MANIFEST = {
   name: 'Sovra — Sovereign Social Network',
   short_name: 'Sovra',
   description: 'Decentralized, Peer-to-Peer Sovereign Social & Creator Platform',
-  start_url: '/',
+  start_url: '/?source=pwa',
   id: '/',
   scope: '/',
   display: 'standalone',
-  display_override: ['window-controls-overlay', 'standalone', 'fullscreen', 'minimal-ui'],
   background_color: '#090d16',
   theme_color: '#090d16',
-  orientation: 'portrait-primary',
+  orientation: 'portrait',
   categories: ['social', 'entertainment', 'news'],
   icons: [
     {
-      src: '/icon-192.png',
+      src: '/icon-192.png?v=3',
       sizes: '192x192',
       type: 'image/png',
       purpose: 'any',
     },
     {
-      src: '/icon-192.png',
+      src: '/icon-192.png?v=3',
       sizes: '192x192',
       type: 'image/png',
       purpose: 'maskable',
     },
     {
-      src: '/icon-512.png',
+      src: '/icon-512.png?v=3',
       sizes: '512x512',
       type: 'image/png',
       purpose: 'any',
     },
     {
-      src: '/icon-maskable.png',
+      src: '/icon-maskable.png?v=3',
       sizes: '512x512',
       type: 'image/png',
       purpose: 'maskable',
     },
     {
-      src: '/icon.svg',
+      src: '/icon.svg?v=3',
       sizes: 'any',
       type: 'image/svg+xml',
       purpose: 'any',
@@ -1638,8 +1609,8 @@ const SOVRA_PWA_MANIFEST = {
   ],
 };
 
-const SOVRA_SERVICE_WORKER_SCRIPT = `// Supported cache versions: sovra-pwa-v6, sovra-pwa-v7, sovra-pwa-v8, sovra-pwa-v9, sovra-pwa-v10
-const CACHE_NAME = 'sovra-pwa-v10';
+const SOVRA_SERVICE_WORKER_SCRIPT = `// Supported cache versions: sovra-pwa-v6, sovra-pwa-v7, sovra-pwa-v8, sovra-pwa-v9, sovra-pwa-v10, sovra-pwa-v11, sovra-pwa-v12, sovra-pwa-v13
+const CACHE_NAME = 'sovra-pwa-v13';
 const STATIC_ASSETS = [
   '/',
   '/dist/bundle.js',
@@ -1690,7 +1661,13 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  if (url.pathname.startsWith('/api/realtime/') || url.pathname.startsWith('/api/call/')) {
+  if (
+    url.pathname.startsWith('/api/realtime/') ||
+    url.pathname.startsWith('/api/call/') ||
+    url.pathname.startsWith('/download') ||
+    url.pathname === '/apk' ||
+    url.pathname.endsWith('.apk')
+  ) {
     return;
   }
 
@@ -1804,7 +1781,32 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 3. Static Assets: Stale-While-Revalidate (SWR) Caching Strategy
+  // 3. Manifest & Stylesheets: Network-First so mobile/PWA updates apply immediately
+  if (
+    url.pathname === '/manifest.webmanifest' ||
+    url.pathname === '/manifest.json' ||
+    url.pathname === '/assets/sovra.css' ||
+    url.pathname === '/dist/sovra.css' ||
+    url.pathname === '/sovra.css'
+  ) {
+    event.respondWith(
+      fetch(req).then((networkRes) => {
+        if (networkRes && networkRes.status === 200) {
+          const clone = networkRes.clone();
+          caches.open(CACHE_NAME).then((cache) => {
+            try { cache.put(req, clone); } catch (_) {}
+          });
+        }
+        return networkRes;
+      }).catch(async () => {
+        const cache = await caches.open(CACHE_NAME);
+        return (await cache.match(req)) || new Response('', { status: 404 });
+      })
+    );
+    return;
+  }
+
+  // 4. Static Assets: Stale-While-Revalidate (SWR) Caching Strategy
   event.respondWith(
     caches.open(CACHE_NAME).then((cache) => {
       return cache.match(req).then((cached) => {
@@ -3851,6 +3853,17 @@ async function startDevServer() {
       dynamicSocialStore,
       validateMediaMagicBytes,
     })) {
+      if (
+        req.method === 'POST' &&
+        (url.pathname === '/api/user/update' ||
+          url.pathname === '/api/user/upload-avatar' ||
+          url.pathname === '/api/user/remove-avatar' ||
+          url.pathname === '/api/user/upload-cover' ||
+          url.pathname === '/api/user/remove-cover')
+      ) {
+        dynamicSocialStore.posts = sovraDb.getAllPosts();
+        _cachedHtmlResponse = null;
+      }
       return;
     }
 
@@ -5650,11 +5663,13 @@ async function startDevServer() {
         path.join(MEDIA_DIR, `${cid}.webp`),
         path.join(MEDIA_DIR, `${cid}.png`),
         path.join(MEDIA_DIR, `${cid}.jpg`),
+        path.join(MEDIA_DIR, `${cid}.gif`),
         path.join(MEDIA_DIR, `${cid}.mp4`),
         path.join(MEDIA_DIR, `${cid}.webm`),
         path.join(POSTS_DIR, `${cid}.webp`),
         path.join(POSTS_DIR, `${cid}.png`),
         path.join(POSTS_DIR, `${cid}.jpg`),
+        path.join(POSTS_DIR, `${cid}.gif`),
         path.join(POSTS_DIR, `${cid}.mp4`),
         path.join(POSTS_DIR, `${cid}.webm`),
         path.join(REELS_DIR, `${cid}.mp4`),
@@ -5667,6 +5682,7 @@ async function startDevServer() {
         const isVideo = ext === '.mp4' || ext === '.webm';
         const mime = ext === '.png' ? 'image/png' :
                      (ext === '.jpg' || ext === '.jpeg') ? 'image/jpeg' :
+                     ext === '.gif' ? 'image/gif' :
                      ext === '.mp4' ? 'video/mp4' :
                      ext === '.webm' ? 'video/webm' : 'image/webp';
         const stat = fs.statSync(foundPath);
@@ -6030,19 +6046,35 @@ async function startDevServer() {
           }
           post.likesCount = post.likedByDids.length;
           post.isLiked = isLiked;
-          sovraDb.save(true);
+          if (!post.reactions) post.reactions = {};
+          if (isLiked) {
+            if (!post.reactions[userDid]) post.reactions[userDid] = '👍';
+          } else {
+            delete post.reactions[userDid];
+          }
+          sovraDb.invalidateFeedCache();
+          try {
+            sovraDb.getSqliteEngine()?.recordPostReactions?.(post.id, post.reactions, post.likedByDids, post.likesCount);
+          } catch (_) {}
+          sovraDb.saveHotPath(true);
           dynamicSocialStore.posts = sovraDb.getAllPosts();
+          _cachedHtmlResponse = null;
 
           if (isLiked && post.authorDid !== userDid) {
             const senderUser = sovraDb.findUserByDid(userDid);
+            const senderLabel = senderUser?.displayName || senderUser?.name || senderUser?.handle || 'A peer';
             sovraDb.addNotification({
               recipientDid: post.authorDid,
               senderDid: userDid,
+              senderName: senderLabel,
+              senderHandle: senderUser?.handle,
+              senderAvatar: senderUser?.avatar,
               type: 'like',
               title: 'Post Liked',
-              body: `${senderUser?.displayName || senderUser?.handle || 'A peer'} liked your post`,
+              body: `${senderLabel} liked your post`,
+              targetId: post.id,
               link: `/app#post-${post.id}`,
-              data: { postId: post.id },
+              data: { postId: post.id, senderDid: userDid, senderName: senderLabel, senderHandle: senderUser?.handle },
             });
           }
 
@@ -6137,10 +6169,12 @@ async function startDevServer() {
             return;
           }
           dynamicSocialStore.posts = sovraDb.getAllPosts();
+          _cachedHtmlResponse = null;
 
           try {
             await node.pubsub.publish('sovra/feed/main', new TextEncoder().encode(JSON.stringify({
               type: 'FEED_COMMENT_ADDED',
+              originPeerId: binding.peerId,
               postId: post.id,
               comment,
             })));
@@ -6150,11 +6184,15 @@ async function startDevServer() {
             sovraDb.addNotification({
               recipientDid: post.authorDid,
               senderDid: authorDid,
+              senderName: comment.author,
+              senderHandle: authorUser?.handle,
+              senderAvatar: comment.authorAvatar,
               type: 'comment',
               title: 'New Comment',
-              body: `${comment.author} commented on your post: "${text.slice(0, 50)}"`,
+              body: `${comment.author} commented on your post: "${text.slice(0, 60)}"`,
+              targetId: post.id,
               link: `/app#post-${post.id}`,
-              data: { postId: post.id, commentId: comment.id },
+              data: { postId: post.id, commentId: comment.id, senderDid: authorDid, senderName: comment.author, senderHandle: authorUser?.handle },
             });
           }
 
@@ -6396,6 +6434,7 @@ async function startDevServer() {
           return;
         }
         dynamicSocialStore.posts = sovraDb.getAllPosts();
+        _cachedHtmlResponse = null;
 
         const post = sovraDb.getAllPosts().find(p => p.id === postId);
         const parentComment = post?.comments?.find(c => c.id === commentId);
@@ -6403,6 +6442,7 @@ async function startDevServer() {
         try {
           await node.pubsub.publish('sovra/feed/main', new TextEncoder().encode(JSON.stringify({
             type: 'FEED_COMMENT_REPLY_ADDED',
+            originPeerId: binding.peerId,
             postId,
             commentId,
             reply: result.reply,
@@ -6493,9 +6533,11 @@ async function startDevServer() {
           });
         }
 
+        _cachedHtmlResponse = null;
         try {
           await node.pubsub.publish('sovra/feed/main', new TextEncoder().encode(JSON.stringify({
             type: 'FEED_COMMENT_LIKED',
+            originPeerId: binding.peerId,
             postId,
             commentId,
             isLiked: likeRes.isLiked,
@@ -6731,9 +6773,40 @@ async function startDevServer() {
         }
         const result = sovraDb.reactToPost(postId, principal.did, emoji);
         dynamicSocialStore.posts = sovraDb.getAllPosts();
+        _cachedHtmlResponse = null;
+
+        if (result.ok && result.reaction) {
+          const reactedPost = sovraDb.getAllPosts().find(p => p.id === postId);
+          if (reactedPost && reactedPost.authorDid && reactedPost.authorDid !== principal.did) {
+            const senderUser = sovraDb.findUserByDid(principal.did);
+            const senderLabel = senderUser?.displayName || senderUser?.name || senderUser?.handle || 'A peer';
+            sovraDb.addNotification({
+              recipientDid: reactedPost.authorDid,
+              senderDid: principal.did,
+              senderName: senderLabel,
+              senderHandle: senderUser?.handle,
+              senderAvatar: senderUser?.avatar,
+              type: 'like',
+              title: result.reaction === '👍' ? 'Post Liked' : 'New Reaction',
+              body: `${senderLabel} reacted ${result.reaction} to your post`,
+              targetId: reactedPost.id,
+              link: `/app#post-${reactedPost.id}`,
+              data: { postId: reactedPost.id, emoji: result.reaction, senderDid: principal.did, senderName: senderLabel, senderHandle: senderUser?.handle },
+            });
+          }
+        }
+        broadcastChatEvent('all', {
+          type: 'post_reacted',
+          postId,
+          emoji: result.reaction,
+          userDid: principal.did,
+          reactionsCount: result.reactionsCount,
+          summary: result.summary,
+        }, 'feed_event');
         try {
           await node.pubsub.publish('sovra/feed/main', new TextEncoder().encode(JSON.stringify({
             type: 'FEED_POST_REACTED',
+            originPeerId: binding.peerId,
             postId,
             userDid: principal.did,
             emoji,
@@ -10193,6 +10266,335 @@ async function startDevServer() {
       return;
     }
 
+    // Android APK & Live UI Version Distribution: Metadata, Direct Streamed Download (with Range support), and Mobile Landing Page
+    if (
+      url.pathname === '/api/app/version' ||
+      url.pathname === '/api/app/apk/info' ||
+      url.pathname === '/download/sovra.apk' ||
+      url.pathname === '/sovra.apk' ||
+      url.pathname === '/download' ||
+      url.pathname === '/download/' ||
+      url.pathname === '/apk'
+    ) {
+      const getUiVersionMeta = () => {
+        const uiFiles = [
+          path.resolve(import.meta.dirname, 'views/layout.view.ts'),
+          path.resolve(import.meta.dirname, 'views/styles.view.ts'),
+          path.resolve(import.meta.dirname, 'views/scripts.view.ts'),
+          path.resolve(import.meta.dirname, '../public/sovra-icon.svg'),
+        ];
+        const h = crypto.createHash('sha256');
+        let latestMs = 0;
+        for (const f of uiFiles) {
+          try {
+            const st = fs.statSync(f);
+            h.update(`${path.basename(f)}:${st.size}:${Math.floor(st.mtimeMs)};`);
+            if (st.mtimeMs > latestMs) latestMs = st.mtimeMs;
+          } catch {}
+        }
+        const digest = h.digest('hex');
+        return {
+          uiVersion: digest.slice(0, 8),
+          uiUpdatedAt: latestMs > 0 ? new Date(latestMs).toISOString() : new Date().toISOString(),
+          uiUpdatedAtMs: Math.floor(latestMs),
+          'releaseNotes': [
+            'Fixed Android microphone & camera OS runtime permissions for calls',
+            'Fixed chat message send bug (missing AES-GCM tagHex caused HTTP 400)',
+            'Fixed incoming calls missed during SSE reconnects + enabled STUN/TURN',
+            'Fixed Android gallery picker & photo post auto-wait + P0 security fixes',
+          ],
+        };
+      };
+      const uiMeta = getUiVersionMeta();
+      const debugApkPath = path.resolve(import.meta.dirname, '../apps/sovra-mobile/android/app/build/outputs/apk/debug/app-debug.apk');
+      const debugMetaPath = path.resolve(import.meta.dirname, '../apps/sovra-mobile/android/app/build/outputs/apk/debug/output-metadata.json');
+      const releaseApkPath = path.resolve(import.meta.dirname, '../apps/sovra-mobile/android/app/build/outputs/apk/release/app-release.apk');
+      const releaseMetaPath = path.resolve(import.meta.dirname, '../apps/sovra-mobile/android/app/build/outputs/apk/release/output-metadata.json');
+
+      const candidates: Array<{ apkPath: string; metaPath: string; variant: 'debug' | 'release'; mtimeMs: number }> = [];
+      if (fs.existsSync(debugApkPath)) {
+        candidates.push({ apkPath: debugApkPath, metaPath: debugMetaPath, variant: 'debug', mtimeMs: fs.statSync(debugApkPath).mtimeMs });
+      }
+      if (fs.existsSync(releaseApkPath)) {
+        candidates.push({ apkPath: releaseApkPath, metaPath: releaseMetaPath, variant: 'release', mtimeMs: fs.statSync(releaseApkPath).mtimeMs });
+      }
+      candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
+      const selectedApk = candidates[0] || null;
+      const activeApkPath = selectedApk ? selectedApk.apkPath : '';
+
+      const getApkMetadata = () => {
+        if (!selectedApk) return null;
+        const stat = fs.statSync(selectedApk.apkPath);
+        const cacheKey = `${selectedApk.apkPath}:${stat.size}:${stat.mtimeMs}`;
+        const cached = (globalThis as any).__sovraApkMetaCache;
+        if (cached && cached.cacheKey === cacheKey) return cached;
+        let versionName = '1.0.0';
+        let versionCode = 1;
+        let packageId = 'network.sovra.mobile';
+        try {
+          if (fs.existsSync(selectedApk.metaPath)) {
+            const meta = JSON.parse(fs.readFileSync(selectedApk.metaPath, 'utf8'));
+            packageId = String(meta?.applicationId || packageId);
+            const el = Array.isArray(meta?.elements) ? meta.elements[0] : null;
+            if (el?.versionName) versionName = String(el.versionName);
+            if (el?.versionCode !== undefined) versionCode = Number(el.versionCode) || 1;
+          }
+        } catch {}
+        const hash = crypto.createHash('sha256');
+        const fd = fs.openSync(selectedApk.apkPath, 'r');
+        try {
+          const buf = Buffer.allocUnsafe(1024 * 1024);
+          let bytesRead = 0;
+          while ((bytesRead = fs.readSync(fd, buf, 0, buf.length, null)) > 0) {
+            hash.update(buf.subarray(0, bytesRead));
+          }
+        } finally {
+          fs.closeSync(fd);
+        }
+        const sha256 = hash.digest('hex').toUpperCase();
+        const shortHash = sha256.slice(0, 8).toLowerCase();
+        const isDebug = selectedApk.variant === 'debug';
+        const info = {
+          cacheKey,
+          ok: true,
+          available: true,
+          filename: 'Sovra-Android.apk',
+          downloadUrl: `/download/sovra.apk?v=${shortHash}`,
+          pageUrl: '/download',
+          packageId,
+          versionName,
+          versionCode,
+          variant: selectedApk.variant,
+          mode: isDebug ? 'full-live-webview-with-offline-fallback' : 'offline-bundle',
+          buildLabel: isDebug ? 'Full App Build (debug-signed)' : 'Signed Release',
+          signed: true,
+          sizeBytes: stat.size,
+          sizeMb: Number((stat.size / (1024 * 1024)).toFixed(2)),
+          updatedAt: stat.mtime.toISOString(),
+          updatedAtMs: Math.floor(stat.mtimeMs),
+          sha256,
+          etag: `"${sha256.slice(0, 24).toLowerCase()}"`,
+        };
+        (globalThis as any).__sovraApkMetaCache = info;
+        return info;
+      };
+
+      if (url.pathname === '/api/app/version') {
+        const meta = getApkMetadata();
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+        });
+        res.end(JSON.stringify({
+          ok: true,
+          ...uiMeta,
+          apk: meta ? {
+            available: true,
+            versionName: meta.versionName,
+            versionCode: meta.versionCode,
+            sizeMb: meta.sizeMb,
+            downloadUrl: meta.downloadUrl,
+            sha256: meta.sha256,
+            updatedAt: meta.updatedAt,
+            updatedAtMs: meta.updatedAtMs,
+          } : { available: false },
+        }));
+        return;
+      }
+
+      if (url.pathname === '/api/app/apk/info') {
+        const meta = getApkMetadata();
+        res.writeHead(meta ? 200 : 404, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+        });
+        if (!meta) {
+          res.end(JSON.stringify({ ok: false, available: false, ...uiMeta, error: 'Android release APK not built on this node.' }));
+        } else {
+          const { cacheKey: _ck, etag: _et, ...publicMeta } = meta;
+          res.end(JSON.stringify({ ...publicMeta, ...uiMeta }));
+        }
+        return;
+      }
+
+      if (url.pathname === '/download/sovra.apk' || url.pathname === '/sovra.apk') {
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          res.writeHead(405, { 'Content-Type': 'application/json; charset=utf-8', 'Allow': 'GET, HEAD' });
+          res.end(JSON.stringify({ ok: false, error: 'Method Not Allowed' }));
+          return;
+        }
+        const meta = getApkMetadata();
+        if (!meta) {
+          res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: 'Sovra Android APK is not currently available on this node.' }));
+          return;
+        }
+        const totalSize = meta.sizeBytes;
+        const baseHeaders: Record<string, string> = {
+          'Content-Type': 'application/vnd.android.package-archive',
+          'Content-Disposition': 'attachment; filename="Sovra-Android.apk"',
+          'Accept-Ranges': 'bytes',
+          'Cache-Control': 'no-cache, must-revalidate',
+          'CDN-Cache-Control': 'no-store',
+          'ETag': meta.etag,
+          'X-Content-Type-Options': 'nosniff',
+        };
+        const rangeHeader = String(req.headers.range || '').trim();
+        let start = 0;
+        let end = totalSize - 1;
+        let statusCode = 200;
+        if (rangeHeader) {
+          const m = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader);
+          if (!m) {
+            res.writeHead(416, { ...baseHeaders, 'Content-Range': `bytes */${totalSize}` });
+            res.end();
+            return;
+          }
+          if (m[1] === '' && m[2] !== '') {
+            const suffixLen = Number(m[2]);
+            if (!Number.isFinite(suffixLen) || suffixLen <= 0) {
+              res.writeHead(416, { ...baseHeaders, 'Content-Range': `bytes */${totalSize}` });
+              res.end();
+              return;
+            }
+            start = Math.max(0, totalSize - suffixLen);
+          } else {
+            start = m[1] ? Number(m[1]) : 0;
+            end = m[2] ? Math.min(totalSize - 1, Number(m[2])) : totalSize - 1;
+          }
+          if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= totalSize || start > end) {
+            res.writeHead(416, { ...baseHeaders, 'Content-Range': `bytes */${totalSize}` });
+            res.end();
+            return;
+          }
+          statusCode = 206;
+          baseHeaders['Content-Range'] = `bytes ${start}-${end}/${totalSize}`;
+        }
+        const chunkLength = end - start + 1;
+        baseHeaders['Content-Length'] = String(chunkLength);
+        if (req.method === 'HEAD') {
+          res.writeHead(statusCode, baseHeaders);
+          res.end();
+          return;
+        }
+        res.writeHead(statusCode, baseHeaders);
+        const stream = fs.createReadStream(activeApkPath, { start, end });
+        stream.on('error', () => {
+          if (!res.headersSent) {
+            res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: 'Failed reading APK file.' }));
+          } else {
+            res.destroy();
+          }
+        });
+        req.on('close', () => {
+          if (!stream.destroyed) stream.destroy();
+        });
+        stream.pipe(res);
+        return;
+      }
+
+      // Mobile-first APK Download Landing Page (/download & /apk)
+      const meta = getApkMetadata();
+      const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || 'sovra.gempro.dpdns.org').split(',')[0].trim();
+      const safeHost = /^[a-zA-Z0-9.:-]+$/.test(rawHost) ? rawHost : 'sovra.gempro.dpdns.org';
+      const proto = String(req.headers['x-forwarded-proto'] || (isEncrypted ? 'https' : 'http')).split(',')[0].trim() === 'https' ? 'https' : 'http';
+      const directApkUrl = meta ? `${proto}://${safeHost}${meta.downloadUrl}` : `${proto}://${safeHost}/download/sovra.apk`;
+      const buildDate = meta ? meta.updatedAt.slice(0, 10) : 'N/A';
+      const downloadHtml = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="theme-color" content="#090d16" />
+  <title>Download Sovra for Android</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg?v=3" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; width: 100%; max-width: 100%; overflow-x: hidden; background: radial-gradient(ellipse at top, #172554 0%, #090d16 55%); color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; min-height: 100vh; }
+    .wrap { max-width: 480px; margin: 0 auto; padding: 24px 16px 48px; }
+    .card { background: rgba(15, 23, 42, 0.92); border: 1px solid rgba(148, 163, 184, 0.22); border-radius: 24px; padding: 24px 20px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45); }
+    .hero { text-align: center; margin-bottom: 20px; }
+    .logo { width: 72px; height: 72px; border-radius: 18px; margin: 0 auto 12px; display: block; box-shadow: 0 8px 24px rgba(56, 189, 248, 0.25); }
+    h1 { margin: 0 0 6px; font-size: 1.55rem; letter-spacing: -0.02em; }
+    .sub { margin: 0; font-size: 0.88rem; color: #94a3b8; line-height: 1.45; }
+    .btn-primary { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; padding: 15px 18px; border-radius: 14px; background: linear-gradient(135deg, #10b981, #059669); color: #ffffff; text-decoration: none; font-weight: 800; font-size: 1rem; box-shadow: 0 10px 24px rgba(16, 185, 129, 0.28); margin-bottom: 10px; }
+    .btn-secondary { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; padding: 13px 16px; border-radius: 14px; background: rgba(99, 102, 241, 0.16); border: 1px solid rgba(129, 140, 248, 0.45); color: #e0e7ff; text-decoration: none; font-weight: 700; font-size: 0.92rem; }
+    .meta { margin-top: 18px; background: rgba(2, 6, 23, 0.72); border: 1px solid rgba(148, 163, 184, 0.18); border-radius: 14px; padding: 14px; font-size: 0.8rem; color: #cbd5e1; }
+    .row { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; border-bottom: 1px solid rgba(148, 163, 184, 0.1); }
+    .row:last-child { border-bottom: none; }
+    .k { color: #94a3b8; }
+    .v { font-weight: 600; text-align: right; word-break: break-all; }
+    .hash { margin-top: 10px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.7rem; color: #93c5fd; word-break: break-all; background: rgba(15, 23, 42, 0.8); padding: 8px; border-radius: 8px; }
+    .steps { margin-top: 18px; background: rgba(30, 41, 59, 0.65); border: 1px solid rgba(148, 163, 184, 0.16); border-radius: 14px; padding: 14px 16px; }
+    .steps h2 { margin: 0 0 10px; font-size: 0.95rem; color: #38bdf8; }
+    .steps ol { margin: 0; padding-left: 18px; font-size: 0.82rem; color: #cbd5e1; line-height: 1.55; }
+    .steps li { margin-bottom: 6px; }
+    .note { margin-top: 14px; padding: 12px; border-radius: 12px; background: rgba(234, 179, 8, 0.12); border: 1px solid rgba(234, 179, 8, 0.35); color: #fef08a; font-size: 0.78rem; line-height: 1.45; }
+    .back { display: inline-block; margin-top: 18px; color: #94a3b8; font-size: 0.85rem; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <div class="hero">
+        <img class="logo" src="/icon-192.png?v=3" alt="Sovra" />
+        <h1>Sovra for Android</h1>
+        <p class="sub">Complete Sovra Android APK — loads all live features (Feed, Watch, Reels, Chats, Calls, Creator Studio, Live, Wallet, OS) with native BLE/Biometric/File-Upload bridges and offline 14-screen fallback.</p>
+      </div>
+      ${meta ? `
+      <a class="btn-primary" href="${meta.downloadUrl}" download="Sovra-Android.apk">
+        <span>⬇ Download Full APK (v${meta.versionName} &middot; ${meta.sizeMb} MB)</span>
+      </a>
+      <a class="btn-secondary" href="/?source=pwa">
+        <span>🌐 Open Mobile Web App (PWA)</span>
+      </a>
+      <div class="meta">
+        <div class="row"><span class="k">Package ID</span><span class="v">${meta.packageId}</span></div>
+        <div class="row"><span class="k">Version</span><span class="v">${meta.versionName} (code ${meta.versionCode})</span></div>
+        <div class="row"><span class="k">Build</span><span class="v">${meta.buildLabel} (${buildDate})</span></div>
+        <div class="row"><span class="k">Size</span><span class="v">${meta.sizeMb} MB (${meta.sizeBytes.toLocaleString('en-US')} B)</span></div>
+        <div class="row"><span class="k">Direct Link</span><span class="v">${directApkUrl}</span></div>
+        <div class="hash">SHA-256: ${meta.sha256}</div>
+      </div>
+      <div class="steps">
+        <h2>How to Install APK on Android</h2>
+        <ol>
+          <li><b>If you installed an older Sovra APK before, uninstall it first</b> (switching from the Nov 25 release signature to this full-app build requires uninstalling once).</li>
+          <li>Tap <b>Download Full APK</b> above and open <b>Sovra-Android.apk</b> once finished.</li>
+          <li>Enable <b>"Allow from this source"</b> if asked, then tap <b>Install</b>.</li>
+        </ol>
+      </div>
+      <div class="note">
+        <b>Full Live App + Offline Fallback:</b> This build loads the complete live Sovra platform from <code>${proto}://${safeHost}</code> (keep the server/tunnel running while testing). If the server is unreachable, it offers an instant <b>Open Offline Mobile Mode</b> fallback using the latest 14-screen React bundle.
+      </div>
+      ` : `
+      <p class="sub" style="color:#fca5a5;margin-bottom:14px;">Release APK file is not built on this node yet. Run the Android release build or use the mobile web app below.</p>
+      <a class="btn-secondary" href="/?source=pwa"><span>🌐 Open Mobile Web App</span></a>
+      `}
+      <div class="steps">
+        <h2>Fix "Add to Home Screen" Opening in Desktop Mode</h2>
+        <ol>
+          <li>Delete the old Sovra icon from your phone's Home Screen.</li>
+          <li>Open <b>Chrome</b> (not WhatsApp/Telegram in-app browser) and make sure <b>"Desktop site"</b> is <b>UNCHECKED</b> in the ⋮ menu.</li>
+          <li>Visit <b>${proto}://${safeHost}</b>, tap <b>⋮ → Add to Home screen / Install app</b>.</li>
+        </ol>
+      </div>
+      <a class="back" href="/">&larr; Back to Sovra</a>
+    </div>
+  </div>
+</body>
+</html>`;
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
+      });
+      res.end(injectCspNonce(downloadHtml, (res as any).cspNonce));
+      return;
+    }
+
     // Apple App Site Association (iOS Universal Links)
     if (url.pathname === '/.well-known/apple-app-site-association' || url.pathname === '/apple-app-site-association') {
       res.writeHead(200, {
@@ -10446,7 +10848,7 @@ async function startDevServer() {
       if (req.headers['if-none-match'] === iconEtag) {
         res.writeHead(304, {
           'ETag': iconEtag,
-          'Cache-Control': 'public, max-age=31536000, immutable',
+          'Cache-Control': 'public, max-age=3600, must-revalidate',
         });
         res.end();
         return;
@@ -10454,7 +10856,7 @@ async function startDevServer() {
       res.writeHead(200, {
         'Content-Type': 'image/svg+xml',
         'ETag': iconEtag,
-        'Cache-Control': 'public, max-age=31536000, immutable',
+        'Cache-Control': 'public, max-age=3600, must-revalidate',
       });
       res.end(SOVRA_SVG_ICON);
       return;
@@ -10489,7 +10891,7 @@ async function startDevServer() {
       if (req.headers['if-none-match'] === pngEtag) {
         res.writeHead(304, {
           'ETag': pngEtag,
-          'Cache-Control': 'public, max-age=31536000, immutable',
+          'Cache-Control': 'public, max-age=3600, must-revalidate',
         });
         res.end();
         return;
@@ -10498,7 +10900,7 @@ async function startDevServer() {
         'Content-Type': contentType,
         'Content-Length': String(pngBuf.length),
         'ETag': pngEtag,
-        'Cache-Control': 'public, max-age=31536000, immutable',
+        'Cache-Control': 'public, max-age=3600, must-revalidate',
       });
       res.end(pngBuf);
       return;
@@ -10587,8 +10989,9 @@ async function startDevServer() {
           'Content-Encoding': 'gzip',
           'Content-Length': String((responseBody as Buffer).length),
           'ETag': _cachedHtmlResponse.etag,
-          'Cache-Control': isProduction ? 'no-store, no-cache, must-revalidate, private' : 'public, max-age=0, must-revalidate',
-          'Pragma': isProduction ? 'no-cache' : 'public',
+          'Cache-Control': isProduction ? 'no-store, no-cache, must-revalidate, private' : 'no-cache, no-store, must-revalidate',
+          'CDN-Cache-Control': 'no-store',
+          'Pragma': 'no-cache',
         });
         res.end(responseBody);
       } else {
@@ -10596,8 +10999,9 @@ async function startDevServer() {
           'Content-Type': 'text/html; charset=utf-8',
           'Content-Length': String(Buffer.byteLength(responseBody as string, 'utf8')),
           'ETag': _cachedHtmlResponse.etag,
-          'Cache-Control': isProduction ? 'no-store, no-cache, must-revalidate, private' : 'public, max-age=0, must-revalidate',
-          'Pragma': isProduction ? 'no-cache' : 'public',
+          'Cache-Control': isProduction ? 'no-store, no-cache, must-revalidate, private' : 'no-cache, no-store, must-revalidate',
+          'CDN-Cache-Control': 'no-store',
+          'Pragma': 'no-cache',
         });
         res.end(responseBody);
       }
