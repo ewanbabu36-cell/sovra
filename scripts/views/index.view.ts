@@ -125,7 +125,7 @@ export function renderAppHtml(params: RenderAppHtmlParams): string {
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="color-scheme" content="dark">
   <title>Sovra — Decentralized Social Platform</title>
   <meta name="theme-color" content="#18191a">
@@ -161,6 +161,7 @@ ${renderGlobalStyles(isCreatorModeActive)}
       longFormVideosCatalog: safeVideosCatalog,
       youtubeCommentsStore,
     })};
+    try { if (window.location && window.location.search.indexOf('shell=android') !== -1) document.documentElement.classList.add('sovra-android-apk-shell'); } catch (_) {}
   </script>
   <script src="/assets/sovra.bundle.js" defer></script>
 </head>

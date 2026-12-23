@@ -8927,14 +8927,14 @@
       --wallpaper-dim: 0.2;
     }
 
-    /* Layer 0: Wallpaper Canvas */
+    /* Layer 0: Wallpaper Canvas (strictly behind app content) */
     .sovra-wallpaper-canvas {
       position: fixed;
       inset: 0;
       width: 100vw;
       height: 100vh;
-      z-index: 0;
-      pointer-events: none;
+      z-index: -1 !important;
+      pointer-events: none !important;
       overflow: hidden;
     }
     .sovra-wallpaper-backdrop {
@@ -9651,6 +9651,21 @@
     body,
     body.theme-aurora,
     body:not(.theme-normal):not(.theme-black) {
+      color-scheme: dark;
+      --bg: #060814;
+      --surface: rgba(15, 23, 42, 0.92);
+      --surface-card: #111827;
+      --surface-border: rgba(255, 255, 255, 0.12);
+      --surface-border-hover: rgba(255, 255, 255, 0.22);
+      --text: #f8fafc;
+      --text-muted: #94a3b8;
+      --text-subtle: #64748b;
+      --input-bg: #0f172a;
+      --hover-bg: rgba(255, 255, 255, 0.08);
+      --glass-bg: rgba(15, 23, 42, 0.85);
+      --glass-border: rgba(255, 255, 255, 0.12);
+      --composer-bg: rgba(15, 23, 42, 0.9);
+      --composer-border: rgba(255, 255, 255, 0.12);
       background-color: #060814 !important;
       background: 
         radial-gradient(ellipse 1000px 600px at 50% -10%, rgba(99, 102, 241, 0.35), transparent 75%),
@@ -9718,6 +9733,30 @@
       border: 1px solid rgba(255, 255, 255, 0.08) !important;
       border-radius: 18px !important;
       color: #f8fafc !important;
+    }
+
+    body.theme-aurora .yt-meta-card,
+    body:not(.theme-normal):not(.theme-black) .yt-meta-card,
+    body.theme-black .yt-meta-card {
+      background: rgba(15, 23, 42, 0.92) !important;
+      border-color: rgba(255, 255, 255, 0.12) !important;
+      color: #f8fafc !important;
+    }
+    body.theme-aurora .yt-action-pill-btn,
+    body:not(.theme-normal):not(.theme-black) .yt-action-pill-btn,
+    body.theme-black .yt-action-pill-btn {
+      color: #f8fafc !important;
+    }
+    body.theme-aurora .yt-action-pill-btn svg,
+    body:not(.theme-normal):not(.theme-black) .yt-action-pill-btn svg,
+    body.theme-black .yt-action-pill-btn svg {
+      stroke: currentColor !important;
+    }
+    body.theme-aurora .btn-subscribe,
+    body:not(.theme-normal):not(.theme-black) .btn-subscribe {
+      background: #f8fafc !important;
+      color: #0f172a !important;
+      border: none !important;
     }
 
     /* ☀️ 2. CLEAN LIGHT THEME (Pure White Background, Crisp Black Text) */
@@ -10486,7 +10525,7 @@
 
     .android-home-hint {
       margin-top: auto;
-      margin-bottom: 16px;
+      margin-bottom: 62px;
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -14686,14 +14725,16 @@
       }
     }
 
-    /* 3. Top-Only Mode (Only top tabs visible, bottom dock hidden even on mobile) */
-    body.nav-mode-top .mobile-bottom-nav {
-      display: none !important;
-    }
-    body.nav-mode-top .nav-tabs,
-    body.nav-mode-top .header-desktop-nav,
-    body.nav-mode-top .app-left-rail {
-      display: flex !important;
+    /* 3. Top-Only Mode (Only top tabs visible, bottom dock hidden on desktop; mobile keeps mobile dock & hides desktop rail) */
+    @media (min-width: 861px) {
+      body.nav-mode-top .mobile-bottom-nav {
+        display: none !important;
+      }
+      body.nav-mode-top .nav-tabs,
+      body.nav-mode-top .header-desktop-nav,
+      body.nav-mode-top .app-left-rail {
+        display: flex !important;
+      }
     }
     .bottom-nav-item {
       display: flex;
@@ -18621,6 +18662,30 @@ html, body {
   }
 }
 
+/* Mobile phone portrait guard: never render desktop side rails on <= 767px (preserves 768-1023px tablet rail) */
+@media (max-width: 767px) {
+  .app-left-rail,
+  .app-right-rail,
+  .header-desktop-nav {
+    display: none !important;
+  }
+}
+
+/* Installed PWA standalone on phones: hide redundant simulated Android 3-button bar so real OS bar doesn't double up */
+@media (display-mode: standalone) and (max-width: 767px) {
+  body.sovra-mode-app .sovra-android-nav-bar,
+  body.sovra-mode-app #sovraAndroidNavBar {
+    display: none !important;
+  }
+  body.sovra-mode-app .mobile-bottom-nav,
+  body.sovra-mode-app .app-bottom-nav {
+    bottom: 0 !important;
+  }
+  body.sovra-mode-home .sovra-home-screen-view {
+    bottom: 0 !important;
+  }
+}
+
 
 /* 🚨 Panic Hold Shred Button & Undo Toast Styles */
 .panic-hold-shred-btn {
@@ -18920,9 +18985,34 @@ html, body {
     }
     @media (max-width: 860px) {
       .wellbeing-status-banner {
-        top: 56px;
+        top: auto !important;
+        bottom: calc(66px + env(safe-area-inset-bottom, 0px)) !important;
+        z-index: 80 !important;
         padding: 4px 12px;
         font-size: 0.72rem;
+      }
+      .watch-hub-segmented-header > div {
+        max-width: 100% !important;
+        overflow-x: auto !important;
+        scrollbar-width: none !important;
+      }
+      .watch-hub-segmented-header .watch-seg-pill {
+        padding: 6px 12px !important;
+        font-size: 0.78rem !important;
+        white-space: nowrap !important;
+      }
+      .yt-telemetry-pill {
+        display: none !important;
+      }
+      .yt-screen-watermark {
+        top: auto !important;
+        bottom: 48px !important;
+        transform: none !important;
+        padding: 0 12px !important;
+      }
+      .yt-screen-chapter {
+        font-size: 0.78rem !important;
+        text-shadow: 0 1px 4px rgba(0,0,0,0.9) !important;
       }
     }
     .pwa-install-banner {

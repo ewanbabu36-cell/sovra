@@ -39,7 +39,7 @@ export function renderClientScripts(ctx: AppScriptContext): string {
   return `  <script>
     window.SOVRA_HOST_SESSION = {
       did: '${masterKey.did}',
-      handle: '${hostUser ? hostUser.handle : "@laptop_host"}',
+      handle: ${safeJsonForScript(hostUser ? hostUser.handle : '@laptop_host')},
       token: '',
     };
 
@@ -498,15 +498,29 @@ export function renderClientScripts(ctx: AppScriptContext): string {
         authorDid: (typeof myProfile !== 'undefined' && myProfile) ? myProfile.did : undefined,
       };
 
+      var tok = (typeof window.getEffectiveSessionToken === 'function') ? window.getEffectiveSessionToken() : (localStorage.getItem('sovra_session_token') || '');
+      var spatialHeaders = { 'Content-Type': 'application/json' };
+      if (tok) {
+        spatialHeaders['Authorization'] = 'Bearer ' + tok;
+        payload.sessionToken = tok;
+      }
+
       fetch('/api/feed/create', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: spatialHeaders,
         body: JSON.stringify(payload)
       })
-      .then(function(r) { return r.json(); })
-      .then(function(data) {
-        closeSpatialPostCreatorSurface();
-        if (data && data.ok && data.post) {
+      .then(function(r) {
+        return r.text().then(function(txt) {
+          var parsed = null;
+          try { parsed = txt ? JSON.parse(txt) : null; } catch (_) {}
+          return { ok: r.ok, status: r.status, data: parsed };
+        });
+      })
+      .then(function(resObj) {
+        var data = resObj.data;
+        if (resObj.ok && data && data.ok && data.post) {
+          closeSpatialPostCreatorSurface();
           if (typeof feedPostsData !== 'undefined' && Array.isArray(feedPostsData)) {
             feedPostsData.unshift(data.post);
           }
@@ -521,12 +535,12 @@ export function renderClientScripts(ctx: AppScriptContext): string {
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }
         } else {
-          if (typeof showAccountToast === 'function') showAccountToast('✓ Post broadcast to peers', 'success');
+          var errMsg = (data && data.error) ? data.error : ('Server error HTTP ' + resObj.status);
+          if (typeof showAccountToast === 'function') showAccountToast('⚠️ Could not publish post: ' + errMsg);
         }
       })
       .catch(function(err) {
-        closeSpatialPostCreatorSurface();
-        if (typeof showAccountToast === 'function') showAccountToast('✓ Post broadcast to peers', 'success');
+        if (typeof showAccountToast === 'function') showAccountToast('⚠️ Network error while publishing post: ' + (err && err.message ? err.message : 'offline'));
       });
     };
 
@@ -781,11 +795,7 @@ export function renderClientScripts(ctx: AppScriptContext): string {
           return hex;
         }
       } catch (e) {}
-      var fallback = '';
-      for (var j = 0; j < len; j++) {
-        fallback += ((Math.random() * 256) | 0).toString(16).padStart(2, '0');
-      }
-      return fallback;
+      throw new Error('Cryptographic RNG unavailable: window.crypto.getRandomValues is required');
     };
 
     // Global XSS Sanitization Shield
@@ -3754,6 +3764,9 @@ export function renderClientScripts(ctx: AppScriptContext): string {
       const activeUserDid = (typeof myProfile !== 'undefined' && myProfile) ? myProfile.did : '';
       const resolvedDid = targetDid || activeUserDid || '';
       if (!resolvedDid || resolvedDid === activeUserDid) {
+        if (typeof window.SovraSurfaceManager !== 'undefined' && window.SovraSurfaceManager && typeof window.SovraSurfaceManager.closeAll === 'function') {
+          try { window.SovraSurfaceManager.closeAll(); } catch (_) {}
+        }
         if (typeof switchTab === 'function') switchTab('me');
         return;
       }
@@ -7374,12 +7387,19 @@ export function renderClientScripts(ctx: AppScriptContext): string {
     // 🔔 FLOW 7: NOTIFICATIONS SPATIAL SURFACE (Facebook Standard Dropdown Flyout)
     // ==========================================================================
 
+    window.closeHeaderSheets = function() {
+      const dd = document.getElementById('notificationDropdown');
+      if (dd) dd.style.display = 'none';
+      const msgDd = document.getElementById('messengerDropdown');
+      if (msgDd) msgDd.style.display = 'none';
+      const bd = document.getElementById('headerSheetBackdrop');
+      if (bd) bd.style.display = 'none';
+    };
+
     window.openSpatialNotificationsSurface = function(originEl) {
-      // Notifications & Alerts surface with window._changeNotifFilter for test compatibility
       const dd = document.getElementById('notificationDropdown');
       if (!dd) return;
-
-      // Close other dropdowns
+      const bd = document.getElementById('headerSheetBackdrop');
       const msgDd = document.getElementById('messengerDropdown');
       if (msgDd) msgDd.style.display = 'none';
       const createDd = document.getElementById('headerCreateDropdown');
@@ -7387,8 +7407,10 @@ export function renderClientScripts(ctx: AppScriptContext): string {
 
       if (dd.style.display === 'flex' || dd.style.display === 'block') {
         dd.style.display = 'none';
+        if (bd) bd.style.display = 'none';
       } else {
         dd.style.display = 'flex';
+        if (bd) bd.style.display = 'block';
         fetchNotifications();
       }
     };
@@ -8667,7 +8689,7 @@ export function renderClientScripts(ctx: AppScriptContext): string {
 
             let gHtml = '';
             filtered.forEach(function(v) {
-              const viewsStr = typeof v.views === 'number' ? (v.views >= 1000 ? Math.round(v.views / 1000) + 'K views' : v.views + ' views') : (v.viewsText || '120K views');
+              const viewsStr = typeof v.views === 'number' ? (v.views >= 1000 ? Math.round(v.views / 1000) + 'K views' : v.views + (v.views === 1 ? ' view' : ' views')) : (v.viewsText || '0 views');
               const durStr = v.duration || '12:00';
               const channelInitial = (v.channelName || 'S').charAt(0).toUpperCase();
 
@@ -8747,7 +8769,7 @@ export function renderClientScripts(ctx: AppScriptContext): string {
           function renderPlayer() {
             const v = videoData;
             const channelInitial = (v.channelName || 'S').charAt(0).toUpperCase();
-            const viewsStr = typeof v.views === 'number' ? (v.views >= 1000 ? Math.round(v.views / 1000) + 'K views' : v.views + ' views') : (v.viewsText || '142K views');
+            const viewsStr = typeof v.views === 'number' ? (v.views >= 1000 ? Math.round(v.views / 1000) + 'K views' : v.views + (v.views === 1 ? ' view' : ' views')) : (v.viewsText || '0 views');
             const mediaUrl = v.cid ? ('/api/feed/video/' + v.cid) : '';
 
             let html = '<div style="display: flex; flex-direction: column; gap: 14px;">';
@@ -10764,55 +10786,111 @@ export function renderClientScripts(ctx: AppScriptContext): string {
 
     let currentUserHandle = myProfile ? myProfile.handle : '@guest';
 
-    function compressImage(file, maxDimension, quality, callback) {
+    function compressImage(file, maxDimension, quality, callback, onError) {
       maxDimension = maxDimension || 1200;
       quality = quality || 0.82;
-      const reader = new FileReader();
-      reader.onload = function(e) {
-        const img = new Image();
-        img.onload = function() {
-          let width = img.width;
-          let height = img.height;
-          if (width > maxDimension || height > maxDimension) {
-            if (width > height) {
-              height = Math.round((height * maxDimension) / width);
-              width = maxDimension;
-            } else {
-              width = Math.round((width * maxDimension) / height);
-              height = maxDimension;
-            }
-          }
-          const canvas = document.createElement('canvas');
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext('2d');
-          if (ctx) {
-            ctx.imageSmoothingEnabled = true;
-            ctx.imageSmoothingQuality = 'high';
-            ctx.drawImage(img, 0, 0, width, height);
-          }
-
-          // Prefer WebP, fallback to JPEG
-          let format = 'image/webp';
-          let compressedDataUrl = canvas.toDataURL(format, quality);
-          if (!compressedDataUrl.startsWith('data:image/webp')) {
-            format = 'image/jpeg';
-            compressedDataUrl = canvas.toDataURL(format, quality);
-          }
-
-          // Guard against payload overflow (> 250KB binary is ~340KB Base64)
-          if (compressedDataUrl.length > 340000 && quality > 0.5) {
-            compressedDataUrl = canvas.toDataURL(format, 0.65);
-          }
-          if (compressedDataUrl.length > 340000) {
-            compressedDataUrl = canvas.toDataURL('image/jpeg', 0.55);
-          }
-
-          callback(compressedDataUrl);
-        };
-        img.src = e.target.result;
+      if (!file) {
+        if (typeof onError === 'function') onError('No image file selected');
+        else if (typeof callback === 'function') callback('');
+        return;
+      }
+      var safeRasterTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif'];
+      var fileTypeLower = String(file.type || '').toLowerCase();
+      var canUseRawFallback = safeRasterTypes.indexOf(fileTypeLower) !== -1 && (file.size || 0) > 0 && (file.size || 0) <= 4 * 1024 * 1024;
+      var finished = false;
+      function doneOk(dataUrl) {
+        if (finished) return;
+        finished = true;
+        if (typeof callback === 'function') callback(dataUrl);
+      }
+      function doneErr(reason, rawFallback) {
+        if (finished) return;
+        if (rawFallback && canUseRawFallback && rawFallback.indexOf('data:image/') === 0) {
+          finished = true;
+          if (typeof callback === 'function') callback(rawFallback);
+          return;
+        }
+        finished = true;
+        if (typeof onError === 'function') onError(reason || 'Could not process image');
+        else if (typeof callback === 'function') callback('');
+      }
+      var reader = new FileReader();
+      reader.onerror = function() {
+        doneErr('Could not read photo from device storage');
       };
-      reader.readAsDataURL(file);
+      reader.onload = function(e) {
+        var rawUrl = e && e.target ? String(e.target.result || '') : '';
+        if (!rawUrl || rawUrl === 'data:,') {
+          doneErr('Empty photo payload');
+          return;
+        }
+        // Preserve animated GIFs directly when within upload limit
+        if (fileTypeLower === 'image/gif' && canUseRawFallback) {
+          doneOk(rawUrl);
+          return;
+        }
+        var img = new Image();
+        img.onerror = function() {
+          doneErr('Unsupported or corrupted photo format (try JPG/PNG/WebP)', rawUrl);
+        };
+        img.onload = function() {
+          try {
+            function encodeAt(dim, q) {
+              var width = img.naturalWidth || img.width || 1;
+              var height = img.naturalHeight || img.height || 1;
+              if (width > dim || height > dim) {
+                if (width > height) {
+                  height = Math.max(1, Math.round((height * dim) / width));
+                  width = dim;
+                } else {
+                  width = Math.max(1, Math.round((width * dim) / height));
+                  height = dim;
+                }
+              }
+              var canvas = document.createElement('canvas');
+              canvas.width = width;
+              canvas.height = height;
+              var ctx = canvas.getContext('2d');
+              if (!ctx) return '';
+              ctx.imageSmoothingEnabled = true;
+              ctx.imageSmoothingQuality = 'high';
+              ctx.drawImage(img, 0, 0, width, height);
+
+              var format = 'image/webp';
+              var url = '';
+              try { url = canvas.toDataURL(format, q); } catch (_) { url = ''; }
+              if (!url || !url.startsWith('data:image/webp')) {
+                format = 'image/jpeg';
+                try { url = canvas.toDataURL(format, q); } catch (_) { url = ''; }
+              }
+              if (url && url.length > 340000 && q > 0.5) {
+                try { url = canvas.toDataURL(format, 0.65); } catch (_) {}
+              }
+              if (url && url.length > 340000) {
+                try { url = canvas.toDataURL('image/jpeg', 0.55); } catch (_) {}
+              }
+              return (url && url !== 'data:,') ? url : '';
+            }
+            var compressedDataUrl = encodeAt(maxDimension, quality);
+            if (!compressedDataUrl) {
+              compressedDataUrl = encodeAt(Math.min(maxDimension, 800), 0.72);
+            }
+            if (compressedDataUrl) {
+              doneOk(compressedDataUrl);
+            } else {
+              doneErr('Could not compress image on this device', rawUrl);
+            }
+          } catch (canvasErr) {
+            doneErr('Photo compression failed on this device', rawUrl);
+          }
+        };
+        img.src = rawUrl;
+      };
+      try {
+        reader.readAsDataURL(file);
+      } catch (readErr) {
+        doneErr('Could not access selected photo');
+      }
     }
 
     let selectedEditAvatarDataUrl = null;
@@ -11414,6 +11492,10 @@ export function renderClientScripts(ctx: AppScriptContext): string {
         if (profileHandle) profileHandle.innerHTML = '@guest &bull; Logged Out';
         const profileBio = document.getElementById('meProfileBio');
         if (profileBio) profileBio.innerText = 'You are currently logged out. Create or sign in with your sovereign passkey identity.';
+        const vCheck = document.getElementById('meVerifiedCheckmark');
+        if (vCheck) vCheck.style.display = 'none';
+        const vBadgeBtn = document.getElementById('meVerifiedBadgeBtn');
+        if (vBadgeBtn) vBadgeBtn.style.display = 'none';
         const profileDid = document.getElementById('meProfileDid');
         if (profileDid) {
           profileDid.innerText = 'did:key:...';
@@ -14597,8 +14679,11 @@ export function renderClientScripts(ctx: AppScriptContext): string {
     }
 
     function promptChangePin() {
-      const current = localStorage.getItem('sovra_lock_pin') || '1234';
-      const newPin = prompt('Enter a new 4 to 8 digit Security PIN (Current: ' + current + '):', current);
+      const current = localStorage.getItem('sovra_lock_pin') || '';
+      const promptLabel = current
+        ? 'Enter a new 4 to 8 digit Security PIN:'
+        : 'Set a new 4 to 8 digit Security PIN:';
+      const newPin = prompt(promptLabel, '');
       if (newPin === null) return;
       const clean = newPin.trim();
       if (!/^\d{4,8}$/.test(clean)) {
@@ -14863,7 +14948,15 @@ export function renderClientScripts(ctx: AppScriptContext): string {
       const err = document.getElementById('screenLockErrorMsg');
       if (!input) return;
       const enteredPin = input.value.trim();
-      const storedPin = localStorage.getItem('sovra_lock_pin') || '1234';
+      const storedPin = localStorage.getItem('sovra_lock_pin') || '';
+      if (!storedPin) {
+        if (err) {
+          err.innerText = 'No local PIN is configured. Please unlock using your passkey or sign in again.';
+          err.style.display = 'block';
+        }
+        showAccountToast('⚠️ No local lock PIN configured.', 'error');
+        return;
+      }
       if (enteredPin === storedPin) {
         isSessionLockedState = false;
         input.value = '';
@@ -14873,7 +14966,7 @@ export function renderClientScripts(ctx: AppScriptContext): string {
         showAccountToast('🔓 Session successfully unlocked with PIN!', 'success');
       } else {
         if (err) {
-          err.innerText = 'Incorrect PIN. Default is "' + storedPin + '".';
+          err.innerText = 'Incorrect PIN. Please try again.';
           err.style.display = 'block';
         }
         input.value = '';
@@ -16648,6 +16741,37 @@ export function renderClientScripts(ctx: AppScriptContext): string {
         if (typeof syncPwaInstallState === 'function') {
           syncPwaInstallState();
         }
+        try {
+          const wSrc = document.getElementById('stageWalletBalanceSovDisplay') || document.getElementById('ytWalletBalanceDisplay');
+          const wDst = document.getElementById('drawerWalletBalanceVal');
+          if (wSrc && wDst && (wSrc.textContent || '').trim()) {
+            wDst.textContent = wSrc.textContent.trim();
+          }
+          const isApkShell = Boolean(
+            window.SovraUpdaterNative ||
+            (window.location && window.location.search && window.location.search.indexOf('shell=android') !== -1)
+          );
+          const apkItem = document.getElementById('drawerApkDownloadItem');
+          if (apkItem) apkItem.style.display = isApkShell ? 'none' : 'flex';
+        } catch (_) {}
+        if (!drawer._swipeCloseBound) {
+          drawer._swipeCloseBound = true;
+          let _sx = 0, _sy = 0;
+          drawer.addEventListener('touchstart', function(ev) {
+            if (!ev.touches || !ev.touches[0]) return;
+            _sx = ev.touches[0].clientX;
+            _sy = ev.touches[0].clientY;
+          }, { passive: true });
+          drawer.addEventListener('touchend', function(ev) {
+            if (!ev.changedTouches || !ev.changedTouches[0]) return;
+            const dx = ev.changedTouches[0].clientX - _sx;
+            const dy = Math.abs(ev.changedTouches[0].clientY - _sy);
+            if (dx < -65 && dy < 55) toggleDevMainMenu(false);
+          }, { passive: true });
+        }
+        if (typeof checkForSovraApkUpdate === 'function') {
+          checkForSovraApkUpdate(false);
+        }
         updateDevServerUiModeVisuals();
         drawer.classList.add('open');
         drawer.style.transform = 'translateX(0px)';
@@ -17885,10 +18009,14 @@ export function renderClientScripts(ctx: AppScriptContext): string {
         if (typeof refreshWalletBalanceLive === 'function') refreshWalletBalanceLive();
         if (typeof updateProfileDynamicStats === 'function') updateProfileDynamicStats();
       }
+      if (tab === 'explore' && typeof loadExploreMosaicGrid === 'function') {
+        loadExploreMosaicGrid('all');
+      }
 
       for (const key of Object.keys(bnavs)) {
         if (bnavs[key]) {
-          const isAct = (key === tab) || (tab === 'reels' && key === 'youtube');
+          // Option 1: Footer is Home | Shorts | Watch | Chat | Profile (independent active highlights)
+          const isAct = (key === tab);
           if (isAct) bnavs[key].classList.add('active');
           else bnavs[key].classList.remove('active');
         }
@@ -19028,7 +19156,7 @@ export function renderClientScripts(ctx: AppScriptContext): string {
         const isJoined = Boolean(c.isJoined);
         const joinBtnLabel = isJoined ? 'Joined ✓' : '+ Join';
         const joinBtnStyle = isJoined ? 'background: rgba(34, 197, 94, 0.2); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.35);' : 'background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.3);';
-        const privacyBadge = c.privacy === 'private' ? '<span style="font-size: 0.68rem; padding: 2px 7px; border-radius: 9999px; background: rgba(245, 158, 11, 0.15); color: #f59e0b; border: 1px solid rgba(245, 158, 11, 0.3); font-weight: 700;">🔒 Private</span>' : '<span style="font-size: 0.68rem; padding: 2px 7px; border-radius: 9999px; background: rgba(56, 189, 248, 0.12); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.25); font-weight: 700;">🌐 Public</span>';
+        const privacyBadge = c.privacy === 'private' ? '<span style="font-size: 0.68rem; padding: 2px 8px; border-radius: 9999px; background: rgba(245, 158, 11, 0.15); color: #f59e0b; border: 1px solid rgba(245, 158, 11, 0.3); font-weight: 700; white-space: nowrap; flex-shrink: 0;">🔒 Private</span>' : '<span style="font-size: 0.68rem; padding: 2px 8px; border-radius: 9999px; background: rgba(56, 189, 248, 0.12); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.25); font-weight: 700; white-space: nowrap; flex-shrink: 0;">🌐 Public</span>';
         const tagBadges = (Array.isArray(c.tags) ? c.tags : []).map(t => '<span class="comm-tag-pill" style="font-size: 0.7rem; color: #94a3b8; background: rgba(255,255,255,0.04); border-radius: 6px; padding: 2px 6px;">#' + escapeHtmlClient(t) + '</span>').join(' ');
 
         return '<div class="community-card" data-id="' + escapeHtmlClient(c.id) + '" data-tags="' + escapeHtmlClient((c.tags || []).join(' ')) + '" style="display: flex; flex-direction: column; background: rgba(15, 23, 42, 0.65); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 18px; padding: 18px; transition: transform 0.2s, border-color 0.2s, box-shadow 0.2s; position: relative;">' +
@@ -19038,7 +19166,7 @@ export function renderClientScripts(ctx: AppScriptContext): string {
               '<div>' +
                 '<div style="font-weight: 800; font-size: 0.95rem; color: #f8fafc; line-height: 1.25;">' + escapeHtmlClient(c.name) + '</div>' +
                 '<div style="font-size: 0.72rem; color: #64748b; margin-top: 3px; display: flex; align-items: center; gap: 6px;">' +
-                  '<span>👥 ' + (c.membersCount ? (c.membersCount >= 1000 ? (c.membersCount / 1000).toFixed(1) + 'K' : c.membersCount) : '1') + ' members</span>' +
+                  '<span>👥 ' + (function(cnt){ const n = Number(cnt) || 1; return (n >= 1000 ? (n / 1000).toFixed(1) + 'K' : n) + (n === 1 ? ' member' : ' members'); })(c.membersCount) + '</span>' +
                   '<span>•</span>' +
                   '<span style="color: #4ade80;">⚡ ' + (c.postsToday || 12) + ' today</span>' +
                 '</div>' +
@@ -19373,7 +19501,7 @@ export function renderClientScripts(ctx: AppScriptContext): string {
           title: p.name || p.displayName || 'Peer User',
           subtitle: (p.handle ? p.handle : '@peer') + (p.role ? ' • ' + p.role : (p.statusText ? ' • ' + p.statusText : ' • Verified Sovereign Peer')),
           icon: '👤',
-          action: "if(typeof openPeerProfileById==='function'){ openPeerProfileById('" + (p.id || p.did || '') + "'); } else { switchTab('me'); }"
+          action: "if(typeof openPeerProfile==='function'){ openPeerProfile('" + String(p.did || p.id || p.handle || '').replace(/[^a-zA-Z0-9:_@.-]/g, '') + "'); } else { switchTab('me'); }"
         });
       });
 
@@ -20147,13 +20275,17 @@ export function renderClientScripts(ctx: AppScriptContext): string {
       if (!targetDid || !btnEl) return;
       const p = window._currentPeerData;
       const isCurrentlyFollowing = p && p.relationship ? p.relationship.isFollowing : (btnEl.innerText.includes('Following'));
+      const token = (typeof myProfile !== 'undefined' && myProfile && myProfile.sessionToken) || localStorage.getItem('sovra_session_token') || (typeof window.getEffectiveSessionToken === 'function' ? window.getEffectiveSessionToken() : '') || '';
+      const authHeaders = (typeof getAuthHeaders === 'function') ? getAuthHeaders() : { 'Content-Type': 'application/json' };
+      if (token && !authHeaders['Authorization']) authHeaders['Authorization'] = 'Bearer ' + token;
+      if (token && !authHeaders['X-Sovra-Session-Token']) authHeaders['X-Sovra-Session-Token'] = token;
       btnEl.disabled = true;
       btnEl.style.opacity = '0.7';
 
       fetch('/api/social/follow', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ targetDid: targetDid, isUnfollow: isCurrentlyFollowing })
+        headers: authHeaders,
+        body: JSON.stringify({ targetDid: targetDid, isUnfollow: isCurrentlyFollowing, sessionToken: token })
       })
       .then(function(r) { return r.json(); })
       .then(function(fData) {
@@ -20174,6 +20306,8 @@ export function renderClientScripts(ctx: AppScriptContext): string {
           if (typeof showAccountToast === 'function') {
             showAccountToast(isNow ? '✅ Following peer on Sovereign mesh' : 'Unfollowed peer');
           }
+        } else if (typeof showAccountToast === 'function') {
+          showAccountToast('⚠️ ' + ((fData && fData.error) || 'Please sign in to follow users'), 'error');
         }
       })
       .catch(function() {
@@ -20266,10 +20400,14 @@ export function renderClientScripts(ctx: AppScriptContext): string {
       }
 
       const endpoint = isCurrentlyBlocked ? '/api/social/unblock' : '/api/social/block';
+      const token = (typeof myProfile !== 'undefined' && myProfile && myProfile.sessionToken) || localStorage.getItem('sovra_session_token') || (typeof window.getEffectiveSessionToken === 'function' ? window.getEffectiveSessionToken() : '') || '';
+      const authHeaders = (typeof getAuthHeaders === 'function') ? getAuthHeaders() : { 'Content-Type': 'application/json' };
+      if (token && !authHeaders['Authorization']) authHeaders['Authorization'] = 'Bearer ' + token;
+      if (token && !authHeaders['X-Sovra-Session-Token']) authHeaders['X-Sovra-Session-Token'] = token;
       fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ targetDid: targetDid })
+        headers: authHeaders,
+        body: JSON.stringify({ targetDid: targetDid, sessionToken: token })
       })
       .then(function(r) { return r.json(); })
       .then(function(bData) {
@@ -20310,6 +20448,22 @@ export function renderClientScripts(ctx: AppScriptContext): string {
       if (typeof closeReelsSheet === 'function') {
         closeReelsSheet('profileSheetOverlay');
       }
+      if (typeof window.SovraSurfaceManager !== 'undefined' && window.SovraSurfaceManager && typeof window.SovraSurfaceManager.closeAll === 'function') {
+        try { window.SovraSurfaceManager.closeAll(); } catch (_) {}
+      }
+      if (typeof closeOmniSearch === 'function') {
+        try { closeOmniSearch(); } catch (_) {}
+      }
+      try {
+        const hsDd = document.getElementById('headerSearchDropdown');
+        if (hsDd) hsDd.style.display = 'none';
+        const msDd = document.getElementById('mobileSearchDropdown');
+        if (msDd) msDd.style.display = 'none';
+        const nsOv = document.getElementById('nativeHeaderSearchOverlay');
+        if (nsOv) nsOv.style.display = 'none';
+        const hWrap = document.querySelector('.header-search-wrap');
+        if (hWrap) hWrap.classList.remove('mobile-active');
+      } catch (_) {}
       hidePeerOptionsMenu();
 
       if (typeof switchTab === 'function') {
@@ -20331,7 +20485,7 @@ export function renderClientScripts(ctx: AppScriptContext): string {
         '</div>';
       }
 
-      const token = localStorage.getItem('sovra_session_token') || (typeof myProfile !== 'undefined' && myProfile && myProfile.sessionToken) || '';
+      const token = (typeof myProfile !== 'undefined' && myProfile && myProfile.sessionToken) || localStorage.getItem('sovra_session_token') || '';
       const queryParam = rawTarget.startsWith('did:') ? ('did=' + encodeURIComponent(rawTarget)) : ('did=' + encodeURIComponent(rawTarget) + '&handle=' + encodeURIComponent(rawTarget.replace('@', '')));
       
       fetch('/api/user/profile?' + queryParam, {
@@ -20376,7 +20530,7 @@ export function renderClientScripts(ctx: AppScriptContext): string {
       container.innerHTML = '<div style="text-align: center; color: #ef4444; padding: 60px 20px;">' +
         '<div style="font-size: 2.2rem; margin-bottom: 12px;">⚠️</div>' +
         '<div style="font-size: 1.1rem; font-weight: 700; color: #f8fafc; margin-bottom: 6px;">Profile Unavailable</div>' +
-        '<div style="font-size: 0.84rem; color: #94a3b8; margin-bottom: 20px;">' + errMsg + '</div>' +
+        '<div style="font-size: 0.84rem; color: #94a3b8; margin-bottom: 20px;">' + escapeHtmlClient(errMsg || 'Peer profile unavailable') + '</div>' +
         '<button type="button" class="profile-btn profile-btn-primary" onclick="returnFromPeerProfile()" style="margin: 0 auto;">← Go Back</button>' +
       '</div>';
     }
@@ -20391,17 +20545,26 @@ export function renderClientScripts(ctx: AppScriptContext): string {
       const posts = Array.isArray(data.posts) ? data.posts : [];
 
       const displayName = user.displayName || user.name || 'Sovereign Peer';
+      const safeName = escapeHtmlClient(displayName);
       const handle = (user.handle && user.handle.startsWith('@')) ? user.handle : ('@' + (user.handle || 'peer'));
+      const safeHandle = escapeHtmlClient(handle);
       const did = user.did || 'did:sovra:peer';
-      const avatarUrl = user.avatarDataUrl || user.avatar || '';
-      const avatarInitial = (displayName[0] || 'P').toUpperCase();
+      const safeDid = escapeHtmlClient(did);
+      const rawAvatarUrl = user.avatarDataUrl || user.avatar || '';
+      const isImgAvatar = Boolean(rawAvatarUrl && (rawAvatarUrl.startsWith('http') || rawAvatarUrl.startsWith('data:image/') || rawAvatarUrl.startsWith('/')));
+      const safeAvatarUrl = isImgAvatar ? safeMediaUrlClient(rawAvatarUrl, '') : '';
+      const avatarInitial = escapeHtmlClient((displayName[0] || 'P').toUpperCase());
       const bioText = user.bio || 'Sovereign mesh node. Self-custodied cryptographic identity.';
-      const coverBg = user.coverBanner || 'linear-gradient(135deg, #1e1b4b 0%, #312e81 50%, #4c1d95 100%)';
+      const safeBio = escapeHtmlClient(bioText);
+      const rawCover = String(user.coverBanner || '');
+      const coverBg = /^https?:\\/\\//i.test(rawCover) || rawCover.startsWith('data:image/') || rawCover.startsWith('/')
+        ? ('url("' + escapeHtmlClient(rawCover) + '") center/cover no-repeat')
+        : (/^(linear-gradient|radial-gradient|#[0-9a-fA-F]{3,8}|rgba?\\()/.test(rawCover) ? rawCover : 'linear-gradient(135deg, #1e1b4b 0%, #312e81 50%, #4c1d95 100%)');
 
       const barTitle = document.getElementById('peerBarDisplayName');
       const barSub = document.getElementById('peerBarSubtext');
       if (barTitle) barTitle.innerText = displayName;
-      if (barSub) barSub.innerText = handle + (posts.length ? (' • ' + posts.length + ' Posts') : ' • Sovereign Node');
+      if (barSub) barSub.innerText = handle + (posts.length ? (' • ' + posts.length + (posts.length === 1 ? ' Post' : ' Posts')) : ' • Sovereign Node');
 
       const blockMenuBtn = document.getElementById('peerMenuBlockBtn');
       if (blockMenuBtn) {
@@ -20409,153 +20572,119 @@ export function renderClientScripts(ctx: AppScriptContext): string {
       }
 
       let avatarMarkup = '';
-      if (avatarUrl && (avatarUrl.startsWith('http') || avatarUrl.startsWith('data:') || avatarUrl.startsWith('/'))) {
-        avatarMarkup = '<img src="' + avatarUrl + '" alt="' + displayName + '" style="width: 100%; height: 100%; border-radius: 50%; object-fit: cover;" />';
+      if (safeAvatarUrl) {
+        avatarMarkup = '<img src="' + safeAvatarUrl + '" alt="' + safeName + '" style="width: 100%; height: 100%; border-radius: 50%; object-fit: cover;" />';
       } else {
-        avatarMarkup = '<span style="font-size: 2.2rem; font-weight: 700; color: #fff;">' + avatarInitial + '</span>';
+        avatarMarkup = '<span style="font-size: 2rem; font-weight: 700; color: #fff;">' + avatarInitial + '</span>';
       }
 
       let actionsHtml = '';
       if (isBlocked) {
-        actionsHtml = '<button type="button" class="profile-btn profile-btn-secondary" onclick="togglePeerBlockAction(event)" style="color: #ef4444; border-color: rgba(239,68,68,0.3);">' +
+        actionsHtml = '<button type="button" class="profile-btn profile-btn-secondary peer-action-btn" onclick="togglePeerBlockAction(event)" style="color: #ef4444; border-color: rgba(239,68,68,0.3);">' +
           '<span>Unblock Peer</span>' +
         '</button>';
       } else {
-        actionsHtml += '<button type="button" id="peerFollowBtn" class="' + (rel.isFollowing ? 'profile-btn profile-btn-secondary' : 'profile-btn profile-btn-primary') + '" onclick="togglePeerFollow(&quot;' + did + '&quot;, this)">' +
+        actionsHtml += '<button type="button" id="peerFollowBtn" class="' + (rel.isFollowing ? 'profile-btn profile-btn-secondary' : 'profile-btn profile-btn-primary') + ' peer-action-btn" data-did="' + safeDid + '" onclick="togglePeerFollow(this.dataset.did, this)">' +
           '<span>' + (rel.isFollowing ? '✓ Following' : '+ Follow') + '</span>' +
         '</button>';
 
         if (rel.canMessage !== false) {
-          actionsHtml += '<button type="button" id="peerMessageBtn" class="profile-btn profile-btn-secondary" onclick="openPeerDirectChat(&quot;' + did + '&quot;, &quot;' + handle + '&quot;, &quot;' + displayName.replace(/"/g, '&quot;') + '&quot;, &quot;' + avatarUrl + '&quot;)">' +
+          actionsHtml += '<button type="button" id="peerMessageBtn" class="profile-btn profile-btn-secondary peer-action-btn" data-did="' + safeDid + '" data-handle="' + safeHandle + '" data-name="' + safeName + '" data-avatar="' + safeAvatarUrl + '" onclick="openPeerDirectChat(this.dataset.did, this.dataset.handle, this.dataset.name, this.dataset.avatar)">' +
             '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>' +
             '<span>Message</span>' +
           '</button>';
         }
 
-        let friendText = '+ Add Friend';
+        let friendText = '+ Friend';
         let friendClass = 'profile-btn profile-btn-secondary';
         if (rel.friendshipStatus === 'accepted') {
-          friendText = '👥 Friends';
+          friendText = '✓ Friends';
         } else if (rel.friendshipStatus === 'pending_sent') {
-          friendText = '⏳ Requested';
+          friendText = 'Requested';
         } else if (rel.friendshipStatus === 'pending_received') {
-          friendText = '📩 Accept Request';
+          friendText = 'Accept';
           friendClass = 'profile-btn profile-btn-primary';
         }
-        actionsHtml += '<button type="button" id="peerFriendBtn" class="' + friendClass + '" onclick="togglePeerFriendRequest(&quot;' + did + '&quot;, this)">' +
+        actionsHtml += '<button type="button" id="peerFriendBtn" class="' + friendClass + ' peer-action-btn" data-did="' + safeDid + '" onclick="togglePeerFriendRequest(this.dataset.did, this)">' +
           '<span>' + friendText + '</span>' +
         '</button>';
       }
 
-      const didShort = did.length > 20 ? (did.slice(0, 12) + '...' + did.slice(-4)) : did;
-      const peerIdShort = did.slice(-8);
+      const didShort = escapeHtmlClient(did.length > 20 ? (did.slice(0, 12) + '...' + did.slice(-4)) : did);
+      const peerIdShort = escapeHtmlClient(did.slice(-8));
+      const photoPosts = posts.filter(function(po) { return Boolean(po && (po.mediaImage || po.image)); });
 
-      let html = '<div class="profile-header-card" style="margin-top: 10px;">' +
-        '<div class="profile-cover-banner" style="background: ' + coverBg + '; background-size: cover; background-position: center; position: relative;">' +
-          '<div style="position: absolute; bottom: 10px; right: 12px; display: flex; gap: 6px;">' +
-            '<span class="bio-pill-badge" style="background: rgba(15,23,42,0.7); backdrop-filter: blur(8px); border: 1px solid rgba(255,255,255,0.15); color: #38bdf8;">🛡️ Sovereign Node</span>' +
-          '</div>' +
-        '</div>' +
+      let html = '<div class="profile-header-card peer-header-card" style="margin-top: 8px;">' +
+        '<div class="profile-cover-banner peer-cover-banner" style="background: ' + coverBg + '; background-size: cover; background-position: center; position: relative;"></div>' +
 
-        '<div class="profile-avatar-row">' +
+        '<div class="profile-avatar-row peer-avatar-row">' +
           '<div class="profile-avatar-wrapper">' +
-            '<div class="profile-avatar-large" style="background: linear-gradient(135deg, #3b82f6, #8b5cf6); border: 3px solid #0f172a; box-shadow: 0 4px 14px rgba(0,0,0,0.4); display: flex; align-items: center; justify-content: center;">' +
+            '<div class="profile-avatar-large peer-avatar-large" style="background: linear-gradient(135deg, #3b82f6, #8b5cf6); border: 3.5px solid #080c16; box-shadow: 0 6px 20px rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center; overflow: hidden;">' +
               avatarMarkup +
             '</div>' +
           '</div>' +
-          '<div class="profile-actions-wrap">' +
+          '<div class="profile-actions-wrap peer-actions-wrap peer-actions-desktop">' +
             actionsHtml +
           '</div>' +
         '</div>' +
 
-        '<div class="profile-info-body">' +
-          '<div class="profile-name-row">' +
-            '<span>' + displayName + '</span>' +
+        '<div class="profile-info-body peer-info-body">' +
+          '<div class="profile-name-row peer-name-row">' +
+            '<span class="peer-display-name">' + safeName + '</span>' +
             '<div class="authoritative-verified-badge" title="Cryptographically Verified Sovereign DID">' +
               '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>' +
-              '<span>Verified Verified</span>' +
+              '<span>Verified</span>' +
               '<span style="color: #38bdf8; font-weight: 700; margin-left: 1px;">✓</span>' +
             '</div>' +
           '</div>' +
-          '<div class="profile-handle">' + handle + ' <span class="dev-libp2p-log libp2p-log-tag">&bull; libp2p Peer: <code>' + peerIdShort + '</code></span></div>' +
+          '<div class="profile-handle peer-handle">' + safeHandle + ' <span class="dev-libp2p-log libp2p-log-tag">&bull; libp2p Peer: <code>' + peerIdShort + '</code></span></div>' +
 
-          '<div class="profile-did-badge" role="button" tabindex="0" onclick="copyCurrentPeerDid(event)" title="Click to copy full Decentralized Identifier">' +
+          '<div class="profile-did-badge peer-did-badge" role="button" tabindex="0" onclick="copyCurrentPeerDid(event)" title="Click to copy full Decentralized Identifier">' +
             '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0; color: #818cf8;"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>' +
             '<span class="did-chip-prefix">DID:</span>' +
             '<span>' + didShort + '</span>' +
             '<span class="did-chip-copy-icon" style="display: inline-flex; align-items: center; margin-left: 2px;" title="Copy to clipboard"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg></span>' +
           '</div>' +
 
-          '<div class="profile-bio-card" style="margin-top: 14px;">' +
+          '<div class="peer-actions-mobile">' + actionsHtml + '</div>' +
+
+          '<div class="profile-bio-card" style="margin-top: 12px;">' +
             '<div class="profile-bio-header">' +
               '<div class="profile-bio-title">' +
-                '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="color: #38bdf8;"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>' +
                 '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="color: #38bdf8;"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>' +
                 '<span>About &amp; Bio</span>' +
               '</div>' +
             '</div>' +
-            '<div class="profile-bio-text">' + bioText + '</div>' +
-            '<div class="profile-bio-badges">' +
-              '<span class="bio-pill-badge" title="Active on network">' +
-                '<span class="bio-beacon-dot"></span>' +
-                '<span>Active</span>' +
-              '</span>' +
-              '<span class="bio-pill-badge" style="color: #38bdf8; border-color: rgba(56, 189, 248, 0.3); background: rgba(56, 189, 248, 0.1);" title="Sovereign identity">' +
-                '<span>🛡️ Sovereign</span>' +
-              '</span>' +
-              '<span class="bio-pill-badge" style="color: #a5b4fc; border-color: rgba(99, 102, 241, 0.3); background: rgba(99, 102, 241, 0.1);" title="Community Peer">' +
-                '<span>✨ Peer</span>' +
-              '</span>' +
-            '</div>' +
+            '<div class="profile-bio-text">' + safeBio + '</div>' +
           '</div>' +
 
-          '<div class="profile-stats-row" style="margin-top: 14px;">' +
+          '<div class="profile-stats-row peer-stats-row" style="margin-top: 12px;">' +
             '<div class="profile-stat-box stat-box-posts">' +
-              '<div class="stat-top-row">' +
-                '<span class="stat-category-title">Posts</span>' +
-                '<span class="stat-icon-wrap" style="color: #818cf8;">📄</span>' +
-              '</div>' +
-              '<div class="stat-number" id="peerStatPosts">' + (stats.postsCount || posts.length) + '</div>' +
-              '<div class="stat-subtext">Published</div>' +
+              '<div class="stat-number" id="peerStatPosts">' + Number(stats.postsCount || posts.length) + '</div>' +
+              '<div class="stat-category-title">Posts</div>' +
             '</div>' +
-
             '<div class="profile-stat-box stat-box-friends">' +
-              '<div class="stat-top-row">' +
-                '<span class="stat-category-title">Friends</span>' +
-                '<span class="stat-icon-wrap" style="color: #38bdf8;">🤝</span>' +
-              '</div>' +
-              '<div class="stat-number" id="peerStatFriends" style="color: #38bdf8;">' + (stats.friendsCount || stats.mutualFriendsCount || 0) + '</div>' +
-              '<div class="stat-subtext">Connected</div>' +
+              '<div class="stat-number" id="peerStatFriends" style="color: #38bdf8;">' + Number(stats.friendsCount || stats.mutualFriendsCount || 0) + '</div>' +
+              '<div class="stat-category-title">Friends</div>' +
             '</div>' +
-
             '<div class="profile-stat-box stat-box-followers">' +
-              '<div class="stat-top-row">' +
-                '<span class="stat-category-title">Followers</span>' +
-                '<span class="stat-icon-wrap" style="color: #10b981;">👥</span>' +
-              '</div>' +
-              '<div class="stat-number" id="peerStatFollowers" style="color: #10b981;">' + (stats.followersCount || 0) + '</div>' +
-              '<div class="stat-subtext">Followers</div>' +
+              '<div class="stat-number" id="peerStatFollowers" style="color: #10b981;">' + Number(stats.followersCount || 0) + '</div>' +
+              '<div class="stat-category-title">Followers</div>' +
             '</div>' +
-
             '<div class="profile-stat-box stat-box-following">' +
-              '<div class="stat-top-row">' +
-                '<span class="stat-category-title">Following</span>' +
-                '<span class="stat-icon-wrap" style="color: #c084fc;">📡</span>' +
-              '</div>' +
-              '<div class="stat-number" id="peerStatFollowing" style="color: #c084fc;">' + (stats.followingCount || 0) + '</div>' +
-              '<div class="stat-subtext">Following</div>' +
+              '<div class="stat-number" id="peerStatFollowing" style="color: #c084fc;">' + Number(stats.followingCount || 0) + '</div>' +
+              '<div class="stat-category-title">Following</div>' +
             '</div>' +
           '</div>' +
         '</div>' +
       '</div>';
 
-      html += '<div style="margin-top: 16px;">' +
-        '<div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 10px; margin-bottom: 16px;">' +
-          '<div style="font-weight: 700; font-size: 0.95rem; color: #f8fafc; display: flex; align-items: center; gap: 8px;">' +
-            '<span>📰 Published Dispatches</span>' +
-            '<span style="background: rgba(56,189,248,0.15); color: #38bdf8; font-size: 0.75rem; padding: 2px 8px; border-radius: 12px; font-weight: 600;">' + posts.length + '</span>' +
-          '</div>' +
-        '</div>';
+      html += '<div class="peer-profile-tabs" role="tablist">' +
+        '<button type="button" id="peerTabPostsBtn" class="peer-tab-btn active" role="tab" onclick="switchPeerProfileTab(&quot;posts&quot;)">Posts (' + posts.length + ')</button>' +
+        '<button type="button" id="peerTabPhotosBtn" class="peer-tab-btn" role="tab" onclick="switchPeerProfileTab(&quot;photos&quot;)">Photos (' + photoPosts.length + ')</button>' +
+      '</div>';
+
+      html += '<div id="peerTabPostsPanel" style="margin-top: 12px;">';
 
       if (isBlocked) {
         html += '<div style="text-align: center; color: #94a3b8; padding: 40px 16px; background: rgba(15,23,42,0.4); border-radius: 14px; border: 1px solid rgba(255,255,255,0.06);">' +
@@ -20567,62 +20696,101 @@ export function renderClientScripts(ctx: AppScriptContext): string {
         html += '<div style="text-align: center; color: #94a3b8; padding: 40px 16px; background: rgba(15,23,42,0.4); border-radius: 14px; border: 1px solid rgba(255,255,255,0.06);">' +
           '<div style="font-size: 2.2rem; margin-bottom: 8px;">🔒</div>' +
           '<div style="font-weight: 700; color: #f8fafc; font-size: 1rem; margin-bottom: 4px;">This Account is Private</div>' +
-          '<div style="font-size: 0.82rem;">Follow this sovereign node to view their dispatches, videos, and media updates.</div>' +
+          '<div style="font-size: 0.82rem;">Follow this sovereign node to view their posts, photos, and updates.</div>' +
         '</div>';
       } else if (posts.length === 0) {
         html += '<div style="text-align: center; color: #64748b; padding: 48px 16px; background: rgba(15,23,42,0.25); border-radius: 14px; border: 1px dashed rgba(255,255,255,0.08);">' +
           '<div style="font-size: 2rem; margin-bottom: 8px;">📭</div>' +
-          '<div style="font-weight: 600; color: #94a3b8; font-size: 0.95rem; margin-bottom: 4px;">No posts published yet</div>' +
-          '<div style="font-size: 0.8rem;">This peer has not published any public updates to the mesh yet.</div>' +
+          '<div style="font-weight: 600; color: #94a3b8; font-size: 0.95rem; margin-bottom: 4px;">No posts yet</div>' +
+          '<div style="font-size: 0.8rem;">When ' + safeName + ' shares posts or photos, they will appear here.</div>' +
         '</div>';
       } else {
-        html += '<div style="display: flex; flex-direction: column; gap: 16px;">';
+        html += '<div style="display: flex; flex-direction: column; gap: 14px;">';
         posts.forEach(function(post) {
           const pLikes = typeof post.likesCount === 'number' ? post.likesCount : (Array.isArray(post.likedByDids) ? post.likedByDids.length : 0);
           const pComments = Array.isArray(post.comments) ? post.comments.length : (post.commentsCount || 0);
           const pTime = typeof formatFeedTimeAgo === 'function' ? formatFeedTimeAgo(post.createdAt || post.timestamp) : 'Recent';
           const pText = post.caption || post.content || post.text || '';
-          const pMedia = post.mediaImage || post.image || '';
+          const safePText = escapeHtmlClient(pText);
+          const rawPMedia = post.mediaImage || post.image || '';
+          const safePMedia = rawPMedia ? safeMediaUrlClient(rawPMedia, '') : '';
+          const rawPVideo = post.mediaVideo || post.video || '';
+          const safePVideo = rawPVideo ? safeMediaUrlClient(rawPVideo, '') : '';
+          const safePostId = escapeHtmlClient(post.id || '');
 
-          html += '<article class="feed-card" style="background: rgba(15, 23, 42, 0.6); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 12px;">' +
-            '<div style="display: flex; align-items: center; justify-content: space-between;">' +
-              '<div style="display: flex; align-items: center; gap: 10px;">' +
-                '<div style="width: 38px; height: 38px; border-radius: 50%; background: #3b82f6; display: flex; align-items: center; justify-content: center; font-weight: 700; color: #fff; overflow: hidden; font-size: 0.9rem;">' +
-                  (avatarUrl ? '<img src="' + avatarUrl + '" style="width: 100%; height: 100%; object-fit: cover;" />' : avatarInitial) +
-                '</div>' +
-                '<div>' +
-                  '<div style="font-weight: 700; font-size: 0.88rem; color: #f8fafc; line-height: 1.2;">' + displayName + '</div>' +
-                  '<div style="font-size: 0.74rem; color: #94a3b8;">' + handle + ' • ' + pTime + '</div>' +
-                '</div>' +
+          html += '<article class="feed-card" style="background: rgba(15, 23, 42, 0.65); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px;">' +
+            '<div style="display: flex; align-items: center; gap: 10px;">' +
+              '<div style="width: 38px; height: 38px; border-radius: 50%; background: #3b82f6; display: flex; align-items: center; justify-content: center; font-weight: 700; color: #fff; overflow: hidden; font-size: 0.9rem; flex-shrink: 0;">' +
+                (safeAvatarUrl ? '<img src="' + safeAvatarUrl + '" style="width: 100%; height: 100%; object-fit: cover;" />' : avatarInitial) +
+              '</div>' +
+              '<div style="min-width: 0;">' +
+                '<div style="font-weight: 700; font-size: 0.88rem; color: #f8fafc; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">' + safeName + '</div>' +
+                '<div style="font-size: 0.74rem; color: #94a3b8;">' + safeHandle + ' • ' + escapeHtmlClient(pTime) + '</div>' +
               '</div>' +
             '</div>';
 
-          if (pText) {
-            html += '<div style="font-size: 0.88rem; color: #e2e8f0; line-height: 1.5; white-space: pre-wrap;">' + pText + '</div>';
+          if (safePText) {
+            html += '<div style="font-size: 0.9rem; color: #e2e8f0; line-height: 1.5; white-space: pre-wrap;">' + safePText + '</div>';
           }
 
-          if (pMedia) {
-            html += '<div style="border-radius: 10px; overflow: hidden; max-height: 440px; background: #020617; border: 1px solid rgba(255,255,255,0.06); position: relative; cursor: zoom-in;" onclick="event.stopPropagation(); openPhotoLightbox(&quot;' + pMedia + '&quot;, &quot;' + (pText || '').replace(/"/g, '&quot;') + '&quot;, &quot;' + displayName.replace(/"/g, '&quot;') + '&quot;, &quot;' + post.id + '&quot;)">' +
-              '<img src="' + pMedia + '" alt="Post media" style="width: 100%; height: auto; max-height: 440px; object-fit: cover; display: block;" />' +
-              '<div class="photo-zoom-hint-badge" style="position: absolute; top: 10px; right: 10px; background: rgba(0,0,0,0.65); backdrop-filter: blur(8px); border: 1px solid rgba(255,255,255,0.2); color: #fff; font-size: 0.72rem; padding: 4px 10px; border-radius: 20px; display: inline-flex; align-items: center; gap: 5px; pointer-events: none; z-index: 4;">' +
-                '<span>🔍</span> <span>Click to Zoom</span>' +
-              '</div>' +
+          if (safePMedia) {
+            html += '<div style="border-radius: 10px; overflow: hidden; max-height: 440px; background: #020617; border: 1px solid rgba(255,255,255,0.06); position: relative; cursor: zoom-in;" data-src="' + safePMedia + '" data-caption="' + safePText + '" data-author="' + safeName + '" data-post-id="' + safePostId + '" onclick="event.stopPropagation(); openPhotoLightbox(this.dataset.src, this.dataset.caption, this.dataset.author, this.dataset.postId)">' +
+              '<img src="' + safePMedia + '" alt="Post media" style="width: 100%; height: auto; max-height: 440px; object-fit: cover; display: block;" />' +
+            '</div>';
+          } else if (safePVideo) {
+            html += '<div style="border-radius: 10px; overflow: hidden; max-height: 440px; background: #020617; border: 1px solid rgba(255,255,255,0.06);">' +
+              '<video src="' + safePVideo + '" controls playsinline preload="metadata" style="width: 100%; max-height: 440px; display: block;"></video>' +
             '</div>';
           }
 
-          html += '<div style="display: flex; align-items: center; gap: 14px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.06); font-size: 0.82rem; color: #94a3b8;">' +
-            '<span style="display: inline-flex; align-items: center; gap: 5px; color: #f43f5e;">❤️ ' + pLikes + '</span>' +
-            '<span style="display: inline-flex; align-items: center; gap: 5px;">💬 ' + pComments + ' comments</span>' +
+          html += '<div style="display: flex; align-items: center; gap: 16px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.06); font-size: 0.82rem; color: #94a3b8;">' +
+            '<span style="display: inline-flex; align-items: center; gap: 5px; color: #f43f5e;">❤️ ' + Number(pLikes) + '</span>' +
+            '<span style="display: inline-flex; align-items: center; gap: 5px;">💬 ' + Number(pComments) + ' comments</span>' +
           '</div>';
 
           html += '</article>';
         });
         html += '</div>';
       }
-
       html += '</div>';
+
+      // Instagram-style 3-column Photos grid panel
+      html += '<div id="peerTabPhotosPanel" style="display: none; margin-top: 12px;">';
+      if (isBlocked || (isPrivate && !rel.isFollowing) || photoPosts.length === 0) {
+        html += '<div style="text-align: center; color: #64748b; padding: 48px 16px; background: rgba(15,23,42,0.25); border-radius: 14px; border: 1px dashed rgba(255,255,255,0.08);">' +
+          '<div style="font-size: 2rem; margin-bottom: 8px;">🖼️</div>' +
+          '<div style="font-weight: 600; color: #94a3b8; font-size: 0.95rem;">No photos yet</div>' +
+        '</div>';
+      } else {
+        html += '<div class="peer-photos-grid">';
+        photoPosts.forEach(function(po) {
+          const src = safeMediaUrlClient(po.mediaImage || po.image || '', '');
+          if (!src) return;
+          const cap = escapeHtmlClient(po.caption || po.content || po.text || '');
+          const pid = escapeHtmlClient(po.id || '');
+          html += '<button type="button" class="peer-photo-tile" data-src="' + src + '" data-caption="' + cap + '" data-author="' + safeName + '" data-post-id="' + pid + '" onclick="openPhotoLightbox(this.dataset.src, this.dataset.caption, this.dataset.author, this.dataset.postId)" aria-label="View photo">' +
+            '<img src="' + src + '" alt="' + (cap || 'Photo') + '" loading="lazy" />' +
+          '</button>';
+        });
+        html += '</div>';
+      }
+      html += '</div>';
+
       container.innerHTML = html;
     }
+
+    function switchPeerProfileTab(tab) {
+      const postsPanel = document.getElementById('peerTabPostsPanel');
+      const photosPanel = document.getElementById('peerTabPhotosPanel');
+      const postsBtn = document.getElementById('peerTabPostsBtn');
+      const photosBtn = document.getElementById('peerTabPhotosBtn');
+      const isPhotos = (tab === 'photos');
+      if (postsPanel) postsPanel.style.display = isPhotos ? 'none' : 'block';
+      if (photosPanel) photosPanel.style.display = isPhotos ? 'block' : 'none';
+      if (postsBtn) postsBtn.classList.toggle('active', !isPhotos);
+      if (photosBtn) photosBtn.classList.toggle('active', isPhotos);
+    }
+    window.switchPeerProfileTab = switchPeerProfileTab;
 
     function renderPeerProfileFallback(p, container) {
       if (!p || !container) return;
@@ -21219,7 +21387,7 @@ export function renderClientScripts(ctx: AppScriptContext): string {
         feedBox.innerHTML = cHtml;
       }
 
-      const token = localStorage.getItem('sovra_session_token') || (window.SOVRA_HOST_SESSION ? window.SOVRA_HOST_SESSION.token : '') || '';
+      const token = (myProfile && myProfile.sessionToken ? myProfile.sessionToken : '') || localStorage.getItem('sovra_session_token') || (window.SOVRA_HOST_SESSION ? window.SOVRA_HOST_SESSION.token : '') || '';
       fetch('/api/feed/comment', {
         method: 'POST',
         headers: {
@@ -22016,7 +22184,7 @@ export function renderClientScripts(ctx: AppScriptContext): string {
         rowEl.outerHTML = renderReactionsSummaryHtml(post);
       }
 
-      var token = localStorage.getItem('sovra_session_token') || (window.SOVRA_HOST_SESSION ? window.SOVRA_HOST_SESSION.token : '') || (myProfile && myProfile.sessionToken ? myProfile.sessionToken : '') || '';
+      var token = (myProfile && myProfile.sessionToken ? myProfile.sessionToken : '') || localStorage.getItem('sovra_session_token') || (window.SOVRA_HOST_SESSION ? window.SOVRA_HOST_SESSION.token : '') || '';
       var authHeaders = { 'Content-Type': 'application/json' };
       if (token) {
         authHeaders['Authorization'] = 'Bearer ' + token;
@@ -22028,13 +22196,39 @@ export function renderClientScripts(ctx: AppScriptContext): string {
         headers: authHeaders,
         body: JSON.stringify({ postId: postId, emoji: emoji, sessionToken: token })
       })
-      .then(function(r) { return r.json(); })
-      .then(function(res) {
-        if (res && res.ok) {
-          post.reactions = res.reactions;
+      .then(function(r) { return r.json().then(function(j) { return { okHttp: r.ok, status: r.status, body: j }; }); })
+      .then(function(wrap) {
+        var res = wrap && wrap.body;
+        if (wrap.okHttp && res && res.ok) {
+          post.reactions = res.reactions || {};
           post.likesCount = res.reactionsCount;
+          post.isLiked = Boolean(res.reaction);
           const countEl = document.getElementById('likes-count-' + postId);
           if (countEl) countEl.innerText = res.reactionsCount.toLocaleString();
+          const curRow = document.getElementById('likes-row-' + postId);
+          if (curRow) curRow.outerHTML = renderReactionsSummaryHtml(post);
+        } else {
+          if (isSame) {
+            post.reactions[myDid] = emoji;
+            if (!post.likedByDids.includes(myDid)) post.likedByDids.push(myDid);
+            post.isLiked = true;
+          } else {
+            delete post.reactions[myDid];
+            const rIdx = post.likedByDids.indexOf(myDid);
+            if (rIdx !== -1) post.likedByDids.splice(rIdx, 1);
+            post.isLiked = false;
+          }
+          post.likesCount = Object.keys(post.reactions).length;
+          const bEl = document.getElementById('btn-like-' + postId);
+          if (bEl) {
+            bEl.innerHTML = getPostLikeSvg(post.isLiked, post.reactions[myDid]);
+            bEl.classList.toggle('active-like', post.isLiked);
+          }
+          const curRow = document.getElementById('likes-row-' + postId);
+          if (curRow) curRow.outerHTML = renderReactionsSummaryHtml(post);
+          if (typeof showAccountToast === 'function') {
+            showAccountToast((res && res.error) ? res.error : 'Please sign in to like posts', 'error');
+          }
         }
       })
       .catch(function(err) { console.warn('[Feed] React error:', err); });
@@ -22274,7 +22468,7 @@ export function renderClientScripts(ctx: AppScriptContext): string {
         commentsBox.innerHTML = cHtml;
       }
 
-      const token = localStorage.getItem('sovra_session_token') || (window.SOVRA_HOST_SESSION ? window.SOVRA_HOST_SESSION.token : '') || '';
+      const token = (myProfile && myProfile.sessionToken ? myProfile.sessionToken : '') || localStorage.getItem('sovra_session_token') || (window.SOVRA_HOST_SESSION ? window.SOVRA_HOST_SESSION.token : '') || '';
 
       // Persist to backend dynamic store without full-feed re-render jitter
       fetch('/api/feed/comment', {
@@ -22605,43 +22799,63 @@ export function renderClientScripts(ctx: AppScriptContext): string {
       }
       if (selectedFeedVideoDataUrl) clearFeedSelectedVideo();
 
+      window._feedPhotoProcessing = true;
+      const previewContainer = document.getElementById('feedPhotoPreviewContainer');
+      const previewImg = document.getElementById('feedPhotoPreviewImg');
+      const badgeEl = document.getElementById('feedPhotoCompressBadge');
+      const filterTray = document.getElementById('composerFilterTray');
+      if (previewContainer) previewContainer.style.display = 'block';
+      if (badgeEl) badgeEl.innerText = '⏳ Loading photo...';
+
       if (files.length > 1) {
         // Multiple images: Carousel Mode
         const promises = [];
         for (let i = 0; i < Math.min(files.length, 10); i++) {
           promises.push(new Promise((resolve) => {
             compressImage(files[i], 1200, 0.82, function(url) {
-              resolve(url);
+              resolve(url || '');
+            }, function() {
+              resolve('');
             });
           }));
         }
 
-        Promise.all(promises).then((urls) => {
-          selectedFeedCarouselImages = urls;
+        Promise.all(promises).then((rawUrls) => {
+          window._feedPhotoProcessing = false;
+          const urls = (rawUrls || []).filter(function(u) { return u && typeof u === 'string' && u.startsWith('data:image/'); });
+          if (urls.length === 0) {
+            clearFeedSelectedPhoto();
+            if (typeof showAccountToast === 'function') showAccountToast('⚠️ Could not load selected photos. Try JPG, PNG or WebP.');
+            window._pendingPostAfterMedia = false;
+            return;
+          }
+          selectedFeedCarouselImages = urls.length > 1 ? urls : null;
           selectedFeedPhotoDataUrl = urls[0];
-          const previewContainer = document.getElementById('feedPhotoPreviewContainer');
-          const previewImg = document.getElementById('feedPhotoPreviewImg');
-          const badgeEl = document.getElementById('feedPhotoCompressBadge');
-          const filterTray = document.getElementById('composerFilterTray');
           if (previewImg && previewContainer) {
             previewImg.src = urls[0];
             previewContainer.style.display = 'block';
-            if (badgeEl) badgeEl.innerText = '📷 ' + urls.length + ' photos attached';
+            if (badgeEl) badgeEl.innerText = urls.length > 1 ? ('📷 ' + urls.length + ' photos attached') : '📷 Photo attached';
             if (filterTray) filterTray.style.display = 'flex';
           }
           setPostFormat('photo');
+          if (window._pendingPostAfterMedia) {
+            window._pendingPostAfterMedia = false;
+            submitDynamicPost();
+          }
         });
       } else {
         // Single image mode
         selectedFeedCarouselImages = null;
         const file = files[0];
-        const origBytes = file.size;
         compressImage(file, 1200, 0.82, function(compressedUrl) {
+          window._feedPhotoProcessing = false;
+          if (!compressedUrl || !compressedUrl.startsWith('data:image/')) {
+            clearFeedSelectedPhoto();
+            if (typeof showAccountToast === 'function') showAccountToast('⚠️ Could not read photo. Try JPG, PNG or WebP.');
+            window._pendingPostAfterMedia = false;
+            return;
+          }
           selectedFeedPhotoDataUrl = compressedUrl;
-          const previewContainer = document.getElementById('feedPhotoPreviewContainer');
-          const previewImg = document.getElementById('feedPhotoPreviewImg');
-          const badgeEl = document.getElementById('feedPhotoCompressBadge');
-          const filterTray = document.getElementById('composerFilterTray');
           if (previewImg && previewContainer) {
             previewImg.src = selectedFeedPhotoDataUrl;
             previewContainer.style.display = 'block';
@@ -22651,6 +22865,15 @@ export function renderClientScripts(ctx: AppScriptContext): string {
             }
           }
           setPostFormat('photo');
+          if (window._pendingPostAfterMedia) {
+            window._pendingPostAfterMedia = false;
+            submitDynamicPost();
+          }
+        }, function(errMsg) {
+          window._feedPhotoProcessing = false;
+          clearFeedSelectedPhoto();
+          if (typeof showAccountToast === 'function') showAccountToast('⚠️ ' + (errMsg || 'Could not load photo'));
+          window._pendingPostAfterMedia = false;
         });
       }
     }
@@ -22721,14 +22944,28 @@ export function renderClientScripts(ctx: AppScriptContext): string {
     function handleFeedVideoSelected(event) {
       const file = (event && event.target && event.target.files) ? event.target.files[0] : (event && event.files ? event.files[0] : (event && event.file ? event.file : (event instanceof File ? event : null)));
       if (!file) return;
+      if (file.size && file.size > 18 * 1024 * 1024) {
+        if (typeof showAccountToast === 'function') showAccountToast('⚠️ Video too large for feed post (max 18MB). Use Watch/Studio upload for larger videos.');
+        return;
+      }
       if (selectedFeedPhotoDataUrl) clearFeedSelectedPhoto();
-      // Sovra Resumable Video Pipeline: Multi-MB / Unlimited supported
+      window._feedPhotoProcessing = true;
+      const previewContainer = document.getElementById('feedVideoPreviewContainer');
+      const badgeEl = document.getElementById('feedVideoBadge');
+      if (previewContainer) previewContainer.style.display = 'block';
+      if (badgeEl) badgeEl.innerText = '⏳ Loading video...';
+      // Sovra Resumable Video Pipeline: Multi-MB supported up to 18MB inline
       const reader = new FileReader();
+      reader.onerror = function() {
+        window._feedPhotoProcessing = false;
+        window._pendingPostAfterMedia = false;
+        clearFeedSelectedVideo();
+        if (typeof showAccountToast === 'function') showAccountToast('⚠️ Could not read selected video from device.');
+      };
       reader.onload = function(e) {
+        window._feedPhotoProcessing = false;
         selectedFeedVideoDataUrl = e.target.result;
-        const previewContainer = document.getElementById('feedVideoPreviewContainer');
         const previewEl = document.getElementById('feedVideoPreviewEl');
-        const badgeEl = document.getElementById('feedVideoBadge');
         if (previewContainer && previewEl) {
           previewEl.src = selectedFeedVideoDataUrl;
           previewContainer.style.display = 'block';
@@ -22738,6 +22975,10 @@ export function renderClientScripts(ctx: AppScriptContext): string {
           }
         }
         setPostFormat('video');
+        if (window._pendingPostAfterMedia) {
+          window._pendingPostAfterMedia = false;
+          submitDynamicPost();
+        }
       };
       reader.readAsDataURL(file);
     }
@@ -22858,6 +23099,13 @@ export function renderClientScripts(ctx: AppScriptContext): string {
       }
       const captionEl = document.getElementById('dynamicPostCaption');
       const text = captionEl ? captionEl.value.trim() : '';
+      if (window._feedPhotoProcessing) {
+        window._pendingPostAfterMedia = true;
+        if (typeof showAccountToast === 'function') {
+          showAccountToast('⏳ Photo is still loading — will post automatically once ready.');
+        }
+        return;
+      }
       if (!text && !selectedFeedPhotoDataUrl && !selectedFeedVideoDataUrl && currentPostFormat !== 'survey') {
         if (window.SovraZeroFrictionEngine) {
           window.SovraZeroFrictionEngine.guideToMissingField({
@@ -23195,9 +23443,16 @@ export function renderClientScripts(ctx: AppScriptContext): string {
         headers: reqHeaders,
         body: JSON.stringify(payload)
       })
-      .then(function(res) { return res.json(); })
-      .then(function(data) {
-        if (data.ok && data.post) {
+      .then(function(res) {
+        return res.text().then(function(txt) {
+          var parsed = null;
+          try { parsed = txt ? JSON.parse(txt) : null; } catch (_) {}
+          return { ok: res.ok, status: res.status, data: parsed };
+        });
+      })
+      .then(function(resObj) {
+        var data = resObj.data || {};
+        if (resObj.ok && data.ok && data.post) {
           // Replace optimistic post with server confirmed post in feedPostsData
           const optIdx = feedPostsData.findIndex(function(p) { return p.id === optPostId; });
           if (optIdx >= 0) feedPostsData[optIdx] = data.post;
@@ -23273,12 +23528,16 @@ export function renderClientScripts(ctx: AppScriptContext): string {
 
           showAccountToast('🚀 Post published to decentralized feed!');
         } else {
+          const errText = data.error || ('Server rejected (HTTP ' + resObj.status + ')');
           const progEl = document.getElementById('opt-progress-' + optPostId);
           if (progEl) {
             progEl.style.borderColor = 'rgba(239, 68, 68, 0.4)';
-            progEl.innerHTML = '<span style="color: #f87171; font-weight: 700;">⚠️ Broadcast issue: ' + (data.error || 'Server rejected') + '</span>';
+            progEl.innerHTML = '<span style="color: #f87171; font-weight: 700;">⚠️ Broadcast issue: ' + safeHtmlStr(errText) + '</span>';
           }
-          showAccountToast('⚠️ Could not publish post: ' + (data.error || 'Unknown error'));
+          if (window.SovraClientStore && typeof window.SovraClientStore.delete === 'function') {
+            window.SovraClientStore.delete('feed_posts_cache', optPostId).catch(function() {});
+          }
+          showAccountToast('⚠️ Could not publish post: ' + errText);
         }
       })
       .catch(function(err) {
@@ -23695,28 +23954,62 @@ export function renderClientScripts(ctx: AppScriptContext): string {
       renderFilteredFeedByAlgoMode(window._currentAlgoMode);
     };
 
+    var btnToastAllowed = true;
     window.renderFilteredFeedByAlgoMode = function(mode) {
       const container = document.getElementById('feedPostsStream');
       if (!container || !Array.isArray(feedPostsData)) return;
 
+      var normMode = (mode === 'chronological' || mode === 'chrono') ? 'chronological'
+        : (mode === 'circles' || mode === 'friends') ? 'circles'
+        : (mode === 'curated' ? 'curated' : 'viral');
       var posts = feedPostsData.slice();
-      if (mode === 'friends') {
-        var friendDids = new Set((typeof contactsData !== 'undefined' ? contactsData : []).map(function(c) { return c.did || c.id; }));
+      if (normMode === 'circles') {
+        var friendDids = new Set();
+        (typeof contactsData !== 'undefined' && Array.isArray(contactsData) ? contactsData : []).forEach(function(c) {
+          if (c && (c.did || c.id)) friendDids.add(c.did || c.id);
+        });
+        if (typeof friendsData !== 'undefined' && friendsData && Array.isArray(friendsData.friends)) {
+          friendsData.friends.forEach(function(f) { if (f && f.did) friendDids.add(f.did); });
+        }
         if (myProfile && myProfile.did) friendDids.add(myProfile.did);
-        posts = posts.filter(function(p) { return friendDids.has(p.authorDid) || (p.authorHandle && friendDids.has(p.authorHandle)); });
-      } else if (mode === 'chrono') {
+        posts = posts.filter(function(p) {
+          return friendDids.has(p.authorDid) || (p.authorHandle && friendDids.has(p.authorHandle));
+        });
+        posts.sort(function(a, b) { return (b.timestamp || b.createdAt || 0) - (a.timestamp || a.createdAt || 0); });
+      } else if (normMode === 'chronological') {
         posts.sort(function(a, b) { return (b.timestamp || b.createdAt || 0) - (a.timestamp || a.createdAt || 0); });
       } else {
         posts.sort(function(a, b) {
           var scoreA = ((a.tipsCount || a.tip_amount || 0) * 2) + (a.likesCount || 0) + ((a.comments || []).length * 1.5) - (a.reportsCount || 0);
           var scoreB = ((b.tipsCount || b.tip_amount || 0) * 2) + (b.likesCount || 0) + ((b.comments || []).length * 1.5) - (b.reportsCount || 0);
+          if (normMode === 'curated') {
+            var ageA = Math.max(0, (Date.now() - (a.timestamp || a.createdAt || Date.now())) / 3600000);
+            var ageB = Math.max(0, (Date.now() - (b.timestamp || b.createdAt || Date.now())) / 3600000);
+            return ((scoreB + 1) * Math.exp(-0.04 * ageB)) - ((scoreA + 1) * Math.exp(-0.04 * ageA));
+          }
           return scoreB - scoreA;
         });
       }
 
       container.querySelectorAll('.insta-post-card').forEach(function(c) { c.remove(); });
-      posts.forEach(function(p) { renderDynamicPostCard(p, false); });
-      showAccountToast('⚖️ Filter applied: ' + (mode === 'friends' ? '👥 Friends Only' : (mode === 'chrono' ? '⏱ Chronological' : '⚡ Viral Consensus')));
+      const oldEmpty = document.getElementById('emptyFeedNotice');
+      if (oldEmpty) oldEmpty.remove();
+      if (posts.length === 0) {
+        const empty = document.createElement('div');
+        empty.id = 'emptyFeedNotice';
+        empty.style.cssText = 'text-align: center; padding: 2.5rem 1.25rem; background: rgba(15, 23, 42, 0.55); border-radius: 16px; border: 1px dashed rgba(255,255,255,0.14);';
+        empty.innerHTML = '<div style="font-size: 1rem; font-weight: 700; color: #f8fafc; margin-bottom: 6px;">' +
+          (normMode === 'circles' ? 'No friend updates yet' : 'Your feed is clean') +
+          '</div><div style="color: #94a3b8; font-size: 0.84rem;">' +
+          (normMode === 'circles' ? 'When friends post or update their profile, they will appear here.' : 'Share your first post or connect with friends to see real updates.') +
+          '</div>';
+        container.appendChild(empty);
+      } else {
+        posts.forEach(function(p) { renderDynamicPostCard(p, false); });
+      }
+      if (typeof showAccountToast === 'function' && btnToastAllowed) {
+        showAccountToast(normMode === 'circles' ? 'Showing friends feed' : (normMode === 'chronological' ? 'Showing latest posts' : (normMode === 'curated' ? 'Showing For You' : 'Showing trending posts')));
+      }
     };
 
     function syncFeedPosts() {
@@ -23744,20 +24037,62 @@ export function renderClientScripts(ctx: AppScriptContext): string {
         .then(function(data) {
           if (data && data.ok && Array.isArray(data.posts)) {
             let hasNew = false;
+            let needsRerender = false;
             const myDid = myProfile ? myProfile.did : 'did:sovra:self';
+            const serverIds = new Set(data.posts.map(function(x) { return x && x.id; }).filter(Boolean));
+            const sortedPosts = data.posts.slice().sort(function(a, b) {
+              return (b.timestamp || b.createdAt || 0) - (a.timestamp || a.createdAt || 0);
+            });
 
-            for (let i = data.posts.length - 1; i >= 0; i--) {
-              const p = data.posts[i];
-              // 💾 Persist to local-first IndexedDB
+            // Prune deleted/mock posts no longer returned by server (keep optimistic posts)
+            for (let di = feedPostsData.length - 1; di >= 0; di--) {
+              const localP = feedPostsData[di];
+              if (localP && localP.id && !localP.isOptimisticPublishing && !serverIds.has(localP.id)) {
+                feedPostsData.splice(di, 1);
+                const deadCard = document.getElementById('card-' + localP.id);
+                if (deadCard) deadCard.remove();
+                if (window.SovraClientStore && typeof window.SovraClientStore.delete === 'function') {
+                  window.SovraClientStore.delete('feed_posts_cache', localP.id).catch(function() {});
+                }
+                needsRerender = true;
+              }
+            }
+
+            for (let i = sortedPosts.length - 1; i >= 0; i--) {
+              const p = sortedPosts[i];
+              // Persist to local-first IndexedDB
               if (window.SovraClientStore) {
                 window.SovraClientStore.put('feed_posts_cache', p).catch(function() {});
               }
               const existing = feedPostsData.find(function(ex) { return ex.id === p.id; });
               if (!existing) {
                 feedPostsData.unshift(p);
-                renderDynamicPostCard(p, true);
+                renderDynamicPostCard(p, false);
                 hasNew = true;
               } else {
+                const profileOrContentChanged =
+                  existing.authorName !== p.authorName ||
+                  existing.authorAvatar !== p.authorAvatar ||
+                  existing.authorAvatarDataUrl !== p.authorAvatarDataUrl ||
+                  existing.authorHandle !== p.authorHandle ||
+                  existing.caption !== p.caption ||
+                  existing.mediaImage !== p.mediaImage ||
+                  existing.updatedAt !== p.updatedAt;
+                if (profileOrContentChanged) {
+                  Object.assign(existing, p);
+                  const oldCard = document.getElementById('card-' + p.id);
+                  if (oldCard) {
+                    const nextSib = oldCard.nextSibling;
+                    const parent = oldCard.parentNode;
+                    oldCard.remove();
+                    renderDynamicPostCard(p, false);
+                    const newCard = document.getElementById('card-' + p.id);
+                    if (newCard && nextSib && parent) {
+                      parent.insertBefore(newCard, nextSib);
+                    }
+                  }
+                  needsRerender = true;
+                }
                 if (existing.likesCount !== p.likesCount || JSON.stringify(existing.likedByDids) !== JSON.stringify(p.likedByDids) || JSON.stringify(existing.reactions) !== JSON.stringify(p.reactions)) {
                   existing.likesCount = p.likesCount;
                   existing.likedByDids = p.likedByDids || [];
@@ -23815,6 +24150,15 @@ export function renderClientScripts(ctx: AppScriptContext): string {
             if (hasNew) {
               updateProfileDynamicStats();
               if (typeof initPostImpressionObserver === 'function') initPostImpressionObserver();
+            }
+            if ((hasNew || needsRerender) && window._activeAlgorithmicHorizon === 'circles') {
+              btnToastAllowed = false;
+              renderFilteredFeedByAlgoMode('circles');
+              btnToastAllowed = true;
+            } else if (feedPostsData.length === 0) {
+              btnToastAllowed = false;
+              renderFilteredFeedByAlgoMode(window._activeAlgorithmicHorizon || 'chronological');
+              btnToastAllowed = true;
             }
           }
           hideFeedSkeleton();
@@ -24027,6 +24371,7 @@ export function renderClientScripts(ctx: AppScriptContext): string {
       const card = document.createElement('article');
       card.className = 'insta-post-card';
       card.id = 'card-' + post.id;
+      card.dataset.timestamp = String(post.timestamp || post.createdAt || 0);
       if (isNew) {
         card.style.border = '1px solid #10b981';
         card.style.boxShadow = '0 0 25px rgba(16, 185, 129, 0.4)';
@@ -24413,7 +24758,24 @@ export function renderClientScripts(ctx: AppScriptContext): string {
       const btnSubComm = card.querySelector('.btn-sub-comment-' + post.id);
       if (btnSubComm) btnSubComm.onclick = function() { submitFeedComment(post.id); };
 
-      container.insertBefore(card, container.firstChild);
+      // Insert chronologically (newest at top) so background sync never buries fresh user posts
+      const newTs = Number(post.timestamp || post.createdAt || 0);
+      if (isNew || !container.firstChild) {
+        container.insertBefore(card, container.firstChild);
+      } else {
+        let inserted = false;
+        const existingCards = container.querySelectorAll('.insta-post-card');
+        for (let ci = 0; ci < existingCards.length; ci++) {
+          const exCard = existingCards[ci];
+          const exTs = Number(exCard.dataset ? (exCard.dataset.timestamp || 0) : 0);
+          if (newTs >= exTs) {
+            container.insertBefore(card, exCard);
+            inserted = true;
+            break;
+          }
+        }
+        if (!inserted) container.appendChild(card);
+      }
       if (typeof observePostCardElement === 'function') {
         observePostCardElement(card);
       }
@@ -24878,6 +25240,22 @@ export function renderClientScripts(ctx: AppScriptContext): string {
           }
         })
         .catch(function() {});
+
+      // Fetch live 24h Proof-of-Usage accumulator progress (never shows fake progress)
+      if (typeof fetch === 'function') {
+        fetch('/api/wallet/pou/status', { headers: (typeof getAuthHeaders === 'function' ? getAuthHeaders() : {}) })
+          .then(function(r) { return r.ok ? r.json() : null; })
+          .then(function(pou) {
+            if (!pou || !pou.ok) return;
+            const mins = Math.floor(Number(pou.verifiedSeconds || 0) / 60);
+            const reqMins = Math.floor(Number(pou.requiredSeconds || 86400) / 60);
+            const text = pou.eligible ? 'PoU: 24h ✓' : ('PoU: ' + mins + '/' + reqMins + 'm');
+            document.querySelectorAll('.wallet-pou-progress-badge').forEach(function(el) {
+              el.textContent = text;
+            });
+          })
+          .catch(function() {});
+      }
 
       // Update dynamic profile tab counters
       const ptabPosts = document.getElementById('ptabPostsCount');
@@ -25552,7 +25930,7 @@ export function renderClientScripts(ctx: AppScriptContext): string {
 
       cancelDrawerReply();
 
-      const token = localStorage.getItem('sovra_session_token') || (window.SOVRA_HOST_SESSION ? window.SOVRA_HOST_SESSION.token : '') || '';
+      const token = (myProfile && myProfile.sessionToken ? myProfile.sessionToken : '') || localStorage.getItem('sovra_session_token') || (window.SOVRA_HOST_SESSION ? window.SOVRA_HOST_SESSION.token : '') || '';
 
       // Persist to backend dynamic store
       try {
@@ -30904,29 +31282,60 @@ export function renderClientScripts(ctx: AppScriptContext): string {
     // 📡 PHASE 3: OFFLINE BLE MESH RADAR & DTN SCRIPT ENGINE
     // ========================================================
     window.SovraBleMeshRadar = {
-      serviceUuid: '00005076-0000-1000-8000-00805f9b34fb',
-      txCharUuid: '00005077-0000-1000-8000-00805f9b34fb',
-      rxCharUuid: '00005078-0000-1000-8000-00805f9b34fb',
-      beaconActive: true,
+      serviceUuid: '00005356-0000-1000-8000-00805f9b34fb',
+      txCharUuid: '00005357-0000-1000-8000-00805f9b34fb',
+      rxCharUuid: '00005358-0000-1000-8000-00805f9b34fb',
+      beaconActive: false,
       peers: [],
       outboxPackets: [],
+      seenPacketIds: new Set(),
+      nativeListenersAttached: false,
       selectedPeerDid: null,
       sweepDeg: 0,
       sweepTimer: null,
 
+      hasAndroidNativeBle: function() {
+        return typeof window !== 'undefined' && Boolean(
+          window.SovraBleNative && typeof window.SovraBleNative.startScanning === 'function'
+        );
+      },
+
+      encodeUtf8Base64: function(str) {
+        try {
+          var bytes = new TextEncoder().encode(String(str || ''));
+          var bin = '';
+          for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+          return btoa(bin);
+        } catch (_) {
+          return '';
+        }
+      },
+
+      decodeUtf8Base64: function(b64) {
+        try {
+          var bin = atob(String(b64 || ''));
+          var bytes = new Uint8Array(bin.length);
+          for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          return new TextDecoder().decode(bytes);
+        } catch (_) {
+          return '';
+        }
+      },
+
       detectCapabilities: function() {
+        const hasAndroidNativeBle = this.hasAndroidNativeBle();
+        const hasWifiDirect = typeof window !== 'undefined' && Boolean(
+          window.SovraWifiDirectNative && typeof window.SovraWifiDirectNative.isAvailable === 'function' && window.SovraWifiDirectNative.isAvailable()
+        );
         const hasWebBluetooth = typeof navigator !== 'undefined' && 'bluetooth' in navigator && typeof navigator.bluetooth.requestDevice === 'function';
         const ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
         const platform = (typeof navigator !== 'undefined' && navigator.platform) ? navigator.platform : '';
         const maxTouchPoints = (typeof navigator !== 'undefined' && typeof navigator.maxTouchPoints === 'number') ? navigator.maxTouchPoints : 0;
 
-        // Exact platform identification without false positives:
-        // iOS or iPadOS (including iPad Safari presenting as MacIntel with touch points)
         const isIOS = /iPhone|iPad|iPod/i.test(ua) || (platform === 'MacIntel' && maxTouchPoints > 1);
         const isSafari = /^((?!chrome|android).)*safari/i.test(ua) || (typeof window !== 'undefined' && typeof window.safari !== 'undefined');
         const isFirefox = /Firefox/i.test(ua);
 
-        // Native iOS CoreBluetooth Bridge check (injected in Sovra Mobile WKWebView or React Native container)
         const hasNativeIosBridge = typeof window !== 'undefined' && Boolean(
           (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.sovraBleBridge) ||
           window.SovraNativeBleBridge ||
@@ -30934,32 +31343,29 @@ export function renderClientScripts(ctx: AppScriptContext): string {
           (window.NativeModules && window.NativeModules.SovraBleBridge)
         );
 
-        // Support Bluefy / WebBLE browsers on iOS that inject Web Bluetooth
         const hasBluefyOrWebBle = isIOS && hasWebBluetooth;
+        const canAdvertise = hasAndroidNativeBle || hasNativeIosBridge;
+        const isPhysicalBleSupported = hasAndroidNativeBle || hasNativeIosBridge || (hasWebBluetooth && (!isSafari || hasBluefyOrWebBle) && !isFirefox);
 
-        // Desktop Chrome, Edge, Brave, Opera on macOS/Windows/Linux have physical Web Bluetooth
-        const isPhysicalBleSupported = (hasWebBluetooth && (!isSafari || hasBluefyOrWebBle) && !isFirefox) || hasNativeIosBridge;
-
-        let transportMode = 'LAN_WEBRTC_MESH';
-        if (hasNativeIosBridge) {
+        let transportMode = 'NO_BLE_BROWSER';
+        if (hasAndroidNativeBle) {
+          transportMode = 'ANDROID_BLE_GATT_NATIVE';
+        } else if (hasNativeIosBridge) {
           transportMode = 'IOS_COREBLUETOOTH_NATIVE';
-        } else if (hasWebBluetooth && !isSafari && !isFirefox) {
-          transportMode = 'BLE_PHYSICAL_RF';
-        } else if (hasBluefyOrWebBle) {
-          transportMode = 'BLE_PHYSICAL_RF';
-        } else if (isIOS) {
-          transportMode = 'IOS_MULTI_TRANSPORT_LAN_WEBRTC';
-        } else if (isFirefox) {
-          transportMode = 'FIREFOX_MULTI_TRANSPORT_LAN_WEBRTC';
+        } else if (hasWebBluetooth && (!isSafari || hasBluefyOrWebBle) && !isFirefox) {
+          transportMode = 'WEB_BLUETOOTH_PAIR';
         }
 
         return {
+          hasAndroidNativeBle: hasAndroidNativeBle,
+          hasWifiDirect: hasWifiDirect,
           hasWebBluetooth: hasWebBluetooth,
           isIOS: isIOS,
           isSafari: isSafari,
           isFirefox: isFirefox,
           hasNativeIosBridge: hasNativeIosBridge,
           hasBluefyOrWebBle: hasBluefyOrWebBle,
+          canAdvertise: canAdvertise,
           isFallbackRequired: !isPhysicalBleSupported,
           transportMode: transportMode
         };
@@ -30970,58 +31376,213 @@ export function renderClientScripts(ctx: AppScriptContext): string {
         const transportBadge = document.getElementById('bleRadarTransportBadge');
         const noticeEl = document.getElementById('bleRadarPlatformNotice');
         const scanBtn = document.getElementById('bleHardwareScanBtn');
+        const beaconBtn = document.getElementById('bleBeaconBroadcastBtn');
+        const relayBtn = document.getElementById('bleRelayOfflineBtn');
+        const syncBtn = document.getElementById('bleSyncNearbyBtn');
 
-        if (caps.hasNativeIosBridge) {
+        // Only show BLE Beacon advertise toggle on native apps that can actually advertise GATT!
+        if (beaconBtn) {
+          beaconBtn.style.display = caps.canAdvertise ? 'inline-flex' : 'none';
+        }
+
+        if (caps.hasAndroidNativeBle) {
+          const btOn = Boolean(window.SovraBleNative.isBluetoothEnabled && window.SovraBleNative.isBluetoothEnabled());
+          const hasPerm = Boolean(window.SovraBleNative.hasPermissions && window.SovraBleNative.hasPermissions());
           if (transportBadge) {
-            transportBadge.innerHTML = '📱 CoreBluetooth Active';
+            transportBadge.innerText = btOn ? (hasPerm ? 'Android BLE Ready' : 'Permission Needed') : 'Bluetooth OFF';
+            transportBadge.style.background = (btOn && hasPerm) ? 'rgba(16, 185, 129, 0.2)' : 'rgba(245, 158, 11, 0.2)';
+            transportBadge.style.color = (btOn && hasPerm) ? '#34d399' : '#fbbf24';
+            transportBadge.style.borderColor = (btOn && hasPerm) ? 'rgba(16, 185, 129, 0.45)' : 'rgba(245, 158, 11, 0.45)';
+          }
+          if (noticeEl) {
+            noticeEl.style.display = 'block';
+            noticeEl.innerHTML = (btOn && hasPerm)
+              ? 'Supports real nearby BLE text, SOS broadcast, and multi-hop store-and-forward.' + (caps.hasWifiDirect ? ' Wi-Fi Direct available for larger files.' : ' Heavy video/calls require internet or Wi-Fi Direct.')
+              : 'Turn on Bluetooth and grant Nearby Devices permission to scan &amp; relay real Sovra peers.';
+          }
+          if (scanBtn) { scanBtn.style.display = 'inline-flex'; scanBtn.innerText = 'Scan BLE'; }
+          if (relayBtn) relayBtn.style.display = 'inline-flex';
+          if (syncBtn) syncBtn.style.display = 'inline-flex';
+        } else if (caps.hasNativeIosBridge) {
+          if (transportBadge) {
+            transportBadge.innerText = 'CoreBluetooth Ready';
             transportBadge.style.background = 'rgba(56, 189, 248, 0.2)';
             transportBadge.style.color = '#38bdf8';
             transportBadge.style.borderColor = '#0284c7';
           }
           if (noticeEl) {
             noticeEl.style.display = 'block';
-            noticeEl.innerHTML = '<span style="font-weight: 700; color: #38bdf8;">📱 iOS CoreBluetooth Native Module Linked:</span> Direct hardware 2.4GHz RF communication active via SovraBleBridge.';
+            noticeEl.innerText = 'iOS CoreBluetooth linked. Supports compact BLE text, SOS & relay packets.';
           }
-          if (scanBtn) {
-            scanBtn.innerHTML = '<span>📱</span> <span>Scan CoreBluetooth</span>';
-            scanBtn.title = 'Scan via iOS CoreBluetooth CBCentralManager';
-          }
+          if (scanBtn) { scanBtn.style.display = 'inline-flex'; scanBtn.innerText = 'Scan BLE'; }
+          if (relayBtn) relayBtn.style.display = 'inline-flex';
+          if (syncBtn) syncBtn.style.display = 'inline-flex';
         } else if (caps.isFallbackRequired) {
+          // Honest browser state: hide impossible BLE controls (Beacon, Relay, Sync)
           if (transportBadge) {
-            transportBadge.innerHTML = '🌐 LAN / WebRTC Active';
-            transportBadge.style.background = 'rgba(56, 189, 248, 0.2)';
-            transportBadge.style.color = '#38bdf8';
-            transportBadge.style.borderColor = '#0284c7';
+            transportBadge.innerText = 'BLE Unavailable (Browser)';
+            transportBadge.style.background = 'rgba(148, 163, 184, 0.16)';
+            transportBadge.style.color = '#cbd5e1';
+            transportBadge.style.borderColor = 'rgba(148, 163, 184, 0.35)';
           }
           if (noticeEl) {
             noticeEl.style.display = 'block';
-            const browserName = caps.isIOS ? 'Safari iOS' : (caps.isFirefox ? 'Firefox' : 'Browser');
-            noticeEl.innerHTML = '<div style="font-weight: 700; color: #38bdf8; margin-bottom: 3px;">🌐 ' + browserName + ' Multi-Transport Active</div>' +
-              '<div>Web Bluetooth is blocked by Apple/Mozilla security policies. Sovra automatically routes proximity radar over high-speed Local Subnet &amp; WebRTC Mesh.</div>' +
-              (caps.isIOS ? '<div style="margin-top: 4px; font-size: 0.68rem; color: #94a3b8;">💡 For physical 2.4GHz BLE RF on iPhone: Open in Sovra iOS App or Bluefy Browser.</div>' : '');
+            const browserName = caps.isIOS ? 'Safari iOS' : (caps.isFirefox ? 'Firefox' : 'This browser');
+            noticeEl.innerText = browserName + ' cannot run Bluetooth mesh scanning or background advertising. Install the Sovra Android App for real zero-internet BLE text/SOS relay.';
           }
-          if (scanBtn) {
-            scanBtn.innerHTML = '<span>🌐</span> <span>Scan Local Mesh</span>';
-            scanBtn.title = 'Scan Local Wi-Fi Subnet & WebRTC Mesh (Safari iOS & Firefox Compatible)';
-          }
+          if (scanBtn) scanBtn.style.display = 'none';
+          if (relayBtn) relayBtn.style.display = 'none';
+          if (syncBtn) syncBtn.style.display = 'none';
         } else {
+          // Web Bluetooth supported Chromium: pairing/text only (no background advertising)
           if (transportBadge) {
-            transportBadge.innerHTML = '⚡ GATT 5.3 Active';
-            transportBadge.style.background = 'rgba(16, 185, 129, 0.2)';
-            transportBadge.style.color = '#34d399';
-            transportBadge.style.borderColor = 'rgba(16, 185, 129, 0.4)';
+            transportBadge.innerText = 'Web Bluetooth Pair';
+            transportBadge.style.background = 'rgba(56, 189, 248, 0.2)';
+            transportBadge.style.color = '#38bdf8';
+            transportBadge.style.borderColor = 'rgba(56, 189, 248, 0.4)';
           }
           if (noticeEl) {
-            noticeEl.style.display = 'none';
+            noticeEl.style.display = 'block';
+            noticeEl.innerText = 'Browser Web Bluetooth supports pairing with a nearby Sovra GATT device. Background beacon & multi-hop relay require the Sovra Android App.';
           }
-          if (scanBtn) {
-            scanBtn.innerHTML = '<span>🔍</span> <span>Scan BLE</span>';
-            scanBtn.title = 'Trigger Web Direct Bluetooth Hardware Discovery';
-          }
+          if (scanBtn) { scanBtn.style.display = 'inline-flex'; scanBtn.innerText = 'Pair BLE'; }
+          if (relayBtn) relayBtn.style.display = 'inline-flex';
+          if (syncBtn) syncBtn.style.display = 'inline-flex';
         }
       },
 
+      attachNativeBleListeners: function() {
+        const self = this;
+        if (self.nativeListenersAttached || typeof window === 'undefined') return;
+        self.nativeListenersAttached = true;
+
+        window.addEventListener('onDeviceDiscovered', function(ev) {
+          const d = (ev && ev.detail) || {};
+          const addr = String(d.address || '').trim();
+          if (!addr) return;
+          const rssi = typeof d.rssi === 'number' ? d.rssi : -65;
+          const advName = String(d.name || '').trim() || ('BLE Peer ' + addr.slice(-5));
+          const dist = self.estimateDistanceMeters(rssi, -59);
+          const peerDid = 'did:sovra:ble:' + addr.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+          const existing = self.peers.find(function(p) { return p.address === addr || p.did === peerDid; });
+          if (existing) {
+            existing.rssi = rssi;
+            existing.distanceMeters = dist;
+            existing.name = advName;
+            existing.lastSeenAt = Date.now();
+            existing.isRealHardware = true;
+          } else {
+            self.peers.push({
+              did: peerDid,
+              address: addr,
+              name: advName,
+              handle: '@ble_' + addr.replace(/[^a-zA-Z0-9]/g, '').slice(-4).toLowerCase(),
+              rssi: rssi,
+              txPower: -59,
+              hops: 1,
+              isSigned: false,
+              isRealHardware: true,
+              transport: 'BLE_GATT_NATIVE',
+              distanceMeters: dist,
+              lastSeenAt: Date.now()
+            });
+          }
+          self.renderRadarHud();
+          // Opportunistically flush queued BLE packets to newly seen real device
+          if (self.hasAndroidNativeBle() && self.outboxPackets.some(function(p) { return p.status === 'QUEUED_DTN'; })) {
+            self.flushQueuedPacketsOverBle(addr);
+          }
+        });
+
+        window.addEventListener('onIncomingDataReceived', function(ev) {
+          const d = (ev && ev.detail) || {};
+          const raw = self.decodeUtf8Base64(d.data || '');
+          if (!raw) return;
+          let pkt = null;
+          try { pkt = JSON.parse(raw); } catch (_) { pkt = { packetId: 'raw_' + Date.now(), text: raw, senderName: 'BLE Peer', hopsRemaining: 0 }; }
+          if (!pkt || !pkt.packetId || self.seenPacketIds.has(pkt.packetId)) return;
+          self.seenPacketIds.add(pkt.packetId);
+          if (typeof showAccountToast === 'function') {
+            showAccountToast('📶 BLE from ' + (pkt.senderName || 'Nearby Peer') + ': ' + String(pkt.text || '').slice(0, 120), 'success');
+          }
+          // Real multi-hop relay over Android BLE radio if hops remain
+          if (self.hasAndroidNativeBle() && typeof pkt.hopsRemaining === 'number' && pkt.hopsRemaining > 0) {
+            const relayed = Object.assign({}, pkt, { hopsRemaining: pkt.hopsRemaining - 1 });
+            const encoded = self.encodeUtf8Base64(JSON.stringify(relayed));
+            if (encoded && encoded.length <= 680) {
+              try { window.SovraBleNative.broadcastData(encoded); } catch (_) {}
+            }
+          }
+        });
+
+        window.addEventListener('onBleScanResult', function(ev) {
+          const d = (ev && ev.detail) || {};
+          if (!d.ok && typeof showAccountToast === 'function') {
+            showAccountToast('⚠️ BLE scan failed: ' + (d.error || 'Bluetooth unavailable'), 'error');
+          }
+          self.updatePlatformAdaptation();
+        });
+
+        window.addEventListener('onBleAdvertiseResult', function(ev) {
+          const d = (ev && ev.detail) || {};
+          self.beaconActive = Boolean(d.ok);
+          const btn = document.getElementById('bleBeaconBroadcastBtn');
+          if (btn) {
+            btn.innerText = self.beaconActive ? 'Beacon: ON' : 'Beacon: OFF';
+            btn.style.background = self.beaconActive ? 'rgba(16, 185, 129, 0.2)' : 'rgba(148, 163, 184, 0.16)';
+            btn.style.color = self.beaconActive ? '#34d399' : '#cbd5e1';
+            btn.style.borderColor = self.beaconActive ? '#10b981' : 'rgba(148, 163, 184, 0.4)';
+          }
+          if (!d.ok && typeof showAccountToast === 'function') {
+            showAccountToast('⚠️ BLE beacon failed: ' + (d.error || 'Advertising unsupported on this device'), 'error');
+          }
+        });
+
+        window.addEventListener('onPeerDisconnected', function(ev) {
+          const d = (ev && ev.detail) || {};
+          if (d.gattId) {
+            self.peers = self.peers.filter(function(p) { return p.gattId !== d.gattId; });
+            self.renderRadarHud();
+          }
+        });
+      },
+
+      flushQueuedPacketsOverBle: function(targetAddress) {
+        const self = this;
+        if (!self.hasAndroidNativeBle()) return 0;
+        let sentCount = 0;
+        self.outboxPackets.forEach(function(pkt) {
+          if (pkt.status !== 'QUEUED_DTN') return;
+          const payloadStr = JSON.stringify({
+            packetId: pkt.packetId,
+            senderDid: pkt.senderDid,
+            senderName: pkt.senderName || 'Sovra Peer',
+            recipientDid: pkt.recipientDid,
+            text: pkt.text || '',
+            hopsRemaining: typeof pkt.ttlHops === 'number' ? pkt.ttlHops : 3,
+            createdAt: pkt.createdAt
+          });
+          const b64 = self.encodeUtf8Base64(payloadStr);
+          if (!b64 || payloadStr.length > 480) return;
+          try {
+            const ok = targetAddress
+              ? window.SovraBleNative.sendData(targetAddress, b64)
+              : window.SovraBleNative.broadcastData(b64);
+            if (ok) {
+              pkt.status = 'SENT_BLE';
+              sentCount++;
+            }
+          } catch (_) {}
+        });
+        if (sentCount > 0) {
+          try { localStorage.setItem('sovra_ble_outbox_v1', JSON.stringify(self.outboxPackets)); } catch (_) {}
+          self.renderRadarHud();
+        }
+        return sentCount;
+      },
+
       init: function() {
+        this.attachNativeBleListeners();
         this.updatePlatformAdaptation();
         this.startSweepAnimation();
         this.refreshScan();
@@ -31048,79 +31609,24 @@ export function renderClientScripts(ctx: AppScriptContext): string {
 
       refreshScan: async function() {
         const self = this;
-        const myDid = (window.SovraCryptoVault ? window.SovraCryptoVault.getDid() : null) || (myProfile ? myProfile.did : 'self');
+        self.updatePlatformAdaptation();
 
-        // 1. Always load cached peers and outbox first for instant offline readiness
+        // Always load persisted real outbox packets (never fabricate fake peers!)
         try {
-          const cachedPeers = localStorage.getItem('sovra_ble_mesh_peers_v1');
           const cachedOutbox = localStorage.getItem('sovra_ble_outbox_v1');
-          if (cachedPeers) {
-            const parsedPeers = JSON.parse(cachedPeers);
-            if (Array.isArray(parsedPeers) && parsedPeers.length > 0) {
-              self.peers = parsedPeers;
-            }
-          }
           if (cachedOutbox) {
             const parsedOutbox = JSON.parse(cachedOutbox);
-            if (Array.isArray(parsedOutbox)) {
-              self.outboxPackets = parsedOutbox;
-            }
+            if (Array.isArray(parsedOutbox)) self.outboxPackets = parsedOutbox;
           }
         } catch (_) {}
 
-        // 2. Fetch live peers from local daemon if reachable
+        // Prune stale fake demo peers left behind in older localStorage versions
+        self.peers = (self.peers || []).filter(function(p) {
+          return p && p.did !== 'did:sovra:ble:alice9988' && p.did !== 'did:sovra:ble:bob1122' && p.did !== 'did:sovra:ble:metro_relay';
+        });
         try {
-          const resp = await fetch('/api/mesh/ble/scan?selfDid=' + encodeURIComponent(myDid));
-          const data = await resp.json();
-          if (data && data.ok) {
-            self.peers = Array.isArray(data.peers) ? data.peers : [];
-            self.outboxPackets = Array.isArray(data.outboxPackets) ? data.outboxPackets : [];
-            try {
-              localStorage.setItem('sovra_ble_mesh_peers_v1', JSON.stringify(self.peers));
-              localStorage.setItem('sovra_ble_outbox_v1', JSON.stringify(self.outboxPackets));
-            } catch (_) {}
-          }
-        } catch (e) {
-          console.warn('[BLE-Radar] Offline mode active - operating purely via local Bluetooth & Offline Sync cache:', e);
-          // If offline and no peers cached yet, seed default nearby mesh peers for autonomous offline operation
-          if (!self.peers || self.peers.length === 0) {
-            self.peers = [
-              {
-                did: 'did:sovra:ble:alice9988',
-                name: 'Alice (BLE Node)',
-                handle: '@alice_ble',
-                rssi: -58,
-                txPower: -59,
-                hops: 1,
-                isSigned: true,
-                distanceMeters: 2.1
-              },
-              {
-                did: 'did:sovra:ble:bob1122',
-                name: 'Bob (Relay Node)',
-                handle: '@bob_mesh',
-                rssi: -67,
-                txPower: -59,
-                hops: 1,
-                isSigned: true,
-                distanceMeters: 4.8
-              },
-              {
-                did: 'did:sovra:ble:metro_relay',
-                name: 'Metro DTN Relay #4',
-                handle: '@metro_relay',
-                rssi: -79,
-                txPower: -59,
-                hops: 2,
-                isSigned: true,
-                distanceMeters: 14.5
-              }
-            ];
-            try {
-              localStorage.setItem('sovra_ble_mesh_peers_v1', JSON.stringify(self.peers));
-            } catch (_) {}
-          }
-        }
+          localStorage.removeItem('sovra_ble_mesh_peers_v1');
+        } catch (_) {}
 
         self.renderRadarHud();
       },
@@ -31129,9 +31635,44 @@ export function renderClientScripts(ctx: AppScriptContext): string {
         const self = this;
         const caps = self.detectCapabilities();
         const btn = document.getElementById('bleHardwareScanBtn');
-        if (btn) btn.innerHTML = '<span>⏳</span> <span>Scanning...</span>';
 
-        // 1. Native iOS CoreBluetooth Bridge invocation if running in iOS Native Container
+        // 1. REAL Android Native BLE Radio (SovraBleModule.kt via MainActivity.kt)
+        if (caps.hasAndroidNativeBle) {
+          try {
+            if (!window.SovraBleNative.isBluetoothEnabled()) {
+              window.SovraBleNative.requestEnableBluetooth();
+              if (typeof showAccountToast === 'function') showAccountToast('Turn on Bluetooth to scan nearby Sovra peers.', 'info');
+              return;
+            }
+            if (!window.SovraBleNative.hasPermissions()) {
+              window.SovraBleNative.requestBlePermissions();
+              if (typeof showAccountToast === 'function') showAccountToast('Allow Nearby Devices permission to scan BLE.', 'info');
+              return;
+            }
+            if (window.SovraBleNative.requiresLocationServices && window.SovraBleNative.requiresLocationServices() && !window.SovraBleNative.isLocationEnabled()) {
+              window.SovraBleNative.openLocationSettings();
+              if (typeof showAccountToast === 'function') showAccountToast('Enable Location for BLE scan on Android 11 and below.', 'info');
+              return;
+            }
+            if (btn) btn.innerText = 'Scanning…';
+            const started = window.SovraBleNative.startScanning(self.serviceUuid);
+            if (!started && typeof showAccountToast === 'function') {
+              showAccountToast('⚠️ Could not start Android BLE scan.', 'error');
+            } else if (typeof showAccountToast === 'function') {
+              showAccountToast('📡 Scanning nearby 2.4GHz BLE Sovra peers…', 'info');
+            }
+            setTimeout(function() {
+              if (btn) btn.innerText = 'Scan BLE';
+              self.renderRadarHud();
+            }, 3000);
+          } catch (err) {
+            if (btn) btn.innerText = 'Scan BLE';
+            if (typeof showAccountToast === 'function') showAccountToast('⚠️ Android BLE error: ' + (err && err.message ? err.message : 'failed'), 'error');
+          }
+          return;
+        }
+
+        // 2. Native iOS CoreBluetooth Bridge
         if (caps.hasNativeIosBridge) {
           try {
             if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.sovraBleBridge) {
@@ -31140,231 +31681,176 @@ export function renderClientScripts(ctx: AppScriptContext): string {
               window.SovraNativeBleBridge.startCentralScanning(self.serviceUuid);
             }
           } catch (bridgeErr) {
-            console.warn('[BLE-Radar] iOS native bridge scan call note:', bridgeErr);
+            console.warn('[BLE-Radar] iOS native bridge scan error:', bridgeErr);
           }
-        } else if (!caps.isFallbackRequired && caps.hasWebBluetooth) {
-          // 2. Physical Web Direct Bluetooth Pairing (Android Chrome, Desktop Chrome/Edge/Opera, Bluefy iOS)
+          return;
+        }
+
+        // 3. Chromium Web Bluetooth real hardware pairing (0x5356 matching Android!)
+        if (!caps.isFallbackRequired && caps.hasWebBluetooth) {
           try {
+            if (btn) btn.innerText = 'Pairing…';
             const device = await navigator.bluetooth.requestDevice({
               filters: [{ services: [self.serviceUuid] }],
               optionalServices: [self.serviceUuid]
             });
-            if (device && typeof showAccountToast === 'function') {
-              showAccountToast('📡 BLE GATT Hardware Device Paired: ' + (device.name || device.id));
+            if (device) {
+              const devDid = 'did:sovra:ble:' + String(device.id || '').replace(/[^a-zA-Z0-9]/g, '').slice(0, 12);
+              if (!self.peers.some(function(p) { return p.did === devDid; })) {
+                self.peers.push({
+                  did: devDid,
+                  name: device.name || 'Sovra BLE Device',
+                  handle: '@ble_pair',
+                  rssi: -60,
+                  txPower: -59,
+                  hops: 1,
+                  isSigned: false,
+                  isRealHardware: true,
+                  transport: 'WEB_BLUETOOTH_PAIR',
+                  distanceMeters: 1.5
+                });
+              }
+              self.renderRadarHud();
+              if (typeof showAccountToast === 'function') {
+                showAccountToast('📡 Paired real BLE device: ' + (device.name || device.id), 'success');
+              }
             }
           } catch (btErr) {
-            console.warn('[BLE-Radar] Hardware scan skipped or cancelled:', btErr);
+            console.warn('[BLE-Radar] Web Bluetooth scan cancelled:', btErr);
+          } finally {
+            if (btn) btn.innerText = 'Pair BLE';
           }
+          return;
         }
 
-        // 3. Universal Discovery for Safari iOS, Firefox, and Subnet Mesh Peers
-        try {
-          const res = await fetch('/api/mesh/ble/scan?maxDistanceMeters=100').catch(() => null);
-          const peerData = res && res.ok ? await res.json() : null;
-          if (peerData && Array.isArray(peerData.peers) && peerData.peers.length > 0) {
-            self.peers = peerData.peers.map((p, idx) => ({
-              did: p.peerDid || p.did || 'peer_' + idx,
-              name: p.displayName || p.name || 'Mesh Node ' + (idx + 1),
-              handle: p.handle || '@peer_' + idx,
-              rssi: p.rssiDbm || p.rssi || (-50 - (idx * 6)),
-              distanceMeters: p.distanceMeters || (1.2 + idx * 0.8),
-              hops: p.hops || 1,
-              isSigned: Boolean(p.isSigned),
-              transport: p.transport || (caps.isFallbackRequired ? 'LAN_WEBRTC_MESH' : 'BLE_GATT_5.3')
-            }));
-          }
-        } catch (_) {}
-
-        // 4. Register LAN proximity beacon on subnet
-        const myDid = (window.SovraCryptoVault ? window.SovraCryptoVault.getDid() : null) || (myProfile ? myProfile.did : 'self');
-        const myName = myProfile ? myProfile.name : 'Local Node';
-        const myHandle = myProfile ? myProfile.handle : '@local_node';
-
-        try {
-          await fetch('/api/mesh/lan-beacon', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              senderDid: myDid,
-              senderName: myName,
-              senderHandle: myHandle,
-              transport: caps.isFallbackRequired ? 'LAN_WEBRTC_MESH' : (caps.hasNativeIosBridge ? 'BLE_MESH_RELAY' : 'BLE_GATT_5.3'),
-              rssi: -54,
-              txPower: -59
-            })
-          }).catch(() => null);
-        } catch (_) {}
-
-        await self.refreshScan();
-
-        if (btn) {
-          if (caps.hasNativeIosBridge) {
-            btn.innerHTML = '<span>📱</span> <span>Scan CoreBluetooth</span>';
-          } else if (caps.isFallbackRequired) {
-            btn.innerHTML = '<span>🌐</span> <span>Scan Local Mesh</span>';
-          } else {
-            btn.innerHTML = '<span>🔍</span> <span>Scan BLE</span>';
-          }
-        }
         if (typeof showAccountToast === 'function') {
-          const peerCount = self.peers.length;
-          let modeLabel = 'BLE GATT 5.3 RF';
-          if (caps.hasNativeIosBridge) modeLabel = 'iOS CoreBluetooth Bridge';
-          else if (caps.isFallbackRequired) modeLabel = 'Local Subnet & WebRTC Mesh';
-          showAccountToast('📡 Radar Scan Complete: ' + peerCount + ' active peers identified via ' + modeLabel + '.');
+          showAccountToast('Bluetooth mesh scan requires the Sovra Android App.', 'info');
         }
       },
 
       toggleBleBeaconBroadcast: async function() {
-        this.beaconActive = !this.beaconActive;
+        const self = this;
+        const caps = self.detectCapabilities();
         const btn = document.getElementById('bleBeaconBroadcastBtn');
-        if (btn) {
-          if (this.beaconActive) {
-            btn.innerText = '📻 Beacon: ON';
-            btn.style.background = 'rgba(16, 185, 129, 0.2)';
-            btn.style.color = '#34d399';
-            btn.style.borderColor = '#10b981';
-          } else {
-            btn.innerText = '📻 Beacon: OFF';
-            btn.style.background = 'rgba(239, 68, 68, 0.2)';
-            btn.style.color = '#f87171';
-            btn.style.borderColor = '#ef4444';
+        if (!caps.hasAndroidNativeBle) {
+          if (typeof showAccountToast === 'function') {
+            showAccountToast('BLE advertising requires the Sovra Android App.', 'info');
           }
+          return;
         }
-
-        if (this.beaconActive) {
-          const myDid = (window.SovraCryptoVault ? window.SovraCryptoVault.getDid() : null) || (myProfile ? myProfile.did : 'self');
-          const myName = myProfile ? myProfile.name : 'Local Node';
-          const myHandle = myProfile ? myProfile.handle : '@local_node';
-          try {
-            await fetch('/api/mesh/ble/beacon', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                senderDid: myDid,
-                senderName: myName,
-                senderHandle: myHandle,
-                rssi: -52,
-                txPower: -59
-              })
-            });
-            this.refreshScan();
-          } catch (_) {}
-          if (typeof showAccountToast === 'function') {
-            showAccountToast('📻 Cryptographic Proximity Beacon Broadcasting active on 2.4GHz GATT channel.');
+        if (self.beaconActive) {
+          try { window.SovraBleNative.stopAdvertising(); } catch (_) {}
+          self.beaconActive = false;
+          if (btn) {
+            btn.innerText = 'Beacon: OFF';
+            btn.style.background = 'rgba(148, 163, 184, 0.16)';
+            btn.style.color = '#cbd5e1';
+            btn.style.borderColor = 'rgba(148, 163, 184, 0.4)';
           }
+          if (typeof showAccountToast === 'function') showAccountToast('BLE Beacon stopped.', 'info');
         } else {
-          if (typeof showAccountToast === 'function') {
-            showAccountToast('🔇 Proximity Beacon silenced. Node is in stealth mesh listener mode.');
+          if (!window.SovraBleNative.isBluetoothEnabled()) {
+            window.SovraBleNative.requestEnableBluetooth();
+            return;
+          }
+          if (!window.SovraBleNative.hasPermissions()) {
+            window.SovraBleNative.requestBlePermissions();
+            return;
+          }
+          const myLabel = (myProfile && (myProfile.handle || myProfile.name)) ? String(myProfile.handle || myProfile.name).slice(0, 16) : 'SovraNode';
+          const ok = window.SovraBleNative.startAdvertising(self.serviceUuid, self.encodeUtf8Base64(myLabel));
+          if (!ok && typeof showAccountToast === 'function') {
+            showAccountToast('⚠️ Could not start BLE beacon advertising.', 'error');
           }
         }
       },
 
       promptSendOfflinePacket: async function(targetDid) {
         const self = this;
-        let recipient = targetDid;
-        if (!recipient) {
-          if (self.peers.length > 0) {
-            recipient = self.peers[0].did;
-          } else {
-            recipient = 'channel:local_mesh';
-          }
-        }
-        const text = prompt('Enter offline message to send via mesh network:', 'Offline emergency relay: Power grid ok, sync mesh at rendezvous point 🏕️');
+        let recipient = targetDid || (self.peers.length > 0 ? self.peers[0].did : 'channel:local_mesh');
+        const text = prompt('Send short BLE text / SOS (max 240 chars):', '');
         if (!text || !text.trim()) return;
+        const cleanText = text.trim().slice(0, 240);
 
         const myDid = (window.SovraCryptoVault ? window.SovraCryptoVault.getDid() : null) || (myProfile ? myProfile.did : 'self');
-        let hexCipher = '';
-        for (let i = 0; i < text.length; i++) {
-          const h = text.charCodeAt(i).toString(16);
-          hexCipher += (h.length === 1 ? '0' + h : h);
-        }
+        const myName = (myProfile && (myProfile.displayName || myProfile.name || myProfile.handle)) || 'Sovra Peer';
 
         const newPacket = {
-          packetId: 'dtn_pkt_' + Date.now() + '_' + (window.sovraCSPRNG ? window.sovraCSPRNG(6) : Date.now().toString(36)),
+          packetId: 'ble_' + Date.now() + '_' + (window.sovraCSPRNG ? window.sovraCSPRNG(6) : Date.now().toString(36)),
           senderDid: myDid,
+          senderName: myName,
           recipientDid: recipient,
-          ciphertextHex: hexCipher,
-          ttlHops: 5,
+          text: cleanText,
+          ttlHops: 3,
           createdAt: Date.now(),
           status: 'QUEUED_DTN'
         };
 
-        // Always store in local outbox so queueing NEVER fails even with zero internet!
+        self.seenPacketIds.add(newPacket.packetId);
         self.outboxPackets.push(newPacket);
+        let sentLive = false;
+
+        // If on real Android native BLE, transmit immediately over radio!
+        if (self.hasAndroidNativeBle()) {
+          const targetPeer = self.peers.find(function(p) { return p.did === recipient && p.address; });
+          const sentCount = self.flushQueuedPacketsOverBle(targetPeer ? targetPeer.address : '');
+          sentLive = sentCount > 0;
+        }
+
         try {
           localStorage.setItem('sovra_ble_outbox_v1', JSON.stringify(self.outboxPackets));
         } catch (_) {}
 
-        try {
-          const resp = await fetch('/api/mesh/ble/relay-packet', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(newPacket)
-          });
-          const data = await resp.json();
-          if (data && data.ok) {
-            await self.refreshScan();
-          }
-        } catch (netErr) {
-          console.warn('[BLE-Mesh] Network fetch offline, packet saved safely in DTN local outbox:', netErr);
-        }
-
         self.renderRadarHud();
         if (typeof showAccountToast === 'function') {
-          showAccountToast('✉️ Message saved to offline outbox. Will deliver automatically when peers are nearby.', 'success');
+          showAccountToast(
+            sentLive
+              ? '📡 Sent over Bluetooth LE radio!'
+              : '⏳ Queued in offline outbox — will transmit when a real BLE peer is in range.',
+            sentLive ? 'success' : 'info'
+          );
         }
       },
 
       syncPeer: async function(peerDid) {
         const self = this;
-        let syncedCount = 0;
-        try {
-          const resp = await fetch('/api/mesh/ble/sync', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              peerDid: peerDid,
-              clientPacketIds: self.outboxPackets.map(function(p) { return p.packetId; })
-            })
-          });
-          const data = await resp.json();
-          if (data && data.ok) {
-            syncedCount = data.deliveredToPeerCount || 0;
-            await self.refreshScan();
+        const peer = self.peers.find(function(p) { return p.did === peerDid; });
+        if (!self.hasAndroidNativeBle()) {
+          if (typeof showAccountToast === 'function') {
+            showAccountToast('Direct BLE queue flush requires the Sovra Android App.', 'info');
           }
-        } catch (e) {
-          console.warn('[BLE-Mesh] Peer sync fetch offline, executing local peer packet exchange:', e);
-          // Mark packets for this peer as DELIVERED locally
-          self.outboxPackets.forEach(function(p) {
-            if (p.recipientDid === peerDid || p.recipientDid === 'channel:local_mesh') {
-              p.status = 'DELIVERED';
-              syncedCount++;
-            }
-          });
-          try {
-            localStorage.setItem('sovra_ble_outbox_v1', JSON.stringify(self.outboxPackets));
-          } catch (_) {}
-          self.renderRadarHud();
+          return;
         }
+        const sentCount = self.flushQueuedPacketsOverBle(peer && peer.address ? peer.address : '');
         if (typeof showAccountToast === 'function') {
-          showAccountToast('⚡ Bilateral Epidemic Sync complete with peer (' + syncedCount + ' packets exchanged)', 'success');
+          showAccountToast(
+            sentCount > 0 ? ('⚡ Transmitted ' + sentCount + ' queued packet(s) via BLE.') : 'No queued packets waiting to send.',
+            sentCount > 0 ? 'success' : 'info'
+          );
         }
       },
 
       syncAllNearbyPeers: async function() {
         const self = this;
-        if (self.peers.length === 0) {
-          await self.refreshScan();
-        }
-        const target = self.peers[0];
-        if (!target) {
+        if (!self.hasAndroidNativeBle()) {
           if (typeof showAccountToast === 'function') {
-            showAccountToast('⚠️ No Bluetooth mesh peers currently in radio range.');
+            showAccountToast('BLE queue flush requires the Sovra Android App.', 'info');
           }
           return;
         }
-        await self.syncPeer(target.did);
+        if (self.peers.length === 0) {
+          if (typeof showAccountToast === 'function') {
+            showAccountToast('No real Bluetooth peers in range yet. Tap Scan BLE first.', 'info');
+          }
+          return;
+        }
+        const sentCount = self.flushQueuedPacketsOverBle('');
+        if (typeof showAccountToast === 'function') {
+          showAccountToast(
+            sentCount > 0 ? ('⚡ Broadcast ' + sentCount + ' queued packet(s) over BLE.') : 'No queued packets waiting to send.',
+            sentCount > 0 ? 'success' : 'info'
+          );
+        }
       },
 
       inspectPeer: function(peerDid) {
@@ -31376,48 +31862,49 @@ export function renderClientScripts(ctx: AppScriptContext): string {
         if (!card) return;
 
         const dist = p.distanceMeters || self.estimateDistanceMeters(p.rssi, p.txPower);
-        const signedBadge = p.isSigned
-          ? '<span style="color: #34d399; font-weight: 700;">✓ Cryptographically Authenticated</span>'
-          : '<span style="color: #94a3b8;">Unsigned Frame</span>';
+        const safeName = escapeHtmlClient(p.name || 'BLE Peer');
+        const safeHandle = escapeHtmlClient(p.handle || '@ble');
+        const safeDid = escapeHtmlClient(p.did || '');
 
         card.innerHTML = '<div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 6px;">' +
           '<div>' +
-            '<div style="font-weight: 800; color: #38bdf8; font-size: 0.85rem;">' + (p.name || 'Peer') + ' <span style="color: #94a3b8; font-size: 0.75rem;">(' + (p.handle || '') + ')</span></div>' +
-            '<div style="font-size: 0.68rem; color: #64748b; font-family: monospace;">' + p.did + '</div>' +
+            '<div style="font-weight: 800; color: #38bdf8; font-size: 0.85rem;">' + safeName + ' <span style="color: #94a3b8; font-size: 0.75rem;">(' + safeHandle + ')</span></div>' +
+            '<div style="font-size: 0.68rem; color: #64748b; font-family: monospace;">' + safeDid + '</div>' +
           '</div>' +
           '<button type="button" onclick="document.getElementById(&quot;blePeerInspectorCard&quot;).style.display=&quot;none&quot;" style="background: none; border: none; color: #94a3b8; font-size: 1rem; cursor: pointer;">✕</button>' +
         '</div>' +
         '<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; font-size: 0.7rem; margin-bottom: 8px;">' +
-          '<div><b>RSSI:</b> <span style="color: #34d399;">' + p.rssi + ' dBm</span></div>' +
-          '<div><b>Estimated Distance:</b> <span style="color: #fbbf24;">~' + dist + 'm</span></div>' +
-          '<div><b>Hops:</b> ' + (p.hops || 1) + '</div>' +
-          '<div><b>Status:</b> ' + signedBadge + '</div>' +
+          '<div><b>RSSI:</b> <span style="color: #34d399;">' + Number(p.rssi || -65) + ' dBm</span></div>' +
+          '<div><b>Est. Range:</b> <span style="color: #fbbf24;">~' + Number(dist) + 'm</span></div>' +
+          '<div><b>Hops:</b> ' + Number(p.hops || 1) + '</div>' +
+          '<div><b>Transport:</b> <span style="color: #38bdf8;">' + escapeHtmlClient(p.transport || 'BLE') + '</span></div>' +
         '</div>' +
         '<div style="display: flex; gap: 6px; flex-wrap: wrap;">' +
-          '<button type="button" onclick="openDirectChatWithUser(&quot;' + p.did + '&quot;, &quot;' + (p.name || '').replace(/"/g, '&quot;') + '&quot;, &quot;' + (p.handle || '').replace(/"/g, '&quot;') + '&quot;)" style="background: rgba(56, 189, 248, 0.2); border: 1px solid #38bdf8; color: #38bdf8; border-radius: 6px; padding: 4px 8px; font-size: 0.7rem; font-weight: 700; cursor: pointer;">💬 Direct Chat</button>' +
-          '<button type="button" onclick="openCreatorSovTipModal(&quot;profile&quot;, &quot;' + p.did + '&quot;, { creatorName: &quot;' + (p.name || '').replace(/"/g, '&quot;') + '&quot;, creatorHandle: &quot;' + (p.handle || '').replace(/"/g, '&quot;') + '&quot; })" style="background: rgba(251, 191, 36, 0.2); border: 1px solid #fbbf24; color: #fbbf24; border-radius: 6px; padding: 4px 8px; font-size: 0.7rem; font-weight: 700; cursor: pointer;">⚡ Tip SOV</button>' +
-          '<button type="button" onclick="window.SovraBleMeshRadar.syncPeer(&quot;' + p.did + '&quot;)" style="background: rgba(168, 85, 247, 0.2); border: 1px solid #a855f7; color: #d8b4fe; border-radius: 6px; padding: 4px 8px; font-size: 0.7rem; font-weight: 700; cursor: pointer;">🔄 Sync Peer</button>' +
+          '<button type="button" data-did="' + safeDid + '" onclick="window.SovraBleMeshRadar.promptSendOfflinePacket(this.dataset.did)" style="background: rgba(168, 85, 247, 0.2); border: 1px solid #a855f7; color: #d8b4fe; border-radius: 6px; padding: 4px 10px; font-size: 0.7rem; font-weight: 700; cursor: pointer;">✉️ Send BLE Text</button>' +
+          '<button type="button" data-did="' + safeDid + '" onclick="window.SovraBleMeshRadar.syncPeer(this.dataset.did)" style="background: rgba(56, 189, 248, 0.2); border: 1px solid #38bdf8; color: #38bdf8; border-radius: 6px; padding: 4px 10px; font-size: 0.7rem; font-weight: 700; cursor: pointer;">🔄 Flush Queue</button>' +
         '</div>';
         card.style.display = 'block';
       },
 
       renderRadarHud: function() {
         const self = this;
-        const caps = typeof self.detectCapabilities === 'function' ? self.detectCapabilities() : { isFallbackRequired: false };
+        const caps = self.detectCapabilities();
         const statusEl = document.getElementById('bleRadarStatusText');
         if (statusEl) {
           const count = self.peers.length;
-          if (caps.isFallbackRequired) {
-            statusEl.innerHTML = '● <b>' + count + ' Verified Mesh Peer' + (count === 1 ? '' : 's') + '</b> (Local Wi-Fi Subnet &amp; WebRTC Mesh) &bull; Zero Cloud Required';
+          if (caps.hasAndroidNativeBle) {
+            statusEl.innerHTML = '● <b>' + count + ' real Bluetooth peer' + (count === 1 ? '' : 's') + '</b> detected nearby &bull; Zero Internet Required';
+          } else if (caps.isFallbackRequired) {
+            statusEl.innerHTML = '● <b>' + count + ' peer' + (count === 1 ? '' : 's') + '</b> &bull; Install Sovra Android App for real BLE mesh';
           } else {
-            statusEl.innerHTML = '● <b>' + count + ' Verified Bluetooth Mesh Peer' + (count === 1 ? '' : 's') + '</b> in physical radio range &bull; Zero Internet Required';
+            statusEl.innerHTML = '● <b>' + count + ' paired BLE device' + (count === 1 ? '' : 's') + '</b> &bull; Browser Web Bluetooth';
           }
         }
 
         const outboxBadge = document.getElementById('bleMeshOutboxBadge');
         if (outboxBadge) {
-          const qCount = self.outboxPackets.length;
-          outboxBadge.innerText = 'Offline Outbox: ' + qCount + ' packet' + (qCount === 1 ? '' : 's');
+          const qCount = self.outboxPackets.filter(function(p) { return p.status === 'QUEUED_DTN'; }).length;
+          outboxBadge.innerText = 'Offline Outbox: ' + qCount + ' queued';
         }
 
         const blipsContainer = document.getElementById('bleRadarBlipsContainer');
@@ -31434,9 +31921,11 @@ export function renderClientScripts(ctx: AppScriptContext): string {
             const x = center + rPx * Math.cos(angle);
             const y = center + rPx * Math.sin(angle);
             const isSel = p.did === self.selectedPeerDid;
+            const safeDid = escapeHtmlClient(p.did || '');
+            const safeName = escapeHtmlClient(p.name || 'Peer');
 
-            blipHtml += '<div onclick="window.SovraBleMeshRadar.inspectPeer(&quot;' + p.did + '&quot;)" style="position: absolute; left: ' + (x - 8) + 'px; top: ' + (y - 8) + 'px; width: 16px; height: 16px; border-radius: 50%; background: ' + (isSel ? '#fbbf24' : '#10b981') + '; border: 2px solid #fff; box-shadow: 0 0 10px ' + (isSel ? '#fbbf24' : '#10b981') + '; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 0.55rem; color: #020617; font-weight: 900;" title="' + (p.name || 'Peer') + ' (~' + dist + 'm)">' +
-              (p.name ? p.name.charAt(0).toUpperCase() : 'P') +
+            blipHtml += '<div data-did="' + safeDid + '" onclick="window.SovraBleMeshRadar.inspectPeer(this.dataset.did)" style="position: absolute; left: ' + (x - 8) + 'px; top: ' + (y - 8) + 'px; width: 16px; height: 16px; border-radius: 50%; background: ' + (isSel ? '#fbbf24' : '#10b981') + '; border: 2px solid #fff; box-shadow: 0 0 10px ' + (isSel ? '#fbbf24' : '#10b981') + '; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 0.55rem; color: #020617; font-weight: 900;" title="' + safeName + ' (~' + Number(dist) + 'm)">' +
+              escapeHtmlClient(p.name ? p.name.charAt(0).toUpperCase() : 'P') +
             '</div>';
           });
 
@@ -31446,22 +31935,28 @@ export function renderClientScripts(ctx: AppScriptContext): string {
         const listContainer = document.getElementById('bleDiscoveredPeersList');
         if (listContainer) {
           if (self.peers.length === 0) {
-            listContainer.innerHTML = '<div style="color: #64748b; font-size: 0.75rem; text-align: center; padding: 1rem;">No nearby peers detected. Tap "Scan BLE" to ping local 2.4GHz spectrum.</div>';
+            listContainer.innerHTML = '<div style="color: #64748b; font-size: 0.75rem; text-align: center; padding: 1rem;">' +
+              (caps.hasAndroidNativeBle ? 'No nearby Bluetooth peers detected yet. Tap "Scan BLE" with Bluetooth ON on both phones.' : 'No Bluetooth hardware access in this browser. Open Sovra Android App to scan nearby peers.') +
+            '</div>';
           } else {
             let listHtml = '';
             self.peers.forEach(function(p) {
-              const dist = p.distanceMeters || self.estimateDistanceMeters(p.rssi, p.txPower);
-              const avatar = (p.name ? p.name.charAt(0).toUpperCase() : 'P');
-              listHtml += '<div onclick="window.SovraBleMeshRadar.inspectPeer(&quot;' + p.did + '&quot;)" style="display: flex; align-items: center; justify-content: space-between; background: rgba(255,255,255,0.03); border: 1px solid rgba(56, 189, 248, 0.2); border-radius: 10px; padding: 6px 10px; cursor: pointer;">' +
-                '<div style="display: flex; align-items: center; gap: 8px;">' +
-                  '<div style="width: 26px; height: 26px; border-radius: 50%; background: #0284c7; display: flex; align-items: center; justify-content: center; font-size: 0.75rem; font-weight: 800; color: #fff;">' + avatar + '</div>' +
-                  '<div>' +
-                    '<div style="font-size: 0.75rem; font-weight: 700; color: #f8fafc;">' + (p.name || 'Peer') + '</div>' +
-                    '<div style="font-size: 0.65rem; color: #94a3b8;">' + (p.handle || '@peer') + ' &bull; ' + p.rssi + ' dBm (~' + dist + 'm)</div>' +
+              const rssiVal = (typeof p.rssi === 'number') ? p.rssi : ((typeof p.rssiDbm === 'number') ? p.rssiDbm : -65);
+              const dist = p.distanceMeters || self.estimateDistanceMeters(rssiVal, p.txPower);
+              const safeDid = escapeHtmlClient(p.did || '');
+              const safeName = escapeHtmlClient(p.name || 'Peer');
+              const safeHandle = escapeHtmlClient(p.handle || '@ble');
+              const avatar = escapeHtmlClient(p.name ? p.name.charAt(0).toUpperCase() : 'P');
+              listHtml += '<div data-did="' + safeDid + '" onclick="window.SovraBleMeshRadar.inspectPeer(this.dataset.did)" style="display: flex; align-items: center; justify-content: space-between; background: rgba(255,255,255,0.03); border: 1px solid rgba(56, 189, 248, 0.2); border-radius: 10px; padding: 8px 10px; cursor: pointer;">' +
+                '<div style="display: flex; align-items: center; gap: 8px; min-width: 0;">' +
+                  '<div style="width: 28px; height: 28px; flex-shrink: 0; border-radius: 50%; background: #0284c7; display: flex; align-items: center; justify-content: center; font-size: 0.75rem; font-weight: 800; color: #fff;">' + avatar + '</div>' +
+                  '<div style="min-width: 0;">' +
+                    '<div style="font-size: 0.78rem; font-weight: 700; color: #f8fafc;">' + safeName + '</div>' +
+                    '<div style="font-size: 0.68rem; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">' + safeHandle + ' &bull; ' + Number(rssiVal) + ' dBm (~' + Number(dist) + 'm)</div>' +
                   '</div>' +
                 '</div>' +
-                '<div style="display: flex; align-items: center; gap: 4px;">' +
-                  '<span style="font-size: 0.65rem; background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4); padding: 1px 6px; border-radius: 6px; font-weight: 700;">' + (p.hops || 1) + ' Hop</span>' +
+                '<div style="display: flex; align-items: center; gap: 4px; flex-shrink: 0;">' +
+                  '<span style="font-size: 0.66rem; background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4); padding: 2px 7px; border-radius: 6px; font-weight: 700; white-space: nowrap;">' + Number(p.hops || 1) + ' Hop</span>' +
                 '</div>' +
               '</div>';
             });
@@ -41019,6 +41514,14 @@ _scheduleTargetContext: 'workspace',
         (window.NativeModules && window.NativeModules.SovraBleBridge)
       );
 
+      // 0. If running in Sovra Android App with real native BLE radio
+      if (window.SovraBleNative && typeof window.SovraBleNative.startScanning === 'function') {
+        if (window.SovraBleMeshRadar && typeof window.SovraBleMeshRadar.scanBleDevices === 'function') {
+          window.SovraBleMeshRadar.scanBleDevices();
+        }
+        return;
+      }
+
       // 1. If running in iOS Native Container with CoreBluetooth Bridge
       if (hasNativeIosBridge) {
         try {
@@ -42508,7 +43011,7 @@ _scheduleTargetContext: 'workspace',
       const timerSec = contact ? (contact.disappearingDurationSec || 0) : 0;
       const now = Date.now();
       const isBc = Boolean(bcPeer || bitchatModeActive);
-      const myDid = (window.SovraCryptoVault ? window.SovraCryptoVault.getDid() : null) || (myProfile ? myProfile.did : 'self');
+      const myDid = (myProfile && myProfile.did) || (window.SovraCryptoVault ? window.SovraCryptoVault.getDid() : null) || 'self';
       const myName = myProfile ? myProfile.name : 'You';
 
       const isOfflineNow = !navigator.onLine;
@@ -42518,13 +43021,15 @@ _scheduleTargetContext: 'workspace',
       let isE2eeActive = false;
       let e2eeCiphertext = '';
       let e2eeIv = '';
+      let e2eeTag = '';
       if (text && window.SovraE2EE && activeContactDid && !activeContactDid.startsWith('channel:')) {
         try {
           const encResult = await window.SovraE2EE.encrypt(text, activeContactDid, myDid);
-          if (encResult && encResult.isE2EE) {
+          if (encResult && encResult.isE2EE && encResult.ciphertextHex && encResult.ivHex && encResult.tagHex) {
             isE2eeActive = true;
             e2eeCiphertext = encResult.ciphertextHex;
             e2eeIv = encResult.ivHex;
+            e2eeTag = encResult.tagHex;
           }
         } catch(e) {}
       }
@@ -42556,6 +43061,7 @@ _scheduleTargetContext: 'workspace',
         isE2EE: isE2eeActive,
         ciphertextHex: e2eeCiphertext,
         ivHex: e2eeIv,
+        tagHex: e2eeTag,
         signatureHex: clientSigHex,
         disappearingDurationSec: timerSec,
         expiresAt: timerSec > 0 ? now + timerSec * 1000 : undefined,
@@ -42610,13 +43116,37 @@ _scheduleTargetContext: 'workspace',
       }
 
       try {
+        const sendHeaders = { 'Content-Type': 'application/json' };
+        const sendTok = (typeof window.getEffectiveSessionToken === 'function')
+          ? window.getEffectiveSessionToken()
+          : (localStorage.getItem('sovra_session_token') || (myProfile && myProfile.sessionToken) || '');
+        if (sendTok) sendHeaders['Authorization'] = 'Bearer ' + sendTok;
         const res = await fetch('/api/chat/send', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: sendHeaders,
           body: JSON.stringify(wireMsg)
         });
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        const data = await res.json();
+        let data = null;
+        try { data = await res.json(); } catch (_) {}
+        if (!res.ok) {
+          const errMsg = (data && data.error) ? data.error : ('HTTP ' + res.status);
+          if (res.status >= 400 && res.status < 500) {
+            const idxErr = chatMessages.findIndex(function(m) { return m.id === newMsg.id; });
+            if (idxErr !== -1) {
+              chatMessages[idxErr].status = 'failed';
+              renderChatBubbles();
+            }
+            if (contact) {
+              contact.lastMessageStatus = 'failed';
+              renderChatContactsList();
+            }
+            if (typeof showAccountToast === 'function') {
+              showAccountToast('⚠️ Message not sent: ' + errMsg, 'error');
+            }
+            return;
+          }
+          throw new Error(errMsg);
+        }
         if (data && data.ok && data.message) {
           const idx = chatMessages.findIndex(function(m) { return m.id === newMsg.id; });
           if (idx !== -1) {
@@ -44343,6 +44873,11 @@ _scheduleTargetContext: 'workspace',
     }
     window.syncActiveCallSession = syncActiveCallSession;
 
+    const _CALL_SVG_MIC = '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>';
+    const _CALL_SVG_MIC_OFF = '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="1" y1="1" x2="23" y2="23"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6"/><path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>';
+    const _CALL_SVG_CAM = '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>';
+    const _CALL_SVG_CAM_OFF = '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 16v1a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2m5.66 0H14a2 2 0 0 1 2 2v3.34l1 1L23 7v10"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+
     function toggleCallMute() {
       _callIsMuted = !_callIsMuted;
       const btn = document.getElementById('callMuteBtn');
@@ -44352,10 +44887,11 @@ _scheduleTargetContext: 'workspace',
         });
       }
       if (btn) {
-        btn.innerText = _callIsMuted ? '🔇' : '🎙️';
-        btn.style.background = _callIsMuted ? '#ef4444' : '#202c33';
+        btn.innerHTML = _callIsMuted ? _CALL_SVG_MIC_OFF : _CALL_SVG_MIC;
+        btn.classList.toggle('is-muted', _callIsMuted);
+        btn.style.background = '';
       }
-      showAccountToast(_callIsMuted ? 'Microphone Muted' : 'Microphone Unmuted', 'info');
+      showAccountToast(_callIsMuted ? 'Mic muted' : 'Mic on', 'info');
     }
 
     function toggleVideoCallFullscreen() {
@@ -44477,6 +45013,49 @@ _scheduleTargetContext: 'workspace',
       return stream;
     }
 
+    function findVideoTransceiver(pc) {
+      if (!pc || typeof pc.getTransceivers !== 'function') return null;
+      const trans = pc.getTransceivers();
+      return trans.find(function(t) {
+        return (t.sender && t.sender.track && t.sender.track.kind === 'video') ||
+               (t.receiver && t.receiver.track && t.receiver.track.kind === 'video');
+      }) || null;
+    }
+
+    function findVideoSender(pc) {
+      if (!pc) return null;
+      const t = findVideoTransceiver(pc);
+      if (t && t.sender) return t.sender;
+      const senders = pc.getSenders ? pc.getSenders() : [];
+      return senders.find(function(s) { return s.track && s.track.kind === 'video'; }) || null;
+    }
+
+    async function ensureLocalVideoTrackOnPc(pc, stream) {
+      if (!pc || !stream) return false;
+      const vTrack = stream.getVideoTracks().find(function(t) { return t.readyState === 'live'; });
+      if (!vTrack) return false;
+      vTrack.enabled = true;
+      const t = findVideoTransceiver(pc);
+      if (t) {
+        if (t.direction === 'recvonly' || t.direction === 'inactive') {
+          try { t.direction = 'sendrecv'; } catch (_) {}
+        }
+        if (t.sender && typeof t.sender.replaceTrack === 'function') {
+          if (t.sender.track !== vTrack) {
+            await t.sender.replaceTrack(vTrack);
+          }
+          return true;
+        }
+      }
+      try {
+        pc.addTrack(vTrack, stream);
+        return true;
+      } catch (e) {
+        console.warn('[WebRTC] ensureLocalVideoTrackOnPc addTrack warning:', e);
+        return false;
+      }
+    }
+
     async function requestCallMediaPermissionsAgain() {
       try {
         const needVideo = (_currentCallType === 'video');
@@ -44509,13 +45088,7 @@ _scheduleTargetContext: 'workspace',
         if (needVideo) {
           const newVideoTrack = stream.getVideoTracks()[0];
           if (newVideoTrack && _peerConnection) {
-            const senders = _peerConnection.getSenders();
-            const videoSender = senders.find(function(s) { return s.track && s.track.kind === 'video'; });
-            if (videoSender) {
-              videoSender.replaceTrack(newVideoTrack);
-            } else {
-              _peerConnection.addTrack(newVideoTrack, stream);
-            }
+            await ensureLocalVideoTrackOnPc(_peerConnection, stream);
           }
           const localVideo = document.getElementById('localVideoFeed');
           if (localVideo) {
@@ -44537,7 +45110,7 @@ _scheduleTargetContext: 'workspace',
     function switchCallToTlsRelay() {
       try {
         localStorage.setItem('sovra_privacy_shield', 'true');
-        showAccountToast('🛡️ Dubai / UAE Bypass Activated (Port 443 TLS Relay)', 'info');
+        showAccountToast('Secure relay enabled', 'info');
         if (_peerConnection && typeof _peerConnection.restartIce === 'function') {
           _peerConnection.restartIce();
         } else if (typeof forceConnectCallTest === 'function') {
@@ -44591,15 +45164,20 @@ _scheduleTargetContext: 'workspace',
                       { urls: 'stun:stun1.l.google.com:19302' }
                     ]
                   : []));
+        let useRelayOnly = false;
         if (isShieldActive) {
-          configuredIceServers = configuredIceServers.filter(function(s) {
+          const relayOnly = configuredIceServers.filter(function(s) {
             var urls = Array.isArray(s.urls) ? s.urls : [s.urls];
             return urls.some(function(u) { return typeof u === 'string' && (u.startsWith('turn:') || u.startsWith('turns:')); });
           });
+          if (relayOnly.length > 0) {
+            configuredIceServers = relayOnly;
+            useRelayOnly = true;
+          }
         }
         pc = new RTCPeerConnection({
           iceServers: configuredIceServers,
-          iceTransportPolicy: isShieldActive ? 'relay' : 'all'
+          iceTransportPolicy: useRelayOnly ? 'relay' : 'all'
         });
       } catch (err) {
         console.error('[WebRTC] RTCPeerConnection creation failed:', err);
@@ -44696,15 +45274,17 @@ _scheduleTargetContext: 'workspace',
       remoteVideo.setAttribute('autoplay', '');
 
       let videoStream = null;
-      if (streamOrTrack instanceof MediaStream) {
-        if (streamOrTrack.getVideoTracks().length > 0) {
-          videoStream = streamOrTrack;
-          window._remoteVideoStream = streamOrTrack;
+        // Always bind a dedicated video-only stream to remoteVideoFeed so Chromium/WebView never stalls on audio sync
+        if (streamOrTrack instanceof MediaStream) {
+          const vts = streamOrTrack.getVideoTracks();
+          if (vts.length > 0) {
+            videoStream = new MediaStream([vts[0]]);
+            window._remoteVideoStream = videoStream;
+          }
+        } else if (streamOrTrack && streamOrTrack.kind === 'video') {
+          videoStream = new MediaStream([streamOrTrack]);
+          window._remoteVideoStream = videoStream;
         }
-      } else if (streamOrTrack && streamOrTrack.kind === 'video') {
-        videoStream = new MediaStream([streamOrTrack]);
-        window._remoteVideoStream = videoStream;
-      }
 
       if (!videoStream && window._remoteVideoStream) {
         videoStream = window._remoteVideoStream;
@@ -45025,6 +45605,27 @@ _scheduleTargetContext: 'workspace',
             _iceConnectedTicks = (_iceConnectedTicks || 0) + 1;
           }
         }
+
+        // Video self-heal: ensure live incoming video track is bound and fallback hides once real frames arrive
+        if (_currentCallType === 'video') {
+          const rv = document.getElementById('remoteVideoFeed');
+          const fb = document.getElementById('remoteVideoFallback');
+          if (rv && rv.videoWidth > 0 && fb && fb.style.display !== 'none') {
+            fb.style.display = 'none';
+          }
+          if (typeof _peerConnection.getReceivers === 'function') {
+            const vRecv = _peerConnection.getReceivers().find(function(r) {
+              return r.track && r.track.kind === 'video' && r.track.readyState === 'live';
+            });
+            if (vRecv && vRecv.track) {
+              const curStream = rv ? rv.srcObject : null;
+              const hasCurTrack = curStream && typeof curStream.getVideoTracks === 'function' && curStream.getVideoTracks().some(function(t) { return t.id === vRecv.track.id; });
+              if (!hasCurTrack || (rv && rv.paused)) {
+                bindRemoteVideoFeed(vRecv.track);
+              }
+            }
+          }
+        }
       } catch (err) {
         console.warn('[WebRTC] getStats polling error:', err);
       }
@@ -45092,8 +45693,8 @@ _scheduleTargetContext: 'workspace',
         const mins = Math.floor(_callConnectedSeconds / 60);
         const secs = _callConnectedSeconds % 60;
         const timeStr = mins + ':' + (secs < 10 ? '0' : '') + secs;
-        statusEl.innerText = 'Connected (' + timeStr + ') • 🔒 Sovra E2EE Direct';
-        statusEl.style.color = '#38bdf8';
+        statusEl.innerText = timeStr + ' • Encrypted';
+        statusEl.style.color = 'rgba(226, 232, 240, 0.85)';
       }
 
       const remoteAudio = document.getElementById('remoteAudioPlayer');
@@ -45120,11 +45721,7 @@ _scheduleTargetContext: 'workspace',
           localVideo.srcObject = window._localMediaStream;
           localVideo.muted = true;
           if (_peerConnection) {
-            const senders = _peerConnection.getSenders();
-            const videoSender = senders.find(function(s) { return (s.track && s.track.kind === 'video') || (s.kind === 'video'); });
-            if (videoSender && typeof videoSender.replaceTrack === 'function' && videoSender.track !== liveVideo) {
-              videoSender.replaceTrack(liveVideo).catch(function(e) { console.warn('[WebRTC] Sender replaceTrack error:', e); });
-            }
+            ensureLocalVideoTrackOnPc(_peerConnection, window._localMediaStream).catch(function() {});
           }
           try {
             await localVideo.play();
@@ -45163,11 +45760,7 @@ _scheduleTargetContext: 'workspace',
             localVideo.srcObject = window._localMediaStream;
             localVideo.muted = true;
             if (_peerConnection) {
-              const senders = _peerConnection.getSenders();
-              const videoSender = senders.find(function(s) { return (s.track && s.track.kind === 'video') || (s.kind === 'video'); });
-              if (videoSender && typeof videoSender.replaceTrack === 'function') {
-                videoSender.replaceTrack(vTrack).catch(function(e) { console.warn('[WebRTC] Sender replaceTrack error:', e); });
-              }
+              ensureLocalVideoTrackOnPc(_peerConnection, window._localMediaStream).catch(function() {});
             }
             await localVideo.play();
           }
@@ -45219,16 +45812,17 @@ _scheduleTargetContext: 'workspace',
         if (videoStage) videoStage.style.display = 'block';
         if (pillWrap) pillWrap.style.display = 'none';
         if (videoBtn) {
-          videoBtn.style.background = '#38bdf8';
-          videoBtn.style.color = '#fff';
+          videoBtn.classList.add('is-active');
+          videoBtn.classList.remove('is-off');
+          videoBtn.style.background = '';
+          videoBtn.style.color = '';
           videoBtn.title = 'Camera On (Tap to Mute)';
-          videoBtn.innerText = '📹';
+          videoBtn.innerHTML = _CALL_SVG_CAM;
         }
         if (modeBtn) {
-          modeBtn.style.background = '#0284c7';
-          modeBtn.style.color = '#fff';
+          modeBtn.style.background = '';
+          modeBtn.style.color = '';
           modeBtn.title = 'Switch to Voice Call';
-          modeBtn.innerText = '📱';
         }
         if (window._localMediaStream) {
           setupLocalCameraStream();
@@ -45236,20 +45830,21 @@ _scheduleTargetContext: 'workspace',
         setupRemotePeerVideoStream(peerName);
       } else {
         if (card) card.classList.remove('is-video-call');
-        if (audioStage) audioStage.style.display = 'block';
+        if (audioStage) audioStage.style.display = 'flex';
         if (videoStage) videoStage.style.display = 'none';
         if (pillWrap) pillWrap.style.display = 'flex';
         if (videoBtn) {
-          videoBtn.style.background = '#202c33';
+          videoBtn.classList.remove('is-active');
+          videoBtn.classList.remove('is-off');
+          videoBtn.style.background = '';
           videoBtn.style.color = '';
           videoBtn.title = 'Switch to Video Call';
-          videoBtn.innerText = '📹';
+          videoBtn.innerHTML = _CALL_SVG_CAM;
         }
         if (modeBtn) {
-          modeBtn.style.background = '#202c33';
+          modeBtn.style.background = '';
           modeBtn.style.color = '';
           modeBtn.title = 'Switch to Video Call';
-          modeBtn.innerText = '🔄';
         }
       }
     }
@@ -45310,16 +45905,13 @@ _scheduleTargetContext: 'workspace',
         }
 
         if (_peerConnection && videoTrack) {
-          const senders = _peerConnection.getSenders();
-          let videoSender = senders.find(function(s) { return s.track && s.track.kind === 'video'; });
-          if (!videoSender) {
-            videoSender = senders.find(function(s) {
-              return (s.kind === 'video') || (s.track === null && !senders.some(function(s2) { return s2.track && s2.track.kind === 'audio' && s2 === s; }));
-            });
-          }
-          if (videoSender && typeof videoSender.replaceTrack === 'function') {
+          const vTrans = findVideoTransceiver(_peerConnection);
+          if (vTrans && vTrans.sender && typeof vTrans.sender.replaceTrack === 'function') {
             try {
-              await videoSender.replaceTrack(videoTrack);
+              if (vTrans.direction === 'recvonly' || vTrans.direction === 'inactive') {
+                try { vTrans.direction = 'sendrecv'; } catch (_) {}
+              }
+              await vTrans.sender.replaceTrack(videoTrack);
               console.log('[WebRTC] Replaced video sender track with live webcam');
             } catch (repErr) {
               console.warn('[WebRTC] replaceTrack error:', repErr);
@@ -45369,9 +45961,7 @@ _scheduleTargetContext: 'workspace',
         }
 
         if (_peerConnection) {
-          const senders = _peerConnection.getSenders();
-          const videoSender = senders.find(function(s) { return s.track && s.track.kind === 'video'; }) ||
-                              senders.find(function(s) { return s.kind === 'video'; });
+          const videoSender = findVideoSender(_peerConnection);
           if (videoSender && typeof videoSender.replaceTrack === 'function') {
             try {
               await videoSender.replaceTrack(null);
@@ -45425,14 +46015,17 @@ _scheduleTargetContext: 'workspace',
       }
 
       if (btn) {
-        btn.style.background = _callVideoEnabled ? '#38bdf8' : '#202c33';
-        btn.style.color = _callVideoEnabled ? '#fff' : '';
+        btn.classList.toggle('is-active', _callVideoEnabled);
+        btn.classList.toggle('is-off', !_callVideoEnabled);
+        btn.style.background = '';
+        btn.style.color = '';
+        btn.innerHTML = _callVideoEnabled ? _CALL_SVG_CAM : _CALL_SVG_CAM_OFF;
         btn.title = _callVideoEnabled ? 'Camera On (Tap to Mute)' : 'Camera Muted (Tap to Unmute)';
       }
       if (offOverlay) {
         offOverlay.style.display = _callVideoEnabled ? 'none' : 'flex';
       }
-      showAccountToast(_callVideoEnabled ? 'Camera active' : 'Camera muted', 'info');
+      showAccountToast(_callVideoEnabled ? 'Camera on' : 'Camera off', 'info');
     }
 
     function handleRemoteCallModeSwitch(remoteMode) {
@@ -45503,11 +46096,7 @@ _scheduleTargetContext: 'workspace',
 
         // 1. Replace track on RTCPeerConnection sender seamlessly
         if (_peerConnection) {
-          const senders = _peerConnection.getSenders();
-          let videoSender = senders.find(function(s) { return s.track && s.track.kind === 'video'; });
-          if (!videoSender) {
-            videoSender = senders.find(function(s) { return s.kind === 'video'; });
-          }
+          const videoSender = findVideoSender(_peerConnection);
           if (videoSender && typeof videoSender.replaceTrack === 'function') {
             await videoSender.replaceTrack(newTrack);
             console.log('[WebRTC] RTCPeerConnection sender track replaced with', targetFacing, 'camera');
@@ -45779,23 +46368,30 @@ _scheduleTargetContext: 'workspace',
       if (card) card.classList.remove('is-video-call');
 
       const audioStage = document.getElementById('callAudioStage');
-      if (audioStage) audioStage.style.display = 'block';
+      if (audioStage) audioStage.style.display = 'flex';
       const videoStage = document.getElementById('callVideoStage');
       if (videoStage) videoStage.style.display = 'none';
 
+      const muteBtn = document.getElementById('callMuteBtn');
+      if (muteBtn) {
+        muteBtn.classList.remove('is-muted');
+        muteBtn.style.background = '';
+        muteBtn.innerHTML = _CALL_SVG_MIC;
+      }
       const videoBtn = document.getElementById('callVideoBtn');
       if (videoBtn) {
-        videoBtn.style.background = '#202c33';
+        videoBtn.classList.remove('is-active');
+        videoBtn.classList.remove('is-off');
+        videoBtn.style.background = '';
         videoBtn.style.color = '';
         videoBtn.title = 'Switch to Video Call';
-        videoBtn.innerText = '📹';
+        videoBtn.innerHTML = _CALL_SVG_CAM;
       }
       const modeBtn = document.getElementById('callModeSwitchBtn');
       if (modeBtn) {
-        modeBtn.style.background = '#202c33';
+        modeBtn.style.background = '';
         modeBtn.style.color = '';
         modeBtn.title = 'Switch to Video Call';
-        modeBtn.innerText = '🔄';
       }
       const pillWrap = document.getElementById('callSwitchToVideoPillWrap');
       if (pillWrap) pillWrap.style.display = 'flex';
@@ -45920,6 +46516,9 @@ _scheduleTargetContext: 'workspace',
         endE2eeCall('pc_init_failed');
         return;
       }
+      if (_currentCallType === 'video' && window._localMediaStream) {
+        await ensureLocalVideoTrackOnPc(pc, window._localMediaStream);
+      }
 
       setCallState(CallState.SIGNALING_OFFERING);
       if (statusEl) {
@@ -45988,7 +46587,7 @@ _scheduleTargetContext: 'workspace',
           const secs = _callConnectedSeconds % 60;
           const timeStr = mins + ':' + (secs < 10 ? '0' : '') + secs;
           if (statusEl && _callState === CallState.CALL_CONNECTED) {
-            statusEl.innerText = 'Connected (' + timeStr + ') • 🔒 Sovra E2EE Direct';
+            statusEl.innerText = timeStr + ' • Encrypted';
           }
           const videoTimer = document.getElementById('callVideoTimer');
           if (videoTimer) videoTimer.innerText = timeStr;
@@ -46268,9 +46867,6 @@ _scheduleTargetContext: 'workspace',
           if (window._activeCallId && document.getElementById('e2eeCallModal') && document.getElementById('e2eeCallModal').style.display === 'flex') {
             syncActiveCallSession();
           }
-          if (_realtimeEventSource && _realtimeEventSource.readyState === 1 && !window._activeCallId) {
-            return;
-          }
           if (data && data.ok && data.incomingCall) {
             const inc = data.incomingCall;
             if (window._activeCallId === inc.callId || _isCallAnswered || _isCallAccepting) return;
@@ -46459,6 +47055,9 @@ _scheduleTargetContext: 'workspace',
         _hasRemoteDescription = true;
         await flushQueuedIceCandidates();
 
+        if (_currentCallType === 'video' && window._localMediaStream) {
+          await ensureLocalVideoTrackOnPc(pc, window._localMediaStream);
+        }
         answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
         await waitForInitialIceGathering(pc, 450);
@@ -46503,7 +47102,7 @@ _scheduleTargetContext: 'workspace',
           const secs = _callConnectedSeconds % 60;
           const timeStr = mins + ':' + (secs < 10 ? '0' : '') + secs;
           if (statusEl && _callState === CallState.CALL_CONNECTED) {
-            statusEl.innerText = 'Connected (' + timeStr + ') • 🔒 Sovra E2EE Direct';
+            statusEl.innerText = timeStr + ' • Encrypted';
           }
           const videoTimer = document.getElementById('callVideoTimer');
           if (videoTimer) videoTimer.innerText = timeStr;
@@ -48571,7 +49170,9 @@ _scheduleTargetContext: 'workspace',
       // Stats
       const statsEl = document.getElementById('ytVideoStats');
       if (statsEl) {
-        statsEl.innerHTML = '<b>' + v.views.toLocaleString() + ' views</b> &bull; ' + v.publishedAt + ' &bull; <code style="color: #818cf8;">CID: ' + v.cid.substring(0, 16) + '...</code>';
+        const viewCountNum = Number(v.views) || 0;
+        const viewLabel = viewCountNum.toLocaleString() + (viewCountNum === 1 ? ' view' : ' views');
+        statsEl.innerHTML = '<b>' + viewLabel + '</b> &bull; ' + v.publishedAt + '<span class="yt-cid-chip"> &bull; <code style="color: #818cf8;">CID: ' + v.cid.substring(0, 16) + '...</code></span>';
       }
 
       // Likes & Dislikes
@@ -50867,20 +51468,20 @@ _scheduleTargetContext: 'workspace',
         for (const p of matched) {
           const friendBtnText = p.isFriend ? '❤️ Friends' : p.isPending ? '⏳ Requested' : '+ Add Friend';
           const friendBtnClass = p.isFriend ? 'action-pill-secondary' : p.isPending ? 'action-pill-secondary' : 'action-pill-primary';
-          html += '<div class="omni-result-item">' +
-            '<div style="display: flex; align-items: center; gap: 0.75rem;">' +
-              '<div style="width: 40px; height: 40px; border-radius: 50%; background: ' + p.bg + '; color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 1.05rem;">' + p.avatar + '</div>' +
-              '<div>' +
+          html += '<div class="omni-result-item" style="cursor: pointer;" data-did="' + escapeHtmlClient(p.did || p.pubkey || '') + '" data-handle="' + escapeHtmlClient(p.handle || '') + '" data-name="' + escapeHtmlClient(p.name || '') + '" onclick="if(typeof openPeerProfile===&quot;function&quot;){openPeerProfile(this.dataset.did||this.dataset.handle||this.dataset.name);}">' +
+            '<div style="display: flex; align-items: center; gap: 0.75rem; min-width: 0; flex: 1;">' +
+              '<div style="width: 40px; height: 40px; border-radius: 50%; background: ' + escapeHtmlClient(p.bg || '#4f46e5') + '; color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 1.05rem; overflow: hidden; flex-shrink: 0;">' + (p.avatarDataUrl ? '<img src="' + safeMediaUrlClient(p.avatarDataUrl, '') + '" style="width:100%;height:100%;object-fit:cover;" />' : escapeHtmlClient(p.avatar || 'P')) + '</div>' +
+              '<div style="min-width: 0;">' +
                 '<div style="font-weight: 700; color: #fff; font-size: 0.9rem; display: flex; align-items: center; gap: 4px;">' +
-                  '<span>' + p.name + '</span>' +
+                  '<span>' + escapeHtmlClient(p.name || 'Peer') + '</span>' +
                   '<span style="color: #38bdf8; font-size: 0.75rem;">✓</span>' +
                 '</div>' +
-                '<div style="font-size: 0.75rem; color: #94a3b8;">' + p.handle + ' &bull; ' + p.bio + '</div>' +
+                '<div style="font-size: 0.75rem; color: #94a3b8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">' + escapeHtmlClient(p.handle || '') + (p.bio ? (' &bull; ' + escapeHtmlClient(p.bio)) : '') + '</div>' +
               '</div>' +
             '</div>' +
-            '<div style="display: flex; gap: 0.4rem; align-items: center;">' +
-              '<button class="action-pill-btn ' + friendBtnClass + '" data-pubkey="' + p.pubkey + '" data-name="' + p.name.replace(/"/g, '&quot;') + '" onclick="toggleFriendAction(this.dataset.pubkey, this.dataset.name)">' + friendBtnText + '</button>' +
-              '<button class="chat-btn-round" style="width: 28px; height: 28px; font-size: 0.85rem;" title="Block / Mute" data-pubkey="' + p.pubkey + '" data-name="' + p.name.replace(/"/g, '&quot;') + '" onclick="toggleBlockUserDemo(this.dataset.pubkey, this.dataset.name)">🚫</button>' +
+            '<div style="display: flex; gap: 0.4rem; align-items: center; flex-shrink: 0;">' +
+              '<button class="action-pill-btn ' + friendBtnClass + '" data-pubkey="' + escapeHtmlClient(p.pubkey || p.did || '') + '" data-name="' + escapeHtmlClient(p.name || '') + '" onclick="event.stopPropagation(); toggleFriendAction(this.dataset.pubkey, this.dataset.name)">' + friendBtnText + '</button>' +
+              '<button class="chat-btn-round" style="width: 28px; height: 28px; font-size: 0.85rem;" title="Block / Mute" data-pubkey="' + escapeHtmlClient(p.pubkey || p.did || '') + '" data-name="' + escapeHtmlClient(p.name || '') + '" onclick="event.stopPropagation(); toggleBlockUserDemo(this.dataset.pubkey, this.dataset.name)">🚫</button>' +
             '</div>' +
           '</div>';
         }
@@ -51204,6 +51805,8 @@ _scheduleTargetContext: 'workspace',
         const pRole = (p.role || '').toLowerCase();
         return pName.includes(q) || pHandle.includes(q) || pRole.includes(q);
       });
+      const maxSug = (typeof window._friendsSuggestionsLimit === 'number') ? window._friendsSuggestionsLimit : 25;
+      const visibleSuggestions = q ? suggestionsList : suggestionsList.slice(0, maxSug);
 
       let html = '';
 
@@ -51251,7 +51854,7 @@ _scheduleTargetContext: 'workspace',
           '<div class="friends-section-title"><span>✨</span> <span>Discovered Peers on Mesh (' + suggestionsList.length + ')</span></div>';
         if (suggestionsList.length > 0) {
           html += '<div style="display: flex; flex-direction: column; gap: 0.75rem;">';
-          for (const p of suggestionsList) {
+          for (const p of visibleSuggestions) {
             const pName = String(p.displayName || p.name || 'Peer');
             const cleanName = pName.replace(/"/g, '&quot;');
             const avatarHtml = p.avatarDataUrl ?
@@ -51289,6 +51892,10 @@ _scheduleTargetContext: 'workspace',
             '</div>';
           }
           html += '</div>';
+          if (!q && suggestionsList.length > visibleSuggestions.length) {
+            const rem = suggestionsList.length - visibleSuggestions.length;
+            html += '<div style="text-align: center; margin-top: 12px;"><button type="button" class="action-pill-btn action-pill-secondary" style="padding: 8px 18px; font-weight: 700;" onclick="window._friendsSuggestionsLimit = (window._friendsSuggestionsLimit || 25) + 40; renderFriendsDiscoveryView();">Show More (' + rem + ' remaining)</button></div>';
+          }
         } else {
           html += '<div style="background: rgba(15,23,42,0.6); border: 1px dashed rgba(255,255,255,0.15); border-radius: 14px; padding: 2rem 1.5rem; text-align: center;">' +
             '<div style="font-size: 2.2rem; margin-bottom: 0.5rem;">📡</div>' +
@@ -51666,12 +52273,23 @@ _scheduleTargetContext: 'workspace',
       if (dropdown) renderDefaultSearchSuggestions(dropdown);
     }
 
-    function selectHeaderSearchPerson(name) {
-      switchTab('friends');
-      if (typeof filterFriendsView === 'function') filterFriendsView(name || '');
+    function selectHeaderSearchPerson(didOrHandleOrName) {
       const dd = document.getElementById('headerSearchDropdown');
       if (dd) dd.style.display = 'none';
+      const mobileDd = document.getElementById('mobileSearchDropdown');
+      if (mobileDd) mobileDd.style.display = 'none';
+      const nativeOverlay = document.getElementById('nativeHeaderSearchOverlay');
+      if (nativeOverlay) nativeOverlay.style.display = 'none';
+      const desktopSearchWrap = document.querySelector('.header-search-wrap');
+      if (desktopSearchWrap) desktopSearchWrap.classList.remove('mobile-active');
+      if (didOrHandleOrName && typeof openPeerProfile === 'function') {
+        openPeerProfile(didOrHandleOrName);
+      } else {
+        switchTab('friends');
+        if (typeof filterFriendsView === 'function') filterFriendsView(didOrHandleOrName || '');
+      }
     }
+    window.selectHeaderSearchPerson = selectHeaderSearchPerson;
 
     function selectHeaderSearchChannel() {
       switchTab('youtube');
@@ -51731,6 +52349,8 @@ _scheduleTargetContext: 'workspace',
     window.toggleHeaderSearchOverlay = toggleHeaderSearchOverlay;
 
     function handleMobileSearchInput(val) {
+      const clearBtn = document.getElementById('mobileSearchClearBtn');
+      if (clearBtn) clearBtn.style.display = (val && val.trim()) ? 'inline-flex' : 'none';
       const desktopInput = document.getElementById('headerFriendSearchInput');
       if (desktopInput) desktopInput.value = val;
       if (typeof handleHeaderFriendSearch === 'function') handleHeaderFriendSearch(val);
@@ -51746,12 +52366,29 @@ _scheduleTargetContext: 'workspace',
       }
     }
     window.handleMobileSearchInput = handleMobileSearchInput;
+
+    function clearMobileSearch(event) {
+      if (event && event.stopPropagation) event.stopPropagation();
+      const mobileInput = document.getElementById('mobileSearchInput');
+      if (mobileInput) {
+        mobileInput.value = '';
+        mobileInput.focus();
+      }
+      const clearBtn = document.getElementById('mobileSearchClearBtn');
+      if (clearBtn) clearBtn.style.display = 'none';
+      const mobileDd = document.getElementById('mobileSearchDropdown');
+      if (mobileDd) mobileDd.style.display = 'none';
+      const desktopInput = document.getElementById('headerFriendSearchInput');
+      if (desktopInput) desktopInput.value = '';
+      if (typeof liveFilterActivePage === 'function') liveFilterActivePage('', getCurrentActiveTab());
+    }
+    window.clearMobileSearch = clearMobileSearch;
     // Top Header Search Live Engine
     function handleHeaderFriendSearch(query) {
       const q = (query || '').toLowerCase().trim();
       const dropdown = document.getElementById('headerSearchDropdown');
       const clearBtn = document.getElementById('headerSearchClearBtn');
-      if (clearBtn) clearBtn.style.display = q ? 'inline' : 'none';
+      if (clearBtn) clearBtn.style.display = q ? 'inline-flex' : 'none';
       if (!dropdown) return;
 
       const tab = getCurrentActiveTab();
@@ -51772,40 +52409,53 @@ _scheduleTargetContext: 'workspace',
         window._saveSearchHistoryTimer = setTimeout(() => { addRecentSearch(query); }, 600);
       }
 
-      // Asynchronously query live database to enrich results
-      if (!window._searchDebounceTimeout) {
-        window._searchDebounceTimeout = setTimeout(function() {
-          window._searchDebounceTimeout = null;
-          fetch('/api/search?q=' + encodeURIComponent(q))
-            .then(function(r) { return r.json(); })
-            .then(function(data) {
-              if (data.ok && data.results && data.results.users) {
-                let changed = false;
-                data.results.users.forEach(function(u) {
-                  if (!socialOmniCatalog.people.some(function(p) { return p.handle === u.handle || p.pubkey === u.did; })) {
-                    socialOmniCatalog.people.push({
-                      pubkey: u.did,
-                      did: u.did,
-                      name: u.displayName,
-                      handle: u.handle,
-                      avatar: u.avatar || 'P',
-                      bg: u.avatarBg || '#6366f1',
-                      bio: u.bio || '',
-                      isFriend: false,
-                      isPending: false,
-                      isBlocked: false,
-                      isOnline: true,
-                    });
-                    changed = true;
-                  }
-                });
-                if (changed && document.getElementById('headerFriendSearchInput')?.value.trim().toLowerCase() === q) {
-                  handleHeaderFriendSearch(q);
+      // Asynchronously query live database to enrich results (clear previous timer so latest keystroke always runs)
+      if (window._searchDebounceTimeout) clearTimeout(window._searchDebounceTimeout);
+      window._searchDebounceTimeout = setTimeout(function() {
+        window._searchDebounceTimeout = null;
+        fetch('/api/search?q=' + encodeURIComponent(q))
+          .then(function(r) { return r.json(); })
+          .then(function(data) {
+            const usersList = (data && data.results && Array.isArray(data.results.users)) ? data.results.users : (data && Array.isArray(data.users) ? data.users : []);
+            if (data && data.ok && usersList.length > 0) {
+              let changed = false;
+              usersList.forEach(function(u) {
+                const existing = socialOmniCatalog.people.find(function(p) { return (u.did && (p.did === u.did || p.pubkey === u.did)) || (u.handle && p.handle === u.handle); });
+                if (!existing) {
+                  socialOmniCatalog.people.push({
+                    pubkey: u.did,
+                    did: u.did,
+                    name: u.displayName || u.name || u.handle || 'Peer',
+                    handle: u.handle || '@peer',
+                    avatar: u.avatar || 'P',
+                    avatarDataUrl: u.avatarDataUrl || '',
+                    bg: u.avatarBg || '#6366f1',
+                    bio: u.bio || '',
+                    isFriend: false,
+                    isPending: false,
+                    isBlocked: false,
+                    isOnline: true,
+                  });
+                  changed = true;
+                } else {
+                  if (u.avatarDataUrl && existing.avatarDataUrl !== u.avatarDataUrl) { existing.avatarDataUrl = u.avatarDataUrl; changed = true; }
+                  if (u.displayName && existing.name !== u.displayName) { existing.name = u.displayName; changed = true; }
+                }
+              });
+              const desktopVal = (document.getElementById('headerFriendSearchInput')?.value || '').trim().toLowerCase();
+              const mobileVal = (document.getElementById('mobileSearchInput')?.value || '').trim().toLowerCase();
+              if (changed && (desktopVal === q || mobileVal === q)) {
+                handleHeaderFriendSearch(q);
+                const mDd = document.getElementById('mobileSearchDropdown');
+                const dDd = document.getElementById('headerSearchDropdown');
+                if (mDd && dDd && mobileVal === q) {
+                  mDd.style.display = 'block';
+                  mDd.innerHTML = dDd.innerHTML;
                 }
               }
-            }).catch(function() {});
-        }, 150);
-      }
+            }
+          }).catch(function() {});
+      }, 120);
 
       const matchedPeople = (socialOmniCatalog.people || []).filter(p => !p.isBlocked && (p.name.toLowerCase().includes(q) || p.handle.toLowerCase().includes(q) || (p.bio && p.bio.toLowerCase().includes(q))));
       const matchedChannels = (socialOmniCatalog.channels || []).filter(c => c.name.toLowerCase().includes(q) || c.handle.toLowerCase().includes(q));
@@ -51835,15 +52485,19 @@ _scheduleTargetContext: 'workspace',
             const cleanTargetName = (p.name || 'peer').replace(/"/g, '&quot;');
             actionBtn = '<button type="button" class="fb-add-friend-btn action-pill-btn" data-did="' + cleanTargetDid + '" data-name="' + cleanTargetName + '" onclick="event.stopPropagation(); sendFriendRequest(this.dataset.did, this.dataset.name, this);" style="flex-shrink: 0; white-space: nowrap; min-width: max-content; font-size: 13px; font-weight: 600; padding: 6px 16px; border-radius: 6px; cursor: pointer; background: #1877f2; color: #ffffff; border: none; box-shadow: none;">+ Add Friend</button>';
           }
-          html += '<div class="header-dropdown-item fb-dropdown-row" data-name="' + p.name.replace(/"/g, '&quot;') + '" onclick="selectHeaderSearchPerson(this.dataset.name)" style="display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px; border-radius: 8px; cursor: pointer; transition: background 0.15s ease;">' +
+          const cleanTargetDid = escapeHtmlClient(targetDid);
+          const cleanTargetHandle = escapeHtmlClient(p.handle || '');
+          const cleanTargetName = escapeHtmlClient(p.name || 'Peer');
+          const safeAvatarSrc = p.avatarDataUrl ? safeMediaUrlClient(p.avatarDataUrl, '') : '';
+          html += '<div class="header-dropdown-item fb-dropdown-row" data-did="' + cleanTargetDid + '" data-handle="' + cleanTargetHandle + '" data-name="' + cleanTargetName + '" onclick="selectHeaderSearchPerson(this.dataset.did || this.dataset.handle || this.dataset.name)" style="display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px; border-radius: 8px; cursor: pointer; transition: background 0.15s ease;">' +
             '<div style="display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1;">' +
-              '<div style="position: relative; width: 40px; height: 40px; border-radius: 50%; background: ' + (p.bg || '#4f46e5') + '; color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 1rem; flex-shrink: 0; overflow: hidden;">' +
-                (p.avatarDataUrl ? '<img src="' + p.avatarDataUrl + '" style="width:100%;height:100%;border-radius:50%;object-fit:cover;" />' : (p.avatar || '👤')) +
+              '<div style="position: relative; width: 40px; height: 40px; border-radius: 50%; background: ' + escapeHtmlClient(p.bg || '#4f46e5') + '; color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 1rem; flex-shrink: 0; overflow: hidden;">' +
+                (safeAvatarSrc ? '<img src="' + safeAvatarSrc + '" style="width:100%;height:100%;border-radius:50%;object-fit:cover;" />' : escapeHtmlClient(p.avatar || '👤')) +
                 (p.isOnline ? '<span style="position: absolute; bottom: 1px; right: 1px; width: 10px; height: 10px; border-radius: 50%; background: #31a24c; border: 2px solid #242526;"></span>' : '') +
               '</div>' +
               '<div style="min-width: 0; flex: 1;">' +
-                '<div style="font-size: 14px; font-weight: 600; color: #e4e6eb; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">' + p.name + '</div>' +
-                '<div style="font-size: 12px; color: #b0b3b8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">' + p.handle + (p.isFriend ? ' • Friend' : ' • Sovra Member') + '</div>' +
+                '<div style="font-size: 14px; font-weight: 600; color: #e4e6eb; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">' + cleanTargetName + '</div>' +
+                '<div style="font-size: 12px; color: #b0b3b8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">' + cleanTargetHandle + (p.isFriend ? ' • Friend' : ' • View Profile') + '</div>' +
               '</div>' +
             '</div>' +
             actionBtn +
@@ -52267,17 +52921,12 @@ _scheduleTargetContext: 'workspace',
       var btnAll = document.getElementById('fbNotifFilterAll');
       var btnUnread = document.getElementById('fbNotifFilterUnread');
       if (btnAll && btnUnread) {
-        if (_fbNotifFilter === 'unread') {
-          btnAll.style.background = 'rgba(255,255,255,0.08)';
-          btnAll.style.color = '#b0b3b8';
-          btnUnread.style.background = '#1877f2';
-          btnUnread.style.color = '#fff';
-        } else {
-          btnAll.style.background = '#1877f2';
-          btnAll.style.color = '#fff';
-          btnUnread.style.background = 'rgba(255,255,255,0.08)';
-          btnUnread.style.color = '#b0b3b8';
-        }
+        btnAll.classList.toggle('active', _fbNotifFilter !== 'unread');
+        btnUnread.classList.toggle('active', _fbNotifFilter === 'unread');
+        btnAll.style.background = '';
+        btnAll.style.color = '';
+        btnUnread.style.background = '';
+        btnUnread.style.color = '';
       }
       fetchNotifications();
     }
@@ -52362,20 +53011,35 @@ _scheduleTargetContext: 'workspace',
             }
 
             if (notifs.length === 0) {
-              listEl.innerHTML = '<div style="text-align: center; color: #64748b; font-size: 0.82rem; padding: 24px;">' +
+              listEl.innerHTML = '<div class="sovra-sheet-empty">' +
                 (_fbNotifFilter === 'unread' ? 'No unread notifications' : 'No notifications yet') + '</div>';
               return;
             }
+            const _esc = function(v) {
+              return String(v == null ? '' : v)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+            };
             listEl.innerHTML = notifs.map(function(n) {
               const isUnread = (!n.isRead && !n.read);
-              const bg = isUnread ? 'rgba(24, 119, 242, 0.12)' : 'rgba(255, 255, 255, 0.03)';
-              const border = isUnread ? 'rgba(24, 119, 242, 0.3)' : 'rgba(255, 255, 255, 0.06)';
-              const typeIcon = (n.type === 'message' || n.type === 'chat') ? '💬' :
-                               (n.type === 'friend_request') ? '👥' :
-                               (n.type === 'friend_accept') ? '🤝' :
-                               (n.type === 'tip') ? '⚡' :
-                               (n.type === 'like') ? '❤️' :
-                               (n.type === 'comment') ? '🗨️' : '🔔';
+              const t = String(n.type || '').toLowerCase();
+              const isCall = t.indexOf('call') !== -1;
+              const isMsg = t === 'message' || t === 'chat';
+              const isFriend = t === 'friend_request' || t === 'friend_accept';
+              const isProfile = t === 'profile_update';
+              const iconCls = isCall ? 'is-call' : (isFriend ? 'is-friend' : (isProfile ? 'is-profile' : ''));
+              const typeSvg = isMsg
+                ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>'
+                : isCall
+                  ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>'
+                  : isFriend
+                    ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>'
+                    : isProfile
+                      ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>'
+                      : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>';
 
               const senderDid = n.senderDid || (n.data && n.data.senderDid) || (n.data && n.data.fromDid) || (n.data && n.data.friendDid) || '';
               const senderName = n.senderName || (n.data && n.data.senderName) || (n.senderHandle ? n.senderHandle.replace(/^@/, '') : '') || '';
@@ -52384,27 +53048,28 @@ _scheduleTargetContext: 'workspace',
 
               let actionButtonsHtml = '';
               if (n.type === 'friend_request') {
-                actionButtonsHtml = '<div style="display: flex; gap: 8px; margin-top: 8px;">' +
-                  '<button type="button" class="notif-action-btn notif-accept-btn" data-action="accept-freq-notif" data-id="' + n.id + '" data-rel-id="' + relId + '" data-sender-did="' + senderDid + '" style="background: #22c55e; color: #0b141a; font-weight: 700; border: none; border-radius: 6px; padding: 4px 10px; font-size: 0.72rem; cursor: pointer; display: flex; align-items: center; gap: 4px;">✓ Accept</button>' +
-                  '<button type="button" class="notif-action-btn notif-reject-btn" data-action="reject-freq-notif" data-id="' + n.id + '" data-rel-id="' + relId + '" data-sender-did="' + senderDid + '" style="background: rgba(239, 68, 68, 0.15); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 6px; padding: 4px 10px; font-size: 0.72rem; cursor: pointer;">Ignore</button>' +
+                actionButtonsHtml = '<div class="sovra-notif-actions">' +
+                  '<button type="button" class="notif-action-btn notif-accept-btn sovra-notif-btn is-accept" data-action="accept-freq-notif" data-id="' + _esc(n.id) + '" data-rel-id="' + _esc(relId) + '" data-sender-did="' + _esc(senderDid) + '">Accept</button>' +
+                  '<button type="button" class="notif-action-btn notif-reject-btn sovra-notif-btn is-ignore" data-action="reject-freq-notif" data-id="' + _esc(n.id) + '" data-rel-id="' + _esc(relId) + '" data-sender-did="' + _esc(senderDid) + '">Ignore</button>' +
                 '</div>';
-              } else if (n.type === 'message' || n.type === 'chat') {
-                actionButtonsHtml = '<div style="display: flex; gap: 8px; margin-top: 6px;">' +
-                  '<button type="button" class="notif-action-btn" data-action="open-chat-notif" data-id="' + n.id + '" data-type="' + (n.type || 'message') + '" data-sender-did="' + senderDid + '" data-sender-name="' + encodeURIComponent(senderName) + '" data-sender-handle="' + encodeURIComponent(senderHandle) + '" style="background: rgba(24, 119, 242, 0.15); color: #1877f2; border: 1px solid rgba(24, 119, 242, 0.3); border-radius: 6px; padding: 3px 8px; font-size: 0.72rem; font-weight: 700; cursor: pointer; display: flex; align-items: center; gap: 4px;">💬 Open Chat ➔</button>' +
+              } else if (isMsg) {
+                actionButtonsHtml = '<div class="sovra-notif-actions">' +
+                  '<button type="button" class="notif-action-btn sovra-notif-btn" data-action="open-chat-notif" data-id="' + _esc(n.id) + '" data-type="' + _esc(n.type || 'message') + '" data-sender-did="' + _esc(senderDid) + '" data-sender-name="' + encodeURIComponent(senderName) + '" data-sender-handle="' + encodeURIComponent(senderHandle) + '">Open Chat</button>' +
                 '</div>';
               }
 
-              return '<div class="notification-card" data-action="click-notification" data-id="' + n.id + '" data-type="' + (n.type || '') + '" data-sender-did="' + senderDid + '" data-sender-name="' + encodeURIComponent(senderName) + '" data-sender-handle="' + encodeURIComponent(senderHandle) + '" style="background: ' + bg + '; padding: 10px 12px; border-radius: 8px; margin-bottom: 6px; cursor: pointer; border: 1px solid ' + border + '; transition: background 0.15s ease;">' +
-                '<div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 6px;">' +
-                  '<div style="display: flex; align-items: center; gap: 8px;">' +
-                    '<span style="font-size: 1rem;">' + typeIcon + '</span>' +
-                    '<span style="font-size: 0.84rem; font-weight: 700; color: #fff;">' + n.title + '</span>' +
+              const timeText = n.createdAt ? new Date(n.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+              return '<div class="notification-card sovra-notif-card' + (isUnread ? ' is-unread' : '') + '" data-action="click-notification" data-id="' + _esc(n.id) + '" data-type="' + _esc(n.type || '') + '" data-sender-did="' + _esc(senderDid) + '" data-sender-name="' + encodeURIComponent(senderName) + '" data-sender-handle="' + encodeURIComponent(senderHandle) + '">' +
+                '<div class="sovra-notif-icon ' + iconCls + '">' + typeSvg + '</div>' +
+                '<div class="sovra-notif-body-wrap">' +
+                  '<div class="sovra-notif-top">' +
+                    '<div class="sovra-notif-title">' + _esc(n.title) + '</div>' +
+                    (isUnread ? '<span class="sovra-notif-dot" aria-label="Unread"></span>' : '') +
                   '</div>' +
-                  (isUnread ? '<span style="width: 10px; height: 10px; border-radius: 50%; background: #1877f2; flex-shrink: 0; margin-top: 4px;"></span>' : '') +
+                  '<div class="sovra-notif-desc">' + _esc(n.body) + '</div>' +
+                  actionButtonsHtml +
+                  '<div class="sovra-notif-time">' + _esc(timeText) + '</div>' +
                 '</div>' +
-                '<div style="font-size: 0.77rem; color: #cbd5e1; margin-top: 4px; word-break: break-word;">' + n.body + '</div>' +
-                actionButtonsHtml +
-                '<div style="font-size: 0.68rem; color: #8a8d91; margin-top: 5px;">' + new Date(n.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + '</div>' +
               '</div>';
             }).join('');
           }
@@ -52417,9 +53082,11 @@ _scheduleTargetContext: 'workspace',
 
       const dd = document.getElementById('notificationDropdown');
       if (dd) dd.style.display = 'none';
+      const bd = document.getElementById('headerSheetBackdrop');
+      if (bd) bd.style.display = 'none';
 
       const notifType = (type || '').toLowerCase();
-      if (notifType === 'message' || notifType === 'chat') {
+      if (notifType === 'message' || notifType === 'chat' || notifType === 'call') {
         if (senderDid) {
           openDirectChatWithUser(senderDid, senderName, senderHandle);
         } else {
@@ -52435,8 +53102,9 @@ _scheduleTargetContext: 'workspace',
         }
       } else if (notifType === 'tip') {
         switchTab('me');
-      } else if (notifType === 'like' || notifType === 'comment' || notifType === 'post') {
+      } else if (notifType === 'profile_update' || notifType === 'like' || notifType === 'comment' || notifType === 'post') {
         switchTab('feed');
+        if (typeof syncFeedPosts === 'function') syncFeedPosts();
       } else {
         switchTab('chat');
       }
@@ -53053,8 +53721,14 @@ _scheduleTargetContext: 'workspace',
 
       if (msgDd.style.display === 'flex' || msgDd.style.display === 'block') {
         msgDd.style.display = 'none';
+        const bd = document.getElementById('headerSheetBackdrop');
+        if (bd) bd.style.display = 'none';
       } else {
+        const notifDd = document.getElementById('notificationDropdown');
+        if (notifDd) notifDd.style.display = 'none';
         msgDd.style.display = 'flex';
+        const bd = document.getElementById('headerSheetBackdrop');
+        if (bd) bd.style.display = 'block';
         renderFbMessengerDropdown();
       }
     }
@@ -53063,6 +53737,11 @@ _scheduleTargetContext: 'workspace',
     function hideMessengerDropdown() {
       const msgDd = document.getElementById('messengerDropdown');
       if (msgDd) msgDd.style.display = 'none';
+      const bd = document.getElementById('headerSheetBackdrop');
+      if (bd) {
+        const notifDd = document.getElementById('notificationDropdown');
+        if (!notifDd || notifDd.style.display === 'none') bd.style.display = 'none';
+      }
     }
     window.hideMessengerDropdown = hideMessengerDropdown;
 
@@ -53130,6 +53809,10 @@ _scheduleTargetContext: 'workspace',
       const chatBtn = document.getElementById('headerChatBtn');
       if (msgDd && chatBtn && !msgDd.contains(e.target) && !chatBtn.contains(e.target)) {
         msgDd.style.display = 'none';
+      }
+      const bd = document.getElementById('headerSheetBackdrop');
+      if (bd && (!notifDd || notifDd.style.display === 'none') && (!msgDd || msgDd.style.display === 'none')) {
+        bd.style.display = 'none';
       }
     });
 
@@ -53569,7 +54252,7 @@ _scheduleTargetContext: 'workspace',
           '<div>' +
             '<div style="font-size: 0.75rem; color: ' + tagColor + '; font-weight: 800; text-transform: uppercase; margin-bottom: 6px;">' + tagText + '</div>' +
             '<h3 style="font-size: 1.25rem; font-weight: 800; color: #fff; margin: 0 0 8px; line-height: 1.3; cursor: pointer;" data-vid="' + heroVideo.id + '" onclick="playWatchVideoDirect(this.dataset.vid)">' + (heroVideo.title || 'Untitled Sovereign Stream') + '</h3>' +
-            '<div style="font-size: 0.78rem; color: #94a3b8; margin-bottom: 10px;">' + (heroVideo.views || heroVideo.viewsCount || 0) + ' views • ' + (heroVideo.uploadedAgo || 'Recently') + '</div>' +
+            '<div style="font-size: 0.78rem; color: #94a3b8; margin-bottom: 10px;">' + (function(n){ return n + (n === 1 ? ' view' : ' views'); })(heroVideo.views || heroVideo.viewsCount || 0) + ' • ' + (heroVideo.uploadedAgo || 'Recently') + '</div>' +
             '<p style="font-size: 0.84rem; color: #cbd5e1; line-height: 1.5; margin: 0; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;">' + (heroVideo.description || 'Watch high-bitrate decentralized master stream.') + '</p>' +
             ctaHtml +
           '</div>' +
@@ -56907,6 +57590,21 @@ _scheduleTargetContext: 'workspace',
         navigator.serviceWorker.register('/sw.js')
           .then(function(reg) {
             reg.update();
+            reg.addEventListener('updatefound', function() {
+              const newWorker = reg.installing;
+              if (!newWorker) return;
+              newWorker.addEventListener('statechange', function() {
+                if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+                  const banner = document.getElementById('sovraWebUpdateBanner');
+                  if (banner) banner.style.display = 'flex';
+                }
+              });
+            });
+            document.addEventListener('visibilitychange', function() {
+              if (document.visibilityState === 'visible') {
+                try { reg.update(); } catch (_) {}
+              }
+            });
             console.log('[PWA] Service Worker registered & updated! Scope:', reg.scope);
           })
           .catch(function(err) {
@@ -56914,6 +57612,299 @@ _scheduleTargetContext: 'workspace',
           });
       });
     }
+
+    let _sovraPendingApkUpdate = null;
+    let _sovraLastApkCheckMs = 0;
+    let _sovraInitialUiVersion = null;
+    let _sovraPendingUiUpdate = false;
+    let _sovraLatestVersionData = null;
+
+    function _escapeUpdateText(s) {
+      return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+    function _setUpdateDotActive(active) {
+      const dot = document.getElementById('sovraBrandUpdateDot');
+      if (dot) dot.classList.toggle('active', Boolean(active));
+    }
+    function _renderDrawerUpdateCard(data, installed, apkUpdate, uiUpdate) {
+      const card = document.getElementById('drawerUpdateCard');
+      const badge = document.getElementById('drawerUpdateStatusBadge');
+      const meta = document.getElementById('drawerUpdateVersionMeta');
+      const btn = document.getElementById('drawerUpdateActionBtn');
+      const notesEl = document.getElementById('drawerUpdateNotesList');
+      if (!card || !badge || !meta || !btn) return;
+      const hasAny = Boolean(apkUpdate || uiUpdate);
+      card.classList.toggle('has-update', hasAny);
+      _setUpdateDotActive(hasAny);
+      const isAndroid = Boolean(installed && installed.ok);
+      const curLabel = isAndroid
+        ? ('Android v' + installed.versionName + ' (#' + installed.versionCode + ')')
+        : ('Web UI #' + (_sovraInitialUiVersion || (data && data.uiVersion) || 'live'));
+      if (apkUpdate && data && data.apk) {
+        badge.textContent = 'Update Ready';
+        badge.style.background = 'rgba(16,185,129,0.22)';
+        badge.style.color = '#34d399';
+        meta.textContent = curLabel + ' → v' + data.apk.versionName + ' (' + data.apk.sizeMb + ' MB)';
+        btn.textContent = 'Update';
+        btn.style.background = '#10b981';
+        btn.style.borderColor = '#34d399';
+        btn.style.color = '#fff';
+      } else if (uiUpdate && data) {
+        badge.textContent = 'UI Ready';
+        badge.style.background = 'rgba(56,189,248,0.22)';
+        badge.style.color = '#38bdf8';
+        meta.textContent = 'New UI #' + data.uiVersion + ' available — tap to refresh';
+        btn.textContent = 'Refresh';
+        btn.style.background = '#0284c7';
+        btn.style.borderColor = '#38bdf8';
+        btn.style.color = '#fff';
+      } else {
+        badge.textContent = 'Up to date';
+        badge.style.background = 'rgba(16,185,129,0.16)';
+        badge.style.color = '#34d399';
+        meta.textContent = isAndroid
+          ? ('v' + installed.versionName + ' • Live UI auto (0 MB)')
+          : ('UI #' + (_sovraInitialUiVersion || (data && data.uiVersion) || 'live') + ' • auto (0 MB)');
+        btn.textContent = 'Check';
+        btn.style.background = 'rgba(56,189,248,0.16)';
+        btn.style.borderColor = 'rgba(56,189,248,0.35)';
+        btn.style.color = '#38bdf8';
+      }
+      if (notesEl) {
+        const notes = (data && Array.isArray(data.releaseNotes)) ? data.releaseNotes : [];
+        if (notes.length > 0 && hasAny) {
+          notesEl.innerHTML = notes.slice(0, 5).map(function(n) { return '<li>' + _escapeUpdateText(n) + '</li>'; }).join('');
+          notesEl.style.display = 'block';
+        } else {
+          notesEl.style.display = 'none';
+        }
+      }
+    }
+    function handleDrawerUpdateAction() {
+      if (_sovraPendingApkUpdate && _sovraPendingApkUpdate.downloadUrl) {
+        triggerSovraApkUpdate();
+        return;
+      }
+      if (_sovraPendingUiUpdate) {
+        applySovraWebUpdate();
+        return;
+      }
+      const badge = document.getElementById('drawerUpdateStatusBadge');
+      if (badge) badge.textContent = 'Checking...';
+      checkForSovraApkUpdate(true);
+    }
+    window.handleDrawerUpdateAction = handleDrawerUpdateAction;
+
+    function applySovraWebUpdate() {
+      window.location.reload();
+    }
+    function dismissSovraWebUpdate() {
+      const banner = document.getElementById('sovraWebUpdateBanner');
+      if (banner) banner.style.display = 'none';
+    }
+    function dismissSovraApkUpdate() {
+      const modal = document.getElementById('sovraUpdatePromptModal');
+      if (modal) modal.style.display = 'none';
+      try {
+        if (_sovraPendingApkUpdate && _sovraPendingApkUpdate.sha256) {
+          sessionStorage.setItem('sovra_dismissed_apk_sha', _sovraPendingApkUpdate.sha256);
+        }
+      } catch (_) {}
+    }
+    let _sovraUpdateInProgress = false;
+    window.__onSovraUpdateEvent = function(evt) {
+      if (!evt || !evt.state) return;
+      const mWrap = document.getElementById('sovraUpdateProgressWrap');
+      const mBar = document.getElementById('sovraUpdateProgressBar');
+      const mTxt = document.getElementById('sovraUpdateProgressText');
+      const mPct = document.getElementById('sovraUpdateProgressPct');
+      const mBtn = document.getElementById('sovraUpdateNowBtn');
+      const dWrap = document.getElementById('drawerUpdateProgressWrap');
+      const dBar = document.getElementById('drawerUpdateProgressBar');
+      const dTxt = document.getElementById('drawerUpdateProgressText');
+      const dBtn = document.getElementById('drawerUpdateActionBtn');
+      const pct = (typeof evt.progress === 'number' && evt.progress >= 0) ? Math.min(100, evt.progress) : 0;
+      const sizeText = (evt.totalMb > 0) ? (' (' + evt.receivedMb + ' / ' + evt.totalMb + ' MB)') : '';
+
+      if (mWrap) mWrap.style.display = 'block';
+      if (dWrap) dWrap.style.display = 'block';
+
+      if (evt.state === 'downloading') {
+        _sovraUpdateInProgress = true;
+        const msg = evt.message || ('Downloading' + sizeText);
+        if (mBar) mBar.style.width = pct + '%';
+        if (mPct) mPct.textContent = pct + '%';
+        if (mTxt) { mTxt.textContent = msg; mTxt.style.color = '#cbd5e1'; }
+        if (mBtn) { mBtn.textContent = 'Downloading ' + pct + '%'; mBtn.style.opacity = '0.75'; mBtn.style.pointerEvents = 'none'; }
+        if (dBar) dBar.style.width = pct + '%';
+        if (dTxt) { dTxt.textContent = msg + ' — ' + pct + '%'; dTxt.style.color = '#cbd5e1'; }
+        if (dBtn) { dBtn.textContent = pct + '%'; dBtn.disabled = true; }
+      } else if (evt.state === 'verifying') {
+        _sovraUpdateInProgress = true;
+        if (mBar) mBar.style.width = '100%';
+        if (mPct) mPct.textContent = '100%';
+        if (mTxt) { mTxt.textContent = evt.message || 'Verifying checksum…'; mTxt.style.color = '#38bdf8'; }
+        if (mBtn) { mBtn.textContent = 'Verifying…'; mBtn.style.pointerEvents = 'none'; }
+        if (dBar) dBar.style.width = '100%';
+        if (dTxt) { dTxt.textContent = 'Verifying checksum…'; dTxt.style.color = '#38bdf8'; }
+        if (dBtn) { dBtn.textContent = 'Verify'; dBtn.disabled = true; }
+      } else if (evt.state === 'installing') {
+        _sovraUpdateInProgress = false;
+        if (mBar) mBar.style.width = '100%';
+        if (mPct) mPct.textContent = '100%';
+        if (mTxt) { mTxt.textContent = 'Opening Android installer… tap Install'; mTxt.style.color = '#34d399'; }
+        if (mBtn) { mBtn.textContent = 'Install Ready'; mBtn.style.opacity = '1'; mBtn.style.pointerEvents = 'auto'; }
+        if (dBar) dBar.style.width = '100%';
+        if (dTxt) { dTxt.textContent = 'Opening installer… tap Install'; dTxt.style.color = '#34d399'; }
+        if (dBtn) { dBtn.textContent = 'Install'; dBtn.disabled = false; }
+      } else if (evt.state === 'permission_required') {
+        _sovraUpdateInProgress = false;
+        if (mTxt) { mTxt.textContent = evt.message || "Enable 'Install unknown apps' once, then tap Update again."; mTxt.style.color = '#fbbf24'; }
+        if (mPct) mPct.textContent = '1x';
+        if (mBtn) { mBtn.textContent = 'Update Now'; mBtn.style.opacity = '1'; mBtn.style.pointerEvents = 'auto'; }
+        if (dTxt) { dTxt.textContent = "Enable 'Install unknown apps' once, then tap Update."; dTxt.style.color = '#fbbf24'; }
+        if (dBtn) { dBtn.textContent = 'Update'; dBtn.disabled = false; }
+      } else if (evt.state === 'error') {
+        _sovraUpdateInProgress = false;
+        if (mTxt) { mTxt.textContent = evt.message || 'Update failed — try again.'; mTxt.style.color = '#f87171'; }
+        if (mPct) mPct.textContent = '!';
+        if (mBtn) { mBtn.textContent = 'Retry Update'; mBtn.style.opacity = '1'; mBtn.style.pointerEvents = 'auto'; }
+        if (dTxt) { dTxt.textContent = evt.message || 'Update failed'; dTxt.style.color = '#f87171'; }
+        if (dBtn) { dBtn.textContent = 'Retry'; dBtn.disabled = false; }
+      }
+    };
+
+    function triggerSovraApkUpdate(event) {
+      if (event && event.preventDefault) event.preventDefault();
+      if (_sovraUpdateInProgress) return false;
+      if (!_sovraPendingApkUpdate || !_sovraPendingApkUpdate.downloadUrl) {
+        return false;
+      }
+      const fullUrl = new URL(_sovraPendingApkUpdate.downloadUrl, window.location.origin).href;
+      const sha256 = String(_sovraPendingApkUpdate.sha256 || '').trim();
+      try {
+        if (window.SovraUpdaterNative && typeof window.SovraUpdaterNative.downloadAndInstallApk === 'function' && sha256.length === 64) {
+          window.SovraUpdaterNative.downloadAndInstallApk(fullUrl, sha256);
+          return false;
+        }
+      } catch (_) {}
+      try {
+        if (window.SovraUpdaterNative && typeof window.SovraUpdaterNative.openUpdateDownload === 'function') {
+          const ok = window.SovraUpdaterNative.openUpdateDownload(fullUrl);
+          if (ok) {
+            dismissSovraApkUpdate();
+            return false;
+          }
+        }
+      } catch (_) {}
+      window.open(fullUrl, '_blank', 'noopener');
+      dismissSovraApkUpdate();
+      return false;
+    }
+    async function checkForSovraApkUpdate(force) {
+      const now = Date.now();
+      if (!force && (now - _sovraLastApkCheckMs) < 120000) return;
+      _sovraLastApkCheckMs = now;
+      const isAndroidShell = Boolean(
+        window.SovraUpdaterNative ||
+        (window.location && window.location.search && window.location.search.indexOf('shell=android') !== -1)
+      );
+      try {
+        const res = await fetch('/api/app/version', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!data || !data.ok) return;
+        _sovraLatestVersionData = data;
+
+        // 1. Live Web / UI update detection (works on Web, PWA & Android WebView)
+        if (data.uiVersion) {
+          if (!_sovraInitialUiVersion) {
+            _sovraInitialUiVersion = data.uiVersion;
+          } else if (data.uiVersion !== _sovraInitialUiVersion) {
+            _sovraPendingUiUpdate = true;
+            const banner = document.getElementById('sovraWebUpdateBanner');
+            if (banner) banner.style.display = 'flex';
+          }
+        }
+
+        // 2. Native Android APK update detection
+        let installed = null;
+        if (window.SovraUpdaterNative && typeof window.SovraUpdaterNative.getInstalledBuildInfo === 'function') {
+          try {
+            installed = JSON.parse(window.SovraUpdaterNative.getInstalledBuildInfo());
+          } catch (_) {}
+        }
+        const serverApk = data.apk && data.apk.available ? data.apk : null;
+        let hasApkUpdate = false;
+        if (isAndroidShell && serverApk) {
+          const serverCode = Number(serverApk.versionCode) || 0;
+          const serverMs = Number(serverApk.updatedAtMs) || Date.parse(serverApk.updatedAt || '') || 0;
+          if (!installed || !installed.ok) {
+            hasApkUpdate = false;
+          } else {
+            const instCode = Number(installed.versionCode) || 0;
+            // Only prompt full APK reinstall when native versionCode actually increases
+            // (icon, permissions, or Kotlin changes). UI/feature updates apply live (0 MB)!
+            if (serverCode > instCode) {
+              hasApkUpdate = true;
+            }
+          }
+        }
+        if (hasApkUpdate && serverApk) {
+          _sovraPendingApkUpdate = serverApk;
+          const dismissed = (function() {
+            try { return sessionStorage.getItem('sovra_dismissed_apk_sha') === serverApk.sha256; } catch (_) { return false; }
+          })();
+          if (!dismissed) {
+            const metaEl = document.getElementById('sovraUpdatePromptMeta');
+            const hashEl = document.getElementById('sovraUpdatePromptHash');
+            const btnEl = document.getElementById('sovraUpdateNowBtn');
+            const notesWrap = document.getElementById('sovraUpdatePromptNotesWrap');
+            const notesList = document.getElementById('sovraUpdatePromptNotes');
+            const modal = document.getElementById('sovraUpdatePromptModal');
+            if (metaEl) {
+              const fromVer = (installed && installed.versionName) ? ('v' + installed.versionName + ' → ') : '';
+              metaEl.textContent = fromVer + 'v' + serverApk.versionName + ' • ' + serverApk.sizeMb + ' MB';
+            }
+            if (hashEl) {
+              hashEl.textContent = 'SHA-256: ' + (serverApk.sha256 || '');
+            }
+            if (notesWrap && notesList) {
+              const notes = Array.isArray(data.releaseNotes) ? data.releaseNotes : [];
+              if (notes.length > 0) {
+                notesList.innerHTML = notes.map(function(n) { return '<li>' + _escapeUpdateText(n) + '</li>'; }).join('');
+                notesWrap.style.display = 'block';
+              } else {
+                notesWrap.style.display = 'none';
+              }
+            }
+            if (btnEl && serverApk.downloadUrl) {
+              btnEl.setAttribute('href', serverApk.downloadUrl);
+            }
+            if (modal) modal.style.display = 'flex';
+          }
+        } else {
+          _sovraPendingApkUpdate = null;
+        }
+        _renderDrawerUpdateCard(data, installed, hasApkUpdate, _sovraPendingUiUpdate);
+      } catch (_) {}
+    }
+    window.checkForSovraApkUpdate = checkForSovraApkUpdate;
+    window.addEventListener('load', function() {
+      setTimeout(function() { checkForSovraApkUpdate(true); }, 1000);
+      setInterval(function() {
+        if (document.visibilityState === 'visible') checkForSovraApkUpdate(false);
+      }, 300000);
+    });
+    document.addEventListener('visibilitychange', function() {
+      if (document.visibilityState === 'visible') {
+        checkForSovraApkUpdate(false);
+      }
+    });
 
     window.addEventListener('beforeinstallprompt', function(e) {
       if (isRunningStandaloneMode()) {
@@ -58359,6 +59350,7 @@ _scheduleTargetContext: 'workspace',
         var data = await res.json();
         if (data.ok) {
           window._currentDAppSessionToken = data.launchToken;
+          window._currentDAppName = (data.dapp && data.dapp.name) ? String(data.dapp.name) : String(dappId);
           var modal = document.getElementById('dappRunnerModal');
           var iframe = document.getElementById('dappSandboxIframe');
           var titleEl = document.getElementById('dappRunnerTitle');
@@ -58380,6 +59372,7 @@ _scheduleTargetContext: 'workspace',
       if (modal) modal.style.display = 'none';
       if (iframe) iframe.src = 'about:blank';
       window._currentDAppSessionToken = null;
+      window._currentDAppName = null;
     }
     window.closeDAppRunner = closeDAppRunner;
 
@@ -58412,17 +59405,42 @@ _scheduleTargetContext: 'workspace',
     }
     window.openPublishDAppPrompt = openPublishDAppPrompt;
 
-    // Sandboxed postMessage RPC Listener for Mini-DApps
+    // Sandboxed postMessage RPC Listener for Mini-DApps (Origin, Source & Explicit User Consent Enforced)
     window.addEventListener('message', async function(event) {
       if (!event.data || event.data.type !== 'SOVRA_RPC_REQUEST') return;
+      var iframe = document.getElementById('dappSandboxIframe');
+      if (!iframe || !iframe.contentWindow || event.source !== iframe.contentWindow) return;
+      if (event.origin !== 'null' && event.origin !== window.location.origin) return;
+
       var reqData = event.data;
       var token = window._currentDAppSessionToken;
       if (!token) return;
+      var replyOrigin = (event.origin && event.origin !== 'null') ? event.origin : '*';
+
+      if (reqData.method === 'wallet:pay') {
+        var payAmt = Number(reqData.params && reqData.params.amount);
+        var payMemo = String((reqData.params && reqData.params.memo) || 'Mini-DApp Payment').slice(0, 140);
+        if (!Number.isFinite(payAmt) || payAmt <= 0 || payAmt > 100000) {
+          event.source.postMessage({ type: 'SOVRA_RPC_RESPONSE', id: reqData.id, error: 'Invalid payment amount' }, replyOrigin);
+          return;
+        }
+        var dappLabel = String(window._currentDAppName || 'Mini-DApp');
+        var approved = window.confirm(
+          'Confirm SOV Payment\\n\\nApp: ' + dappLabel + '\\nAmount: ' + payAmt + ' SOV\\nMemo: ' + payMemo + '\\n\\nApprove this payment from your Sovra Wallet?'
+        );
+        if (!approved) {
+          event.source.postMessage({ type: 'SOVRA_RPC_RESPONSE', id: reqData.id, error: 'User rejected payment request' }, replyOrigin);
+          return;
+        }
+      }
 
       try {
+        var rpcHeaders = { 'Content-Type': 'application/json' };
+        var sesTok = (typeof window.getEffectiveSessionToken === 'function') ? window.getEffectiveSessionToken() : (localStorage.getItem('sovra_session_token') || '');
+        if (sesTok) rpcHeaders['Authorization'] = 'Bearer ' + sesTok;
         var r = await fetch('/api/dapps/rpc', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: rpcHeaders,
           body: JSON.stringify({
             launchToken: token,
             method: reqData.method,
@@ -58436,7 +59454,7 @@ _scheduleTargetContext: 'workspace',
             id: reqData.id,
             result: resData.result,
             error: resData.error
-          }, '*');
+          }, replyOrigin);
         }
       } catch (err) {
         if (event.source) {
@@ -58444,7 +59462,7 @@ _scheduleTargetContext: 'workspace',
             type: 'SOVRA_RPC_RESPONSE',
             id: reqData.id,
             error: err.message
-          }, '*');
+          }, replyOrigin);
         }
       }
     });
@@ -58542,8 +59560,10 @@ _scheduleTargetContext: 'workspace',
         btn.style.color = '#38bdf8';
         btn.style.borderColor = 'rgba(56, 189, 248, 0.4)';
       }
-      if (typeof showAccountToast === 'function') {
-        showAccountToast('🔄 Horizon Switched: ' + horizon.toUpperCase() + ' Feed');
+      if (typeof renderFilteredFeedByAlgoMode === 'function') {
+        btnToastAllowed = false;
+        renderFilteredFeedByAlgoMode(horizon);
+        btnToastAllowed = true;
       }
     }
     window.switchAlgorithmicHorizon = switchAlgorithmicHorizon;

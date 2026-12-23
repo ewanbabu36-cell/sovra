@@ -2,14 +2,13 @@
   "name": "Sovra — Sovereign Social Network",
   "short_name": "Sovra",
   "description": "Decentralized, Peer-to-Peer Sovereign Social & Creator Platform",
-  "start_url": "/",
+  "start_url": "/?source=pwa",
   "id": "/",
   "scope": "/",
   "display": "standalone",
-  "display_override": ["window-controls-overlay", "standalone", "fullscreen", "minimal-ui"],
   "background_color": "#090d16",
   "theme_color": "#090d16",
-  "orientation": "portrait-primary",
+  "orientation": "portrait",
   "categories": ["social", "entertainment", "news"],
   "icons": [
     {

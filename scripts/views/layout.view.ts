@@ -200,7 +200,7 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
   <div id="sovraAppSplashScreen" style="position: fixed; inset: 0; background: #060812; z-index: 999999; display: flex; flex-direction: column; align-items: center; justify-content: center; transition: opacity 0.35s cubic-bezier(0.16, 1, 0.3, 1), transform 0.35s cubic-bezier(0.16, 1, 0.3, 1); pointer-events: all;">
     <div style="position: relative; width: 96px; height: 96px; display: flex; align-items: center; justify-content: center; margin-bottom: 20px;">
       <div style="position: absolute; inset: -14px; border-radius: 32px; background: radial-gradient(circle, rgba(0,240,255,0.28) 0%, rgba(99,102,241,0.2) 50%, transparent 75%); animation: sovraSplashPulse 1.6s ease-in-out infinite;"></div>
-      <img src="/icon-192.png" width="96" height="96" alt="Sovra" style="position: relative; width: 96px; height: 96px; border-radius: 24px; box-shadow: 0 12px 32px rgba(0,0,0,0.6), 0 0 24px rgba(0,240,255,0.25);" />
+      <img src="/icon-192.png?v=3" width="96" height="96" alt="Sovra" style="position: relative; width: 96px; height: 96px; border-radius: 24px; box-shadow: 0 12px 32px rgba(0,0,0,0.6), 0 0 24px rgba(20,184,166,0.3);" />
     </div>
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 1.35rem; font-weight: 800; letter-spacing: 0.12em; color: #ffffff; margin-bottom: 6px; text-transform: uppercase;">
       <span style="background: linear-gradient(135deg, #00f0ff 0%, #38bdf8 30%, #818cf8 70%, #ec4899 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">SOVRA</span>
@@ -378,64 +378,31 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
         ☰
       </button>
 
-      <!-- SOVRA Master Brand Identity: Opens Holographic Command Core -->
-      <div id="sovraCoreBtn" class="sovra-core-gateway-btn" onclick="toggleHolographicNav(this); event.stopPropagation();" aria-label="Open SOVRA holographic command center" aria-expanded="false" title="SOVRA Command Core — Tap to open navigation">
+      <!-- SOVRA Master Brand Identity: Unified Hamburger Menu Trigger + Live Update Dot -->
+      <div id="sovraCoreBtn" class="sovra-core-gateway-btn" onclick="toggleDevMainMenu(true); event.stopPropagation();" aria-label="Open SOVRA holographic command center" aria-expanded="false" title="SOVRA Menu — Tap to open all features">
+        <span class="sovra-hamburger-cue" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="4" y1="6.5" x2="20" y2="6.5"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17.5" x2="14" y2="17.5"/></svg>
+        </span>
         <div class="sovra-brand-emblem-box">
-          <svg class="sovra-brand-emblem-svg" viewBox="0 0 512 512" width="36" height="36" aria-hidden="true">
-            <defs>
-              <linearGradient id="sovraBgH" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stop-color="#080e1e"/>
-                <stop offset="50%" stop-color="#050811"/>
-                <stop offset="100%" stop-color="#020409"/>
-              </linearGradient>
-              <radialGradient id="centerGlowH" cx="50%" cy="50%" r="50%">
-                <stop offset="0%" stop-color="#6366f1" stop-opacity="0.45"/>
-                <stop offset="45%" stop-color="#00f0ff" stop-opacity="0.22"/>
-                <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
-              </radialGradient>
-              <linearGradient id="sUpperH" x1="10%" y1="0%" x2="90%" y2="100%">
-                <stop offset="0%" stop-color="#00f5ff"/>
-                <stop offset="45%" stop-color="#38bdf8"/>
-                <stop offset="100%" stop-color="#6366f1"/>
-              </linearGradient>
-              <linearGradient id="sLowerH" x1="10%" y1="0%" x2="90%" y2="100%">
-                <stop offset="0%" stop-color="#6366f1"/>
-                <stop offset="45%" stop-color="#a855f7"/>
-                <stop offset="100%" stop-color="#f43f5e"/>
-              </linearGradient>
-              <linearGradient id="specCoreH" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stop-color="#ffffff"/>
-                <stop offset="40%" stop-color="#ffffff" stop-opacity="0.95"/>
-                <stop offset="100%" stop-color="#c084fc" stop-opacity="0.8"/>
-              </linearGradient>
-            </defs>
-            <rect width="512" height="512" rx="118" fill="url(#sovraBgH)"/>
-            <rect width="508" height="508" x="2" y="2" rx="116" fill="none" stroke="rgba(255,255,255,0.2)" stroke-width="3"/>
-            <circle cx="256" cy="256" r="195" fill="url(#centerGlowH)"/>
-            <path d="M 335 195 C 335 135 300 110 256 110 C 195 110 165 145 165 195 C 165 240 215 260 256 275"
-                  fill="none" stroke="url(#sUpperH)" stroke-width="74" stroke-linecap="round" stroke-linejoin="round"/>
-            <path d="M 256 275 C 298 290 347 310 347 355 C 347 405 315 440 256 440 C 200 440 165 415 165 360"
-                  fill="none" stroke="url(#sLowerH)" stroke-width="74" stroke-linecap="round" stroke-linejoin="round"/>
-            <path d="M 335 195 C 335 135 300 110 256 110 C 195 110 165 145 165 195 C 165 240 215 260 256 275 C 298 290 347 310 347 355 C 347 405 315 440 256 440 C 200 440 165 415 165 360"
-                  fill="none" stroke="url(#specCoreH)" stroke-width="13" stroke-linecap="round" stroke-linejoin="round" opacity="0.95"/>
-            <circle cx="335" cy="195" r="10" fill="#00f5ff"/>
-            <circle cx="335" cy="195" r="5" fill="#ffffff"/>
-            <circle cx="165" cy="360" r="10" fill="#f43f5e"/>
-            <circle cx="165" cy="360" r="5" fill="#ffffff"/>
-          </svg>
+          <img src="/icon-192.png?v=3" alt="Sovra" width="28" height="28" style="width: 28px; height: 28px; border-radius: 8px; display: block;" />
         </div>
         <div class="sovra-brand-text-box fb-standard-logo-badge">
           <span class="sovra-brand-name fb-logo-wordmark-bold">SOVRA</span>
           <span class="sovra-brand-mesh-pill">MESH</span>
         </div>
+        <span id="sovraBrandUpdateDot" aria-hidden="true" title="Update available"></span>
       </div>
 
-      <!-- Fresh, Neat & Streamlined Search Bar (Zero Popup - 100% Inline Dropdown) -->
+      <!-- Fresh, Neat & Streamlined Search Bar (Universal Design - Desktop & Mobile) -->
       <div class="header-search-wrap">
         <div class="header-search-bar" onclick="document.getElementById('headerFriendSearchInput').focus(); showHeaderSearchDropdown();">
-          <span class="header-search-icon" style="font-size: 0.85rem; color: #38bdf8; opacity: 0.85; margin-right: 4px; pointer-events: none; flex-shrink: 0;">🔍</span>
-          <input type="text" id="headerFriendSearchInput" class="header-search-input" placeholder="Search posts, friends, tags..." aria-label="Search friends, channels, and tags" oninput="handleHeaderFriendSearch(this.value)" onfocus="showHeaderSearchDropdown();" />
-          <button id="headerSearchClearBtn" onclick="clearHeaderSearch(event);" style="display: none; background: none; border: none; color: #94a3b8; cursor: pointer; padding: 0 4px; font-size: 0.85rem;" aria-label="Clear search input">✕</button>
+          <span class="header-search-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          </span>
+          <input type="text" id="headerFriendSearchInput" class="header-search-input" placeholder="Search people, posts, tags..." aria-label="Search friends, channels, and tags" oninput="handleHeaderFriendSearch(this.value)" onfocus="showHeaderSearchDropdown();" />
+          <button type="button" id="headerSearchClearBtn" class="sovra-search-clear-btn" onclick="clearHeaderSearch(event);" style="display: none;" aria-label="Clear search">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
           <kbd class="search-kbd-shortcut" style="display: none !important;" aria-hidden="true">Ctrl K</kbd>
         </div>
         <div id="headerSearchDropdown" class="header-search-dropdown" style="display: none;"></div>
@@ -651,23 +618,6 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
         </div>
       </div>
 
-      <!-- Facebook Standard Messenger Dropdown -->
-      <div id="messengerDropdown" class="fb-header-dropdown" style="display: none; position: absolute; top: calc(100% + 8px); right: 48px; width: 360px; max-width: calc(100vw - 20px); max-height: 520px; background: #242526; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 12px; box-shadow: 0 12px 28px rgba(0, 0, 0, 0.75); z-index: 10000; overflow: hidden; flex-direction: column;">
-        <div style="display: flex; justify-content: space-between; align-items: center; padding: 12px 14px 8px 14px; border-bottom: 1px solid rgba(255,255,255,0.08);">
-          <span style="font-weight: 800; color: #e4e6eb; font-size: 1.35rem; letter-spacing: -0.3px;">Chats</span>
-          <button type="button" onclick="switchTab('chat'); hideMessengerDropdown();" style="background: rgba(255,255,255,0.08); border: none; color: #38bdf8; border-radius: 6px; padding: 4px 10px; font-size: 0.75rem; font-weight: 700; cursor: pointer;">Open Messenger ↗</button>
-        </div>
-        <div style="padding: 8px 14px 10px 14px;">
-          <input type="text" id="messengerDropdownSearch" placeholder="Search Messenger" oninput="filterMessengerDropdownChats(this.value)" style="width: 100%; box-sizing: border-box; background: #3a3b3c; border: none; border-radius: 20px; padding: 8px 14px; color: #e4e6eb; font-size: 0.85rem; outline: none;" />
-        </div>
-        <div id="messengerDropdownItems" style="flex: 1; overflow-y: auto; padding: 4px 8px 8px 8px; max-height: 380px;">
-          <!-- Dynamically populated -->
-        </div>
-        <div style="border-top: 1px solid rgba(255,255,255,0.08); padding: 10px; text-align: center; background: rgba(0,0,0,0.15);">
-          <a href="javascript:void(0)" onclick="switchTab('chat'); hideMessengerDropdown();" style="color: #1877f2; text-decoration: none; font-weight: 700; font-size: 0.85rem;">See all in Messenger</a>
-        </div>
-      </div>
-
       <!-- 3. Real-Time Notifications Bell (Facebook Standard: Free Floating Vector Bell & Edge-Anchored Badge) -->
       <div id="headerNotificationBell" class="header-action-icon-btn" role="button" tabindex="0" onclick="toggleNotificationCenter(this)" onkeydown="if(event.key==='Enter'||event.key===' ')toggleNotificationCenter(this)" title="Notifications" aria-label="Notifications">
         <div class="header-icon-wrap">
@@ -675,21 +625,6 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
             <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
           </svg>
           <span id="headerNotificationBadge" class="header-action-badge" style="display: none;">0</span>
-        </div>
-      </div>
-
-      <!-- Facebook Standard Notification Dropdown -->
-      <div id="notificationDropdown" class="fb-header-dropdown" style="display: none; position: absolute; top: calc(100% + 8px); right: 0; width: 360px; max-width: calc(100vw - 20px); max-height: 520px; background: #242526; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 12px; box-shadow: 0 12px 28px rgba(0, 0, 0, 0.75); z-index: 10000; overflow: hidden; flex-direction: column;">
-        <div style="display: flex; justify-content: space-between; align-items: center; padding: 12px 14px 8px 14px; border-bottom: 1px solid rgba(255,255,255,0.08);">
-          <span style="font-weight: 800; color: #e4e6eb; font-size: 1.35rem; letter-spacing: -0.3px;">Notifications</span>
-          <button type="button" onclick="markAllNotificationsRead()" style="background: none; border: none; color: #38bdf8; font-size: 0.8rem; cursor: pointer; font-weight: 600;" aria-label="Mark all notifications read">Mark all read</button>
-        </div>
-        <div style="display: flex; gap: 8px; padding: 8px 14px 10px 14px;">
-          <button type="button" id="fbNotifFilterAll" class="fb-notif-pill active" onclick="setFbNotifFilter('all')" style="background: #1877f2; color: #fff; border: none; border-radius: 18px; padding: 5px 14px; font-size: 0.8rem; font-weight: 700; cursor: pointer;">All</button>
-          <button type="button" id="fbNotifFilterUnread" class="fb-notif-pill" onclick="setFbNotifFilter('unread')" style="background: rgba(255,255,255,0.08); color: #b0b3b8; border: none; border-radius: 18px; padding: 5px 14px; font-size: 0.8rem; font-weight: 700; cursor: pointer;">Unread</button>
-        </div>
-        <div id="notificationListItems" style="flex: 1; overflow-y: auto; padding: 4px 8px 8px 8px; max-height: 400px;">
-          <div style="text-align: center; color: #64748b; font-size: 0.8rem; padding: 20px;">No notifications yet</div>
         </div>
       </div>
 
@@ -711,9 +646,9 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
         <span>🖼️</span> <span>Theme</span>
       </button>
 
-      <!-- 🔍 Header Search Trigger Icon Button -->
-      <button id="headerMobileSearchBtn" type="button" class="header-action-icon-btn" onclick="toggleHeaderSearchOverlay(event)" title="Search SOVRA" aria-label="Search" style="width: 38px; height: 38px; border-radius: 50%; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.15); color: #f1f5f9; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; font-size: 1.05rem; transition: all 0.2s ease; margin-right: 4px;">
-        🔍
+      <!-- Universal Header Search Trigger Icon Button -->
+      <button id="headerMobileSearchBtn" type="button" class="header-action-icon-btn" onclick="toggleHeaderSearchOverlay(event)" title="Search" aria-label="Search">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
       </button>
 
       <!-- 4. User Profile Avatar with Integrated Presence Badge -->
@@ -900,135 +835,6 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
       </div>
     </aside>
 
-    <!-- Dev Server Off-Canvas Main Menu Drawer (Zero Popup) -->
-    <div id="devMainMenuBackdrop" onclick="toggleDevMainMenu(false)"></div>
-    <aside id="devMainMenuDrawer">
-      <div style="display: flex; justify-content: space-between; align-items: center; padding: 18px; border-bottom: 1px solid rgba(255,255,255,0.08);">
-        <div style="display: flex; align-items: center; gap: 10px;">
-          <div style="width: 34px; height: 34px; border-radius: 8px; background: linear-gradient(135deg, #0284c7, #6366f1); display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 16px;">⚡</div>
-          <span style="font-weight: 800; font-size: 16px; letter-spacing: -0.5px; color: #fff;">SOVRA MENU</span>
-        </div>
-        <button type="button" onclick="toggleDevMainMenu(false)" style="background: none; border: none; color: #94a3b8; font-size: 18px; cursor: pointer; padding: 4px 8px;">✕</button>
-      </div>
-
-      <!-- Consumer Profile Card -->
-      <div style="padding: 14px 18px; background: rgba(255,255,255,0.03); border-bottom: 1px solid rgba(255,255,255,0.06); display: flex; align-items: center; gap: 12px; cursor: pointer;" onclick="switchTab('me'); toggleDevMainMenu(false);">
-        <div id="drawerAvatarIcon" style="width: 42px; height: 42px; border-radius: 50%; background: #00a884; display: flex; align-items: center; justify-content: center; font-size: 20px;">👤</div>
-        <div style="flex: 1; min-width: 0;">
-          <div id="drawerProfileName" style="font-size: 14px; font-weight: 700; color: #fff;">My Profile</div>
-          <div id="drawerProfileHandle" style="font-size: 11px; color: #38bdf8;">@you</div>
-        </div>
-        <span style="font-size: 12px; color: #94a3b8;">→</span>
-      </div>
-
-      <!-- 🔴 Emergency Active Live Stream Controller in Drawer -->
-      <div id="drawerActiveLiveItem" style="display: none; padding: 12px 16px; margin: 10px 14px 6px; background: linear-gradient(135deg, rgba(239, 68, 68, 0.25), rgba(185, 28, 28, 0.3)); border: 1.5px solid #ef4444; border-radius: 14px; align-items: center; justify-content: space-between; gap: 8px;">
-        <div style="display: flex; align-items: center; gap: 8px; min-width: 0;">
-          <span style="width: 8px; height: 8px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 8px #ef4444; animation: sovraLivePulse 1s infinite alternate;"></span>
-          <div style="min-width: 0;">
-            <div style="font-size: 13px; font-weight: 800; color: #fff;">Live Broadcast Active</div>
-            <div id="drawerActiveLiveTitle" style="font-size: 11px; color: #fca5a5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Streaming...</div>
-          </div>
-        </div>
-        <button type="button" onclick="window.confirmAndEndLiveBroadcast(); toggleDevMainMenu(false);" style="background: #ef4444; border: none; color: #fff; font-size: 11px; font-weight: 800; padding: 5px 12px; border-radius: 8px; cursor: pointer; flex-shrink: 0;">
-          🔴 End
-        </button>
-      </div>
-
-      <!-- 📲 PWA App Installation Item (Shown only if NOT already installed on user's phone) -->
-      <div id="drawerPwaInstallItem" style="display: none; padding: 11px 16px; margin: 10px 14px 6px; background: linear-gradient(135deg, rgba(99, 102, 241, 0.22), rgba(168, 85, 247, 0.26)); border: 1px solid rgba(168, 85, 247, 0.55); border-radius: 14px; cursor: pointer; align-items: center; gap: 12px; box-shadow: 0 4px 14px rgba(99, 102, 241, 0.18);" onclick="triggerPwaInstall(event); toggleDevMainMenu(false);">
-        <div style="width: 36px; height: 36px; border-radius: 10px; background: linear-gradient(135deg, #6366f1, #a855f7); display: flex; align-items: center; justify-content: center; font-size: 1.25rem; flex-shrink: 0; box-shadow: 0 2px 8px rgba(99,102,241,0.4);">📲</div>
-        <div style="flex: 1; min-width: 0;">
-          <div style="font-size: 13.5px; font-weight: 800; color: #fff; letter-spacing: -0.2px;">Install Sovra App</div>
-          <div style="font-size: 10.5px; color: #c084fc;">Install on Home Screen • P2P Autonomous</div>
-        </div>
-        <span style="font-size: 11px; font-weight: 700; background: linear-gradient(135deg, #6366f1, #8b5cf6); color: #fff; padding: 4px 10px; border-radius: 8px; box-shadow: 0 2px 6px rgba(99,102,241,0.35);">Install</span>
-      </div>
-
-      <div style="flex: 1; overflow-y: auto;">
-        <!-- Media & Video Streams (Watch & Shorts) -->
-        <div style="padding: 6px 14px 2px;">
-          <div style="font-size: 10px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; padding: 2px 4px 6px;">Media &amp; Video Streams</div>
-          <div class="dev-drawer-item" onclick="switchTab('watch'); toggleDevMainMenu(false);">
-            <span>📺</span> <span style="color: #38bdf8; font-weight: 700;">Watch (Videos)</span>
-          </div>
-          <div class="dev-drawer-item" onclick="switchTab('reels'); toggleDevMainMenu(false);">
-            <span>🎬</span> <span style="color: #ec4899; font-weight: 700;">Shorts</span>
-          </div>
-        </div>
-
-        <!-- Social Graph & Vault -->
-        <div style="border-top: 1px solid rgba(255,255,255,0.06); margin: 6px 14px 2px; padding-top: 6px;">
-          <div style="font-size: 10px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; padding: 2px 4px 6px;">Social Graph &amp; Vault</div>
-          <div class="dev-drawer-item" onclick="switchTab('friends'); toggleDevMainMenu(false);">
-            <span>👥</span> <span>Friends &amp; Connections</span>
-          </div>
-          <div class="dev-drawer-item" onclick="switchTab('me'); setTimeout(function(){ if(typeof switchProfileGridTab==='function')switchProfileGridTab('saved'); }, 60); toggleDevMainMenu(false);">
-            <span>🔖</span> <span>Saved Dispatches</span>
-          </div>
-        </div>
-
-        <!-- Creator & Spaces Section (Consolidated: Zero Duplication) -->
-        <div style="border-top: 1px solid rgba(255,255,255,0.06); margin: 6px 14px; padding-top: 6px;">
-          <div style="font-size: 10px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; padding: 2px 4px 6px;">Creator &amp; Spaces</div>
-          <div class="dev-drawer-item" onclick="switchTab('studio'); toggleDevMainMenu(false);">
-            <span>🎬</span> <span style="color: #fb7185; font-weight: 600;">Creator Studio Pro</span>
-          </div>
-          <div class="dev-drawer-item" onclick="openLiveStreamModal(); toggleDevMainMenu(false);">
-            <span>🔴</span> <span style="color: #ef4444; font-weight: 600;">P2P Live Streams</span>
-          </div>
-          <div class="dev-drawer-item" onclick="if(typeof openSpatialChannelsPagesSurface==='function')openSpatialChannelsPagesSurface(this);else switchTab('me'); toggleDevMainMenu(false);">
-            <span>📢</span> <span style="color: #38bdf8; font-weight: 600;">Channels &amp; Public Pages</span>
-          </div>
-        </div>
-
-        <!-- Privacy & Security -->
-        <div style="border-top: 1px solid rgba(255,255,255,0.06); margin: 6px 14px; padding-top: 6px;">
-          <div style="font-size: 10px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; padding: 2px 4px 6px;">Security &amp; Account</div>
-          <div class="dev-drawer-item" id="drawerBackupSovereignIdentity" onclick="openSovereignBackupModal(); toggleDevMainMenu(false);" style="color: #a5b4fc; font-weight: 700;">
-            <span>🔑</span> <span>Backup Sovereign Identity</span>
-          </div>
-          <div class="dev-drawer-item" id="drawerMobileDeviceSetup" onclick="openMobileDeviceSetupModal(); toggleDevMainMenu(false);" style="color: #38bdf8; font-weight: 700;">
-            <span>📱</span> <span>Connect Phone (SSL Guide)</span>
-          </div>
-          <div class="dev-drawer-item" onclick="openWellbeingModal(); toggleDevMainMenu(false);">
-            <span>🌱</span> <span style="color: #34d399; font-weight: 600;">Digital Wellbeing &amp; Limits</span>
-          </div>
-          <div class="dev-drawer-item" onclick="openSafetyCenterModal(); toggleDevMainMenu(false);">
-            <span>🛡️</span> <span>Privacy &amp; Safety Center</span>
-          </div>
-          <div class="dev-drawer-item" onclick="switchTab('settings'); toggleDevMainMenu(false);">
-            <span>⚙️</span> <span>Settings &amp; Keys</span>
-          </div>
-          <div class="dev-drawer-item" onclick="toggleSovraTheme(); toggleDevMainMenu(false);">
-            <span>🎨</span> <span id="drawerThemeLabel">Theme: Normal / Black</span>
-          </div>
-          <div class="dev-drawer-item" onclick="openLogoutModal(); toggleDevMainMenu(false);" style="color: #ef4444;">
-            <span>🚪</span> <span style="font-weight: 600;">Log Out</span>
-          </div>
-        </div>
-
-        <!-- Admin / Node Operator Section (Hidden for normal users) -->
-        <div id="drawerAdminSection" style="display: none; border-top: 1px solid rgba(255,255,255,0.08); margin-top: 8px; padding-top: 8px;">
-          <div style="font-size: 10px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; padding: 4px 18px 6px;">Operator Controls</div>
-          <div class="dev-drawer-item" onclick="toggleDevServerUiMode(); toggleDevMainMenu(false);">
-            <span>⚡</span> <span id="devDrawerModeLabel">Toggle HUD Mode</span>
-          </div>
-          <div class="dev-drawer-item" onclick="toggleNodeOperatorMode(); toggleDevMainMenu(false);">
-            <span>🛠️</span> <span id="devDrawerNodeOpLabel">Developer &amp; Operator Mode</span>
-          </div>
-          <div class="dev-drawer-item" onclick="switchTab('admin'); toggleDevMainMenu(false);">
-            <span>⚙️</span> <span>Operations Console</span>
-          </div>
-        </div>
-      </div>
-
-      <div style="padding: 14px 18px; border-top: 1px solid rgba(255,255,255,0.06); font-size: 11px; color: #64748b; display: flex; justify-content: space-between; align-items: center;">
-        <span>Sovra Sovereign Platform</span>
-        <span id="drawerRoleIndicator" style="background: rgba(99, 102, 241, 0.15); color: #818cf8; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 600;">Citizen</span>
-      </div>
-    </aside>
-
     <!-- Column 2: Center Stage -->
     <div class="app-center-stage">
       <!-- 📱 SOVRA NATIVE APP BAR: SOVRA BRANDING, SEARCH & PROFILE -->
@@ -1090,14 +896,23 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
         </div>
       </header>
 
-      <!-- 🔎 Dynamic Collapsible Search Overlay -->
-      <div id="nativeHeaderSearchOverlay" style="display: none; position: sticky; top: 54px; z-index: 999; padding: 10px 14px; background: rgba(10, 14, 26, 0.98); backdrop-filter: blur(24px); border-bottom: 1px solid rgba(255, 255, 255, 0.12); box-shadow: 0 10px 25px rgba(0,0,0,0.5);">
-        <div style="display: flex; align-items: center; gap: 8px; background: rgba(30, 41, 59, 0.9); border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 999px; padding: 6px 14px;">
-          <span style="color: #38bdf8; font-size: 0.95rem;">🔍</span>
-          <input type="text" id="mobileSearchInput" placeholder="Search posts, friends, tags..." style="flex: 1; background: transparent; border: none; outline: none; color: #f8fafc; font-size: 0.9rem;" oninput="handleMobileSearchInput(this.value)" />
-          <button type="button" onclick="toggleHeaderSearchOverlay(event)" style="background: none; border: none; color: #94a3b8; font-size: 1rem; cursor: pointer; padding: 0 4px;" aria-label="Close search">✕</button>
+      <!-- Universal Collapsible Search Overlay (Mobile) -->
+      <div id="nativeHeaderSearchOverlay" class="sovra-mobile-search-overlay" style="display: none;">
+        <div class="sovra-mobile-search-row">
+          <button type="button" class="sovra-mobile-search-back" onclick="toggleHeaderSearchOverlay(event)" aria-label="Close search">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+          </button>
+          <div class="sovra-mobile-search-pill">
+            <span class="sovra-search-pill-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            </span>
+            <input type="search" id="mobileSearchInput" class="sovra-mobile-search-input" placeholder="Search people, posts, tags..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="Search Sovra" oninput="handleMobileSearchInput(this.value)" />
+            <button type="button" id="mobileSearchClearBtn" class="sovra-search-clear-btn" onclick="clearMobileSearch(event)" style="display: none;" aria-label="Clear search">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </div>
         </div>
-        <div id="mobileSearchDropdown" style="display: none; max-height: 320px; overflow-y: auto; margin-top: 8px; border-radius: 12px; background: rgba(15, 23, 42, 0.98); border: 1px solid rgba(255, 255, 255, 0.1); padding: 6px;"></div>
+        <div id="mobileSearchDropdown" class="sovra-mobile-search-dropdown" style="display: none;"></div>
       </div>
       <!-- 💬 Non-Intrusive Floating Top Chat Message Capsule (Dynamic Heads-Up) -->
       <div id="floatingChatToast" class="floating-chat-toast" onclick="handleFloatingToastClick(event)" aria-live="polite" style="display: none;">
@@ -1216,16 +1031,16 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
         <!-- Algorithmic Horizon Switcher (Titan-Killer BYO Algorithm) -->
         <div id="algorithmicHorizonBar" class="algo-horizon-bar" style="display: flex; gap: 8px; overflow-x: auto; padding: 10px 4px 6px; margin-bottom: 12px; scrollbar-width: none;">
           <button type="button" class="algo-pill active" id="algoPillChronological" onclick="switchAlgorithmicHorizon('chronological', this)" style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 9999px; border: 1px solid rgba(56, 189, 248, 0.4); background: rgba(56, 189, 248, 0.15); color: #38bdf8; font-size: 0.78rem; font-weight: 700; cursor: pointer; white-space: nowrap; transition: all 0.2s;">
-            <span>⏱️ Chronological</span>
+            <span>Following</span>
           </button>
           <button type="button" class="algo-pill" id="algoPillCurated" onclick="switchAlgorithmicHorizon('curated', this)" style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 9999px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.05); color: #94a3b8; font-size: 0.78rem; font-weight: 700; cursor: pointer; white-space: nowrap; transition: all 0.2s;">
-            <span>🧠 High Signal Curated</span>
+            <span>For You</span>
           </button>
           <button type="button" class="algo-pill" id="algoPillViral" onclick="switchAlgorithmicHorizon('viral', this)" style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 9999px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.05); color: #94a3b8; font-size: 0.78rem; font-weight: 700; cursor: pointer; white-space: nowrap; transition: all 0.2s;">
-            <span>🚀 Viral Swarm</span>
+            <span>Trending</span>
           </button>
           <button type="button" class="algo-pill" id="algoPillCircles" onclick="switchAlgorithmicHorizon('circles', this)" style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 9999px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(255, 255, 255, 0.05); color: #94a3b8; font-size: 0.78rem; font-weight: 700; cursor: pointer; white-space: nowrap; transition: all 0.2s;">
-            <span>⭕ P2P Circles</span>
+            <span>Circles</span>
           </button>
         </div>
 
@@ -1587,7 +1402,7 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
                     <span class="media-btn-label">Live</span>
                   </button>
                   <!-- 2. Photo/video -->
-                  <button type="button" class="composer-media-btn" id="composerAddPhotoBtn" title="Photo/video" onclick="document.getElementById('realFeedFileInput').click();">
+                  <button type="button" class="composer-media-btn" id="composerAddPhotoBtn" title="Photo/video" onclick="var _fi=document.getElementById('realFeedFileInput');if(_fi){_fi.value='';_fi.click();}">
                     <svg viewBox="0 0 24 24" fill="#45bd62"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-1 16H6c-.55 0-1-.45-1-1V6c0-.55.45-1 1-1h12c.55 0 1 .45 1 1v12c0 .55-.45 1-1 1zm-4.5-5.5l-2.5 3.01L9.5 14l-3 4h11l-3.5-4.5z"/><circle cx="8.5" cy="8.5" r="1.5"/></svg>
                     <span class="media-btn-label">Photo/Video</span>
                   </button>
@@ -1763,7 +1578,7 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
         <!-- Instagram Feed Cards Stream -->
         <div id="feedPostsStream" style="display: flex; flex-direction: column; gap: 1.5rem;">
           <!-- Pinned Community Announcements Banner (Facebook/Discord Parity) -->
-          <div id="communityAnnouncementsBanner" class="community-announcements-banner" style="margin: 0 0 0.5rem 0; padding: 12px 16px; border-radius: 14px; background: linear-gradient(135deg, rgba(30,58,138,0.35), rgba(15,23,42,0.85)); border: 1px solid rgba(56,189,248,0.3); box-shadow: 0 4px 20px rgba(0,0,0,0.3); display: flex; flex-direction: column; gap: 6px;">
+          <div id="communityAnnouncementsBanner" class="community-announcements-banner" style="display: none; margin: 0 0 0.5rem 0; padding: 12px 16px; border-radius: 14px; background: linear-gradient(135deg, rgba(30,58,138,0.35), rgba(15,23,42,0.85)); border: 1px solid rgba(56,189,248,0.3); box-shadow: 0 4px 20px rgba(0,0,0,0.3); flex-direction: column; gap: 6px;">
             <div style="display: flex; align-items: center; justify-content: space-between;">
               <div style="display: flex; align-items: center; gap: 8px;">
                 <span style="font-size: 1.1rem;">📌</span>
@@ -2262,29 +2077,29 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
         <div id="sovraBleMeshRadarCard" style="width: 100%; background: linear-gradient(135deg, rgba(15, 23, 42, 0.95), rgba(6, 14, 26, 0.98)); border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 16px; padding: 1rem 1.25rem; margin-bottom: 1.25rem; box-shadow: 0 10px 30px rgba(0,0,0,0.5); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);">
           <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; border-bottom: 1px solid rgba(56, 189, 248, 0.18); padding-bottom: 0.75rem; margin-bottom: 0.85rem;">
             <div>
-              <div style="font-size: 1rem; font-weight: 800; color: #38bdf8; display: flex; align-items: center; gap: 6px; letter-spacing: 0.02em;">
-                <span>📡</span> <span>Offline Mesh Radar &amp; Message Relay</span>
-                <span id="bleRadarTransportBadge" style="font-size: 0.65rem; background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4); padding: 1px 7px; border-radius: 999px; font-weight: 800;">GATT 5.3 Active</span>
+              <div style="font-size: 1rem; font-weight: 800; color: #38bdf8; display: flex; align-items: center; gap: 6px; letter-spacing: 0.02em; flex-wrap: wrap;">
+                <span>📡</span> <span>Offline Bluetooth Mesh</span>
+                <span id="bleRadarTransportBadge" style="font-size: 0.65rem; background: rgba(148, 163, 184, 0.18); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.35); padding: 1px 7px; border-radius: 999px; font-weight: 700;">Checking BLE…</span>
               </div>
               <div id="bleRadarStatusText" style="font-size: 0.75rem; color: #94a3b8; margin-top: 2px;">
-                ● 3 Verified Bluetooth Mesh Peers in physical range • Zero Internet Required
+                ● 0 Bluetooth peers detected yet • Tap Scan BLE
               </div>
               <div id="bleRadarPlatformNotice" style="display: none; background: rgba(56, 189, 248, 0.1); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 8px; padding: 6px 10px; margin-top: 6px; font-size: 0.7rem; color: #7dd3fc; line-height: 1.35;">
-                <span style="font-weight: 700;">🌐 Safari iOS &amp; Firefox Multi-Transport:</span> Web Bluetooth is restricted by Apple/Mozilla. Sovra automatically routes offline proximity discovery over high-speed Local Wi-Fi Subnet &amp; WebRTC Mesh.
+                BLE advertising &amp; background mesh require the Sovra Android App. On this browser, only supported actions are shown.
               </div>
             </div>
             <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
-              <button type="button" id="bleHardwareScanBtn" onclick="window.SovraBleMeshRadar && window.SovraBleMeshRadar.scanBleDevices()" title="Trigger Web Direct Bluetooth Hardware Discovery" style="background: rgba(56, 189, 248, 0.2); border: 1px solid #38bdf8; color: #fff; font-size: 0.72rem; font-weight: 700; padding: 5px 11px; border-radius: 8px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px;">
-                <span>🔍</span> <span>Scan BLE</span>
+              <button type="button" id="bleHardwareScanBtn" onclick="window.SovraBleMeshRadar && window.SovraBleMeshRadar.scanBleDevices()" title="Scan nearby Bluetooth LE Sovra devices" style="background: rgba(56, 189, 248, 0.2); border: 1px solid #38bdf8; color: #fff; font-size: 0.72rem; font-weight: 700; padding: 5px 11px; border-radius: 8px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px;">
+                <span>Scan BLE</span>
               </button>
-              <button type="button" id="bleBeaconBroadcastBtn" onclick="window.SovraBleMeshRadar && window.SovraBleMeshRadar.toggleBleBeaconBroadcast()" title="Broadcast signed cryptographic proximity beacon" style="background: rgba(16, 185, 129, 0.2); border: 1px solid #10b981; color: #34d399; font-size: 0.72rem; font-weight: 700; padding: 5px 11px; border-radius: 8px; cursor: pointer;">
-                📻 Beacon: ON
+              <button type="button" id="bleBeaconBroadcastBtn" onclick="window.SovraBleMeshRadar && window.SovraBleMeshRadar.toggleBleBeaconBroadcast()" title="Broadcast real BLE GATT advertisement (Android/iOS native app only)" style="display: none; background: rgba(148, 163, 184, 0.16); border: 1px solid rgba(148, 163, 184, 0.4); color: #cbd5e1; font-size: 0.72rem; font-weight: 700; padding: 5px 11px; border-radius: 8px; cursor: pointer;">
+                Beacon: OFF
               </button>
-              <button type="button" id="bleRelayOfflineBtn" onclick="window.SovraBleMeshRadar && window.SovraBleMeshRadar.promptSendOfflinePacket()" title="Queue Store-and-Forward packet for nearby mesh relay" style="background: rgba(168, 85, 247, 0.2); border: 1px solid #a855f7; color: #d8b4fe; font-size: 0.72rem; font-weight: 700; padding: 5px 11px; border-radius: 8px; cursor: pointer;">
-                ✉️ DTN Relay
+              <button type="button" id="bleRelayOfflineBtn" onclick="window.SovraBleMeshRadar && window.SovraBleMeshRadar.promptSendOfflinePacket()" title="Send compact text or SOS message via BLE / queue for nearby peer" style="background: rgba(168, 85, 247, 0.2); border: 1px solid #a855f7; color: #d8b4fe; font-size: 0.72rem; font-weight: 700; padding: 5px 11px; border-radius: 8px; cursor: pointer;">
+                Text / SOS
               </button>
-              <button type="button" id="bleSyncNearbyBtn" onclick="window.SovraBleMeshRadar && window.SovraBleMeshRadar.syncAllNearbyPeers()" title="Bilateral epidemic sync with nearest peer" style="background: rgba(245, 158, 11, 0.2); border: 1px solid #f59e0b; color: #fbbf24; font-size: 0.72rem; font-weight: 700; padding: 5px 11px; border-radius: 8px; cursor: pointer;">
-                ⚡ Sync Mesh
+              <button type="button" id="bleSyncNearbyBtn" onclick="window.SovraBleMeshRadar && window.SovraBleMeshRadar.syncAllNearbyPeers()" title="Retry queued offline packets to detected nearby BLE peers" style="background: rgba(245, 158, 11, 0.2); border: 1px solid #f59e0b; color: #fbbf24; font-size: 0.72rem; font-weight: 700; padding: 5px 11px; border-radius: 8px; cursor: pointer;">
+                Flush Queue
               </button>
             </div>
           </div>
@@ -3888,147 +3703,6 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
         </div>
       </div>
 
-      <!-- 4. E2EE Voice/Video Call Modal -->
-      <div class="wa-modal-overlay" id="e2eeCallModal" style="display: none; z-index: 999998;">
-        <div class="wa-modal-card" id="e2eeCallModalCard" style="text-align: center; max-width: 360px;" onclick="event.stopPropagation()">
-          <!-- Audio Call Stage -->
-          <div id="callAudioStage">
-            <div class="call-avatar-ripple" id="callAvatarIcon" style="background: #10b981;">A</div>
-            <div style="font-size: 1.25rem; font-weight: 700; color: #e9edef;" id="callPeerName">Peer</div>
-            <div style="font-size: 0.78rem; color: #34d399; margin: 0.35rem 0 1rem 0;" id="callStatusText">
-              🔒 Sovra End-to-End Encrypted Call
-            </div>
-            <!-- Microphone / Camera Blocked in Browser Banner -->
-            <div id="callMediaBlockedBanner" style="display: none; margin: 10px 0; padding: 10px 12px; background: rgba(245, 158, 11, 0.15); border: 1px solid rgba(245, 158, 11, 0.4); border-radius: 12px; text-align: center;">
-              <div style="font-size: 0.78rem; font-weight: 700; color: #fbbf24; margin-bottom: 4px;">
-                ⚠️ Microphone / Camera Disabled
-              </div>
-              <div style="font-size: 0.72rem; color: #cbd5e1; line-height: 1.4; margin-bottom: 8px;">
-                You are in <b>Listen Mode</b> (you can hear the other person). Tap 🔒 in browser address bar to allow Mic, or tap below:
-              </div>
-              <button type="button" onclick="requestCallMediaPermissionsAgain()" style="background: linear-gradient(135deg, #10b981, #059669); border: none; color: #fff; font-size: 0.74rem; font-weight: 700; padding: 6px 14px; border-radius: 8px; cursor: pointer;">
-                🎙️ Allow Microphone Now
-              </button>
-            </div>
-            <!-- Insecure Context / HTTPS Helper for Mobile WebRTC Calling -->
-            <div id="callHttpsSwitchWrap" style="display: none; margin: 12px 0; padding: 12px; background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 12px; text-align: center;">
-              <div style="font-size: 0.76rem; color: #fca5a5; margin-bottom: 8px; line-height: 1.4;">
-                ⚠️ Mobile browsers block Camera &amp; Mic on insecure HTTP LAN. Switch to HTTPS to enable WebRTC calling:
-              </div>
-              <a id="callHttpsSwitchBtn" href="#" style="display: inline-block; background: #38bdf8; color: #030712; font-weight: 700; font-size: 0.78rem; padding: 6px 14px; border-radius: 8px; text-decoration: none; margin-bottom: 6px;">
-                🚀 Switch to HTTPS (Port 3443)
-              </a>
-              <div style="font-size: 0.68rem; color: #94a3b8;">
-                (Tap 'Advanced' &rarr; 'Proceed' when browser asks)
-              </div>
-            </div>
-            <div id="callWaveformContainer" style="display: none; justify-content: center; align-items: center; gap: 4px; height: 28px; margin: 0.5rem 0 1.25rem 0;">
-              <span class="call-wave-bar" style="width: 4px; height: 12px; background: #34d399; border-radius: 2px; animation: callWave 0.8s infinite alternate ease-in-out;"></span>
-              <span class="call-wave-bar" style="width: 4px; height: 22px; background: #10b981; border-radius: 2px; animation: callWave 0.6s infinite alternate ease-in-out 0.15s;"></span>
-              <span class="call-wave-bar" style="width: 4px; height: 16px; background: #38bdf8; border-radius: 2px; animation: callWave 1.1s infinite alternate ease-in-out 0.3s;"></span>
-              <span class="call-wave-bar" style="width: 4px; height: 26px; background: #10b981; border-radius: 2px; animation: callWave 0.7s infinite alternate ease-in-out 0.1s;"></span>
-              <span class="call-wave-bar" style="width: 4px; height: 14px; background: #34d399; border-radius: 2px; animation: callWave 0.9s infinite alternate ease-in-out 0.25s;"></span>
-            </div>
-            <div id="callSwitchToVideoPillWrap" style="margin-top: 14px; display: flex; justify-content: center;">
-              <button id="callSwitchToVideoPillBtn" type="button" onclick="switchCallMode('video')" style="display: inline-flex; align-items: center; gap: 8px; background: rgba(56, 189, 248, 0.16); border: 1.5px solid rgba(56, 189, 248, 0.45); color: #38bdf8; border-radius: 24px; padding: 7px 16px; font-size: 0.8rem; font-weight: 700; cursor: pointer; box-shadow: 0 4px 14px rgba(56, 189, 248, 0.2); transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);">
-                📹 Switch to Video Call
-              </button>
-            </div>
-            <div id="callDirectConnectWrap" style="margin-top: 14px; display: flex; justify-content: center; gap: 8px; flex-wrap: wrap;">
-              <button id="callDirectConnectBtn" type="button" onclick="forceConnectCallTest()" style="background: rgba(56, 189, 248, 0.15); border: 1px solid rgba(56, 189, 248, 0.3); color: #38bdf8; border-radius: 20px; padding: 4px 10px; font-size: 0.72rem; font-weight: 700; cursor: pointer;">
-                ⚡ Direct P2P
-              </button>
-              <button id="callFirewallBypassBtn" type="button" onclick="switchCallToTlsRelay()" style="background: rgba(234, 179, 8, 0.18); border: 1px solid rgba(234, 179, 8, 0.45); color: #fde047; border-radius: 20px; padding: 4px 10px; font-size: 0.72rem; font-weight: 700; cursor: pointer;">
-                🛡️ Dubai / UAE Bypass
-              </button>
-            </div>
-          </div>
-
-          <!-- Video Call Stage -->
-          <div id="callVideoStage" style="display: none; position: relative; width: 100%; height: 100%; min-height: 400px; flex: 1; overflow: hidden; background: #060b13; border-radius: 18px;">
-            <!-- Remote Video Screen -->
-            <div id="remoteVideoContainer" onclick="if(window.resumeRemoteVideoPlayback)window.resumeRemoteVideoPlayback();" style="position: absolute; inset: 0; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: #070d18; cursor: pointer;">
-              <video id="remoteVideoFeed" autoplay playsinline muted webkit-playsinline style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; z-index: 1;"></video>
-              <audio id="remoteAudioPlayer" autoplay playsinline style="display: none;"></audio>
-              
-              <!-- Fallback Avatar overlay when remote video is connecting or remote camera is off -->
-              <div id="remoteVideoFallback" style="display: flex; position: absolute; inset: 0; flex-direction: column; align-items: center; justify-content: center; background: radial-gradient(circle at center, rgba(30, 41, 59, 0.9) 0%, rgba(10, 15, 29, 0.98) 100%); z-index: 2;">
-                <div class="call-avatar-ripple" id="remoteFallbackAvatarIcon" style="background: #6366f1; width: 90px; height: 90px; font-size: 2.2rem;">E</div>
-                <div style="font-size: 1.25rem; font-weight: 800; color: #fff; margin-top: 14px;" id="remoteFallbackPeerName">ewan</div>
-                <div style="font-size: 0.78rem; color: #38bdf8; margin-top: 4px; font-family: monospace;" id="remoteFallbackStatusText">🔒 NOISE_XX E2EE • VIDEO CONNECTING...</div>
-                <div id="remoteCameraMutedNotice" style="display: none; background: rgba(239, 68, 68, 0.2); border: 1px solid rgba(239, 68, 68, 0.4); color: #fca5a5; font-size: 0.75rem; font-weight: 700; border-radius: 12px; padding: 4px 10px; margin-top: 8px;">📷 Peer turned off camera</div>
-                <div style="font-size: 0.7rem; color: #94a3b8; margin-top: 8px;">Tap anywhere to resume stream</div>
-              </div>
-
-              <!-- Hidden Canvas for high-tech peer video generation -->
-              <canvas id="peerVideoCanvas" width="640" height="360" style="display: none;"></canvas>
-            </div>
-
-            <!-- Top Video HUD (Status, Encryption, Timer, Fullscreen) -->
-            <div id="callVideoHudTop" style="position: absolute; top: 14px; left: 16px; right: 16px; display: flex; justify-content: space-between; align-items: center; z-index: 15; pointer-events: none;">
-              <div style="display: flex; align-items: center; gap: 8px; background: rgba(11, 18, 33, 0.82); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); padding: 5px 12px; border-radius: 20px; border: 1px solid rgba(56, 189, 248, 0.3); box-shadow: 0 4px 12px rgba(0,0,0,0.4);">
-                <span style="width: 8px; height: 8px; border-radius: 50%; background: #22c55e; box-shadow: 0 0 8px #22c55e; display: inline-block;"></span>
-                <span style="font-size: 0.74rem; font-weight: 800; color: #f8fafc; letter-spacing: 0.04em;">LIVE HD 1080p</span>
-                <span style="font-size: 0.7rem; color: #38bdf8;">• 🔒 E2EE P2P</span>
-                <span style="font-size: 0.72rem; color: #94a3b8; font-family: monospace; font-weight: 700; margin-left: 2px;" id="callVideoTimer">0:00</span>
-              </div>
-              <div style="display: flex; align-items: center; gap: 8px; pointer-events: auto;">
-                <button type="button" id="callTopVoiceModeBtn" onclick="switchCallMode('audio')" style="background: rgba(11, 18, 33, 0.82); backdrop-filter: blur(8px); border: 1px solid rgba(255,255,255,0.2); color: #e2e8f0; border-radius: 20px; padding: 4px 10px; font-size: 0.72rem; font-weight: 700; cursor: pointer; display: flex; align-items: center; gap: 5px;" title="Switch back to Voice Call">
-                  📱 Voice Mode
-                </button>
-                <button type="button" onclick="toggleVideoCallFullscreen()" style="background: rgba(11, 18, 33, 0.82); backdrop-filter: blur(8px); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; border-radius: 8px; width: 32px; height: 32px; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 0.85rem;" title="Toggle Fullscreen">⛶</button>
-              </div>
-            </div>
-
-            <!-- Bottom-Left Peer Label on Video -->
-            <div style="position: absolute; bottom: 82px; left: 18px; z-index: 15; pointer-events: none; background: rgba(11, 18, 33, 0.75); backdrop-filter: blur(8px); padding: 4px 10px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.14); display: flex; align-items: center; gap: 6px;">
-              <span style="font-size: 0.8rem; font-weight: 700; color: #fff;" id="callVideoPeerBadge">ewan</span>
-              <span style="font-size: 0.65rem; color: #34d399;">● Online</span>
-            </div>
-
-            <!-- Local Self-View PiP (Picture in Picture) -->
-            <div id="localVideoContainer" style="position: absolute; bottom: 82px; right: 18px; width: 140px; height: 105px; border-radius: 12px; overflow: hidden; border: 2px solid rgba(56, 189, 248, 0.65); box-shadow: 0 8px 24px rgba(0,0,0,0.7); background: #0f172a; z-index: 20;">
-              <video id="localVideoFeed" autoplay playsinline muted style="width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); display: block;"></video>
-              <div id="localVideoOffOverlay" style="display: none; position: absolute; inset: 0; background: rgba(15, 23, 42, 0.92); flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: #94a3b8; font-size: 0.68rem; font-weight: 700;">
-                <span style="font-size: 1.1rem;">📷</span>
-                <span>Camera Off</span>
-              </div>
-              <button type="button" id="pipDirectFlipBtn" onclick="flipCallCamera()" title="Flip Camera (Front / Rear)" style="position: absolute; top: 4px; right: 4px; background: #0f172a; border: 1px solid rgba(255,255,255,0.3); color: #fff; width: 26px; height: 26px; border-radius: 6px; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 0.75rem; z-index: 25;">🔄</button>
-              <span style="position: absolute; bottom: 4px; left: 6px; font-size: 0.58rem; font-weight: 800; color: #fff; background: rgba(0,0,0,0.65); padding: 1px 5px; border-radius: 4px; letter-spacing: 0.05em;">YOU</span>
-            </div>
-          </div>
-
-          <!-- Shared Controls Dock -->
-          <div class="call-controls-wrapper" id="callControlsWrapper" style="display: flex; justify-content: center; gap: 0.85rem; align-items: center; margin-top: 1rem; flex-wrap: wrap;">
-            <button class="chat-btn-round" id="callMuteBtn" style="background: #202c33; width: 48px; height: 48px; font-size: 1.2rem;" title="Mute / Unmute Microphone" onclick="toggleCallMute()">🎙️</button>
-            <button class="chat-btn-round" id="callVideoBtn" style="background: #202c33; width: 48px; height: 48px; font-size: 1.2rem;" title="Switch to Video Call / Toggle Camera" onclick="toggleCallVideo()">📹</button>
-            <button class="chat-btn-round" id="callFlipCamBtn" style="background: #202c33; width: 48px; height: 48px; font-size: 1.2rem;" title="Flip Camera (Front/Back)" onclick="flipCallCamera()">🔄</button>
-            <button class="chat-btn-round" id="callInCallChatBtn" style="background: #202c33; width: 48px; height: 48px; font-size: 1.2rem;" title="In-Call Text Chat" onclick="toggleInCallChat()">💬</button>
-            <button class="chat-btn-round" id="callModeSwitchBtn" style="background: #202c33; width: 48px; height: 48px; font-size: 1.2rem;" title="Switch Video / Voice Call Mode" onclick="toggleCallMode()">⇄</button>
-            <button class="chat-btn-round" id="callEndBtn" style="background: #ef4444; color: #fff; width: 48px; height: 48px; font-size: 1.2rem;" title="End Call" onclick="endE2eeCall()">📞</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- 5. E2EE Incoming Call Ringing Modal -->
-      <div class="wa-modal-overlay" id="incomingCallModal" style="display: none; z-index: 999999;">
-        <div class="wa-modal-card" style="text-align: center; max-width: 360px; padding: 2rem 1.5rem; border: 1px solid rgba(34, 197, 94, 0.4); box-shadow: 0 0 35px rgba(34, 197, 94, 0.25);" onclick="event.stopPropagation()">
-          <div class="call-avatar-ripple" id="incomingCallAvatarIcon" style="background: #10b981;">📞</div>
-          <div style="font-size: 1.35rem; font-weight: 800; color: #fff; margin-top: 1rem;" id="incomingCallCallerName">Peer</div>
-          <div style="font-size: 0.8rem; color: #34d399; margin: 0.35rem 0 1.5rem 0;" id="incomingCallSubtitle">
-            Incoming Sovra E2EE Voice Call
-          </div>
-          <div style="display: flex; justify-content: center; gap: 2rem;">
-            <button class="chat-btn-round" id="incomingCallDeclineBtn" style="background: #ef4444; color: #fff; width: 56px; height: 56px; font-size: 1.35rem; box-shadow: 0 4px 14px rgba(239, 68, 68, 0.5);" title="Decline Call" onclick="declineIncomingCall()">
-              📞
-            </button>
-            <button class="chat-btn-round" id="incomingCallAcceptBtn" style="background: #22c55e; color: #fff; width: 56px; height: 56px; font-size: 1.35rem; box-shadow: 0 4px 14px rgba(34, 197, 94, 0.5);" title="Accept Call" onclick="acceptIncomingCall()">
-              📞
-            </button>
-          </div>
-        </div>
-      </div>
-
       <!-- WhatsApp-Grade 1-on-1 WebRTC Audio/Video Call Overlay -->
       <div id="spatialCallOverlay" role="dialog" aria-modal="true" style="display: none; position: fixed; inset: 0; z-index: 999998; background: rgba(5, 8, 16, 0.92); backdrop-filter: blur(25px); -webkit-backdrop-filter: blur(25px); align-items: center; justify-content: center; padding: 1.5rem 1rem;">
         <div id="spatialCallCard" style="background: linear-gradient(160deg, #0b1329, #080d1a); border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 28px; width: 100%; max-width: 420px; box-shadow: 0 30px 80px rgba(0,0,0,0.85); overflow: hidden; position: relative; display: flex; flex-direction: column; align-items: center; padding: 2.25rem 1.5rem; color: #f8fafc; font-family: system-ui, -apple-system, sans-serif;">
@@ -4124,35 +3798,6 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
             📞
           </button>
         </div>
-      </div>
-
-      <!-- In-Call Messaging Drawer / Overlay (WhatsApp Web Grade Realtime Text Chat During Call) -->
-      <div id="inCallChatDrawer" style="display: none; position: fixed; bottom: 0; left: 50%; transform: translateX(-50%); width: 100%; max-width: 440px; height: 380px; max-height: 70vh; background: rgba(11, 18, 33, 0.96); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-top-left-radius: 20px; border-top-right-radius: 20px; border: 1px solid rgba(56, 189, 248, 0.35); border-bottom: none; box-shadow: 0 -12px 40px rgba(0,0,0,0.85); z-index: 1000001; flex-direction: column; overflow: hidden; font-family: system-ui, -apple-system, sans-serif;">
-        <!-- Header -->
-        <div style="display: flex; align-items: center; justify-content: space-between; padding: 10px 16px; border-bottom: 1px solid rgba(255,255,255,0.08); background: rgba(15, 23, 42, 0.8);">
-          <div style="display: flex; align-items: center; gap: 8px;">
-            <span style="font-size: 1rem;">💬</span>
-            <div>
-              <div style="font-size: 0.85rem; font-weight: 700; color: #fff;" id="inCallChatTitle">In-Call E2EE Chat</div>
-              <div style="font-size: 0.65rem; color: #34d399;">🔒 End-to-End Encrypted via Mesh &amp; DataChannel</div>
-            </div>
-          </div>
-          <div style="display: flex; align-items: center; gap: 8px;">
-            <button type="button" id="btnMinimizeCallToChat" onclick="minimizeCallToFullChat()" title="Minimize Call to PiP &amp; Open Full Chat" style="background: rgba(56, 189, 248, 0.15); border: 1px solid rgba(56, 189, 248, 0.4); color: #38bdf8; font-size: 0.7rem; font-weight: 700; padding: 4px 8px; border-radius: 8px; cursor: pointer; display: flex; align-items: center; gap: 4px;">
-              ↙ Full Chat
-            </button>
-            <button type="button" onclick="toggleInCallChat()" title="Close Chat Drawer" style="background: none; border: none; color: #94a3b8; font-size: 1.2rem; cursor: pointer; padding: 0 4px;">✕</button>
-          </div>
-        </div>
-        <!-- Messages List -->
-        <div id="inCallMessagesList" style="flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px;">
-          <div style="text-align: center; color: #64748b; font-size: 0.72rem; margin: auto 0;">Send messages in real-time during this call. Encrypted P2P.</div>
-        </div>
-        <!-- Input Bar -->
-        <form id="inCallChatForm" onsubmit="event.preventDefault(); sendInCallMessage();" style="display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: rgba(15, 23, 42, 0.95); border-top: 1px solid rgba(255,255,255,0.08); margin: 0;">
-          <input type="text" id="inCallTextInput" placeholder="Type encrypted message in call..." autocomplete="off" style="flex: 1; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.15); border-radius: 20px; padding: 8px 14px; color: #fff; font-size: 0.82rem; outline: none;" />
-          <button type="submit" id="inCallSendBtn" style="background: #0284c7; border: none; color: #fff; width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: pointer; font-size: 0.9rem;" title="Send Message">➤</button>
-        </form>
       </div>
 
       <!-- 6. New Direct Chat Picker Modal -->
@@ -4484,17 +4129,17 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
       <!-- Watch Hub Top Segmented Switcher (Shorts | Videos | Live) -->
       <div class="watch-hub-segmented-header" id="watchSegmentedBar" style="display: flex; justify-content: center; width: 100%; margin: 4px 0 12px; z-index: 50; position: relative;">
         <div style="display: inline-flex; background: rgba(15, 23, 42, 0.75); backdrop-filter: blur(12px); border: 1px solid rgba(255,255,255,0.12); border-radius: 999px; padding: 4px; gap: 4px;">
-          <button type="button" class="watch-seg-pill" id="watchSegShorts" onclick="switchWatchSubTab('shorts')" style="border: none; border-radius: 999px; padding: 6px 16px; font-weight: 700; font-size: 0.82rem; cursor: pointer; transition: all 0.2s; background: transparent; color: #94a3b8; display: flex; align-items: center; gap: 6px;">
-            <span>📱</span> <span>Shorts</span>
+          <button type="button" class="watch-seg-pill" id="watchSegShorts" onclick="switchWatchSubTab('shorts')" style="border: none; border-radius: 999px; padding: 6px 14px; font-weight: 700; font-size: 0.8rem; cursor: pointer; transition: all 0.2s; background: transparent; color: #94a3b8; display: flex; align-items: center; gap: 5px;">
+            <span>Shorts</span>
           </button>
-          <button type="button" class="watch-seg-pill active" id="watchSegVideos" onclick="switchWatchSubTab('videos')" style="border: none; border-radius: 999px; padding: 6px 16px; font-weight: 700; font-size: 0.82rem; cursor: pointer; transition: all 0.2s; background: linear-gradient(135deg, #0284c7, #38bdf8); color: #fff; display: flex; align-items: center; gap: 6px; box-shadow: 0 2px 8px rgba(56, 189, 248, 0.35);">
-            <span>📺</span> <span>Videos</span>
+          <button type="button" class="watch-seg-pill active" id="watchSegVideos" onclick="switchWatchSubTab('videos')" style="border: none; border-radius: 999px; padding: 6px 14px; font-weight: 700; font-size: 0.8rem; cursor: pointer; transition: all 0.2s; background: linear-gradient(135deg, #0284c7, #38bdf8); color: #fff; display: flex; align-items: center; gap: 5px; box-shadow: 0 2px 8px rgba(56, 189, 248, 0.35);">
+            <span>Videos</span>
           </button>
-          <button type="button" class="watch-seg-pill" id="watchSegLive" onclick="switchWatchSubTab('live')" style="border: none; border-radius: 999px; padding: 6px 16px; font-weight: 700; font-size: 0.82rem; cursor: pointer; transition: all 0.2s; background: transparent; color: #94a3b8; display: flex; align-items: center; gap: 6px;">
-            <span style="color: #ef4444;">🔴</span> <span>Live</span>
+          <button type="button" class="watch-seg-pill" id="watchSegLive" onclick="switchWatchSubTab('live')" style="border: none; border-radius: 999px; padding: 6px 14px; font-weight: 700; font-size: 0.8rem; cursor: pointer; transition: all 0.2s; background: transparent; color: #94a3b8; display: flex; align-items: center; gap: 5px;">
+            <span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:#ef4444;"></span> <span>Live</span>
           </button>
-          <button type="button" class="watch-seg-pill" id="watchSegOffline" onclick="switchWatchSubTab('offline')" style="border: none; border-radius: 999px; padding: 6px 16px; font-weight: 700; font-size: 0.82rem; cursor: pointer; transition: all 0.2s; background: transparent; color: #94a3b8; display: flex; align-items: center; gap: 6px;">
-            <span>💾</span> <span>Offline</span>
+          <button type="button" class="watch-seg-pill" id="watchSegOffline" onclick="switchWatchSubTab('offline')" style="border: none; border-radius: 999px; padding: 6px 14px; font-weight: 700; font-size: 0.8rem; cursor: pointer; transition: all 0.2s; background: transparent; color: #94a3b8; display: flex; align-items: center; gap: 5px;">
+            <span>Offline</span>
           </button>
         </div>
       </div>
@@ -4733,7 +4378,7 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
             <!-- Stats & Video Actions Row (Horizontal Smooth-Scrolling Pill Bar) -->
             <div class="yt-actions-bar">
               <div class="yt-video-stats-text" id="ytVideoStats">
-                <b>284,512 views</b> &bull; Premiered 2 hours ago &bull; <span style="color: #10b981; font-weight: 600; display: inline-flex; align-items: center; gap: 4px;"><span>✓</span> Verified Stream</span>
+                <b>${escapeHtml(safeVideosCatalog[0].viewsText || '1 view')}</b> &bull; ${escapeHtml(safeVideosCatalog[0].publishedAt || 'Official Launch Broadcast')} &bull; <span style="color: #10b981; font-weight: 600; display: inline-flex; align-items: center; gap: 4px;"><span>✓</span> Verified</span>
               </div>
 
               <div class="yt-actions-scroll">
@@ -4813,12 +4458,12 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
 
               <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
                 <!-- Community Seeder Health Capsule -->
-                <span id="ytSeederHealthCapsule" class="yt-seeder-health-capsule" style="display: inline-flex; align-items: center; gap: 5px; background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 20px; padding: 4px 10px; font-size: 0.74rem; color: #34d399; font-weight: 700;">
-                  <span>🟢</span> <span id="ytSeederCountText">⚡ 4K 60fps • High Bitrate Swarm</span>
+                <span id="ytSeederHealthCapsule" class="yt-seeder-health-capsule" style="display: inline-flex; align-items: center; gap: 5px; background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 20px; padding: 4px 10px; font-size: 0.72rem; color: #34d399; font-weight: 700;">
+                  <span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:#10b981;"></span> <span id="ytSeederCountText">P2P Stream Ready</span>
                 </span>
                 <!-- Smart Telemetry Capsule -->
-                <span class="yt-telemetry-pill" style="display: inline-flex; align-items: center; gap: 5px; background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 20px; padding: 4px 10px; font-size: 0.74rem; color: #38bdf8; font-weight: 700;">
-                  <span>⚡</span> <span>⚡ Ultra-Low Latency • Lossless</span>
+                <span class="yt-telemetry-pill" style="display: inline-flex; align-items: center; gap: 5px; background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 20px; padding: 4px 10px; font-size: 0.72rem; color: #38bdf8; font-weight: 700;">
+                  <span>Adaptive HLS</span>
                 </span>
 
                 <button class="btn-subscribe" id="btnSubscribe" onclick="toggleYtSubscribe()">Subscribe</button>
@@ -4833,12 +4478,10 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
 
             <!-- Expandable Description Box with Clickable Chapters -->
             <div class="yt-desc-box collapsed" id="ytDescBox">
-              <div id="ytSummaryBox" style="${safeVideosCatalog[0].summary ? 'display: block;' : 'display: none;'} background: rgba(168, 85, 247, 0.12); border: 1px solid rgba(168, 85, 247, 0.35); border-radius: 8px; padding: 10px 14px; margin-bottom: 0.85rem; font-size: 0.82rem; color: #e9d5ff; line-height: 1.5; backdrop-filter: blur(8px);">
-                <div style="font-weight: 700; color: #c084fc; margin-bottom: 5px; display: flex; align-items: center; gap: 6px; font-size: 0.8rem;">
-                  <span>🧠</span> <span>Smart AI / Mesh Summary (TL;DR)</span>
-                </div>
-                <div id="ytSummaryText" style="white-space: pre-line; color: #f3e8ff;">${safeVideosCatalog[0].summary || ''}</div>
-              </div>
+              <details id="ytSummaryBox" class="yt-summary-collapse" style="${safeVideosCatalog[0].summary ? 'display: block;' : 'display: none;'}">
+                <summary>Video Summary</summary>
+                <div id="ytSummaryText" style="white-space: pre-line; color: #e2e8f0; font-size: 0.8rem; line-height: 1.48; margin-top: 6px;">${safeVideosCatalog[0].summary || ''}</div>
+              </details>
               <div id="ytDescText">
                 ${safeVideosCatalog[0].description || ''}
               </div>
@@ -5385,14 +5028,16 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
             </div>
             <div class="profile-actions-wrap">
               <div class="profile-actions-dock" id="profileActionsDock">
-                <button class="profile-btn profile-btn-primary profile-btn-icon-only" id="profileEditBtn" onclick="openEditProfileModal()" aria-label="Edit Profile" title="Edit Profile" style="background: rgba(56, 189, 248, 0.16); border: 1px solid rgba(56, 189, 248, 0.38); color: #38bdf8;">
-                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>
+                <button class="profile-btn profile-btn-primary profile-btn-labeled" id="profileEditBtn" onclick="openEditProfileModal()" aria-label="Edit Profile" title="Edit Profile">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>
+                  <span class="profile-btn-label">Edit<span class="profile-btn-label-extra"> Profile</span></span>
                 </button>
-                <button class="profile-btn profile-btn-secondary profile-btn-icon-only" id="profileOpenWalletBtn" onclick="openFullPageWallet()" aria-label="Open Sovereign Wallet" title="Sovereign Wallet" style="background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.38); color: #34d399;">
-                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg>
+                <button class="profile-btn profile-btn-secondary profile-btn-labeled" id="profileOpenWalletBtn" onclick="openFullPageWallet()" aria-label="Open Sovereign Wallet" title="Sovereign Wallet">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg>
+                  <span class="profile-btn-label">Wallet</span>
                 </button>
-                <button class="profile-btn profile-btn-secondary profile-btn-icon-only" id="profileShareBtn" onclick="openShareProfileModal(event)" aria-label="Share Profile" title="Share Profile" style="background: rgba(168, 85, 247, 0.16); border: 1px solid rgba(168, 85, 247, 0.38); color: #c084fc;">
-                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
+                <button class="profile-btn profile-btn-secondary profile-btn-icon-only" id="profileShareBtn" onclick="openShareProfileModal(event)" aria-label="Share Profile" title="Share Profile">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
                 </button>
                 <button class="profile-btn profile-btn-secondary profile-btn-icon-only" id="btnBackupSovereignIdentity" onclick="openSovereignBackupModal()" aria-label="Backup Sovereign Identity" title="Backup Sovereign Identity (Mnemonic)" style="background: rgba(245, 158, 11, 0.16); border: 1px solid rgba(245, 158, 11, 0.38); color: #fbbf24;">
                   <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>
@@ -5405,8 +5050,8 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
                   <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
                 </button>
                 <div class="profile-overflow-wrap">
-                  <button class="profile-btn profile-btn-secondary profile-btn-icon-only" id="profileOverflowMenuBtn" onclick="toggleProfileOverflowMenu(event)" aria-label="More account and sovereign options" aria-haspopup="menu" aria-expanded="false" title="More Options (•••)" style="background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.16); color: #cbd5e1;">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
+                  <button class="profile-btn profile-btn-secondary profile-btn-icon-only" id="profileOverflowMenuBtn" onclick="toggleProfileOverflowMenu(event)" aria-label="More account and sovereign options" aria-haspopup="menu" aria-expanded="false" title="More Options (•••)">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
                   </button>
                   <div id="profileOverflowDropdown" class="profile-overflow-dropdown" role="menu" style="display: none;">
                   <div class="overflow-menu-item" id="profileBackupMenuItem" role="menuitem" tabindex="0" onclick="openSovereignBackupModal(); hideProfileOverflowMenu();" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">
@@ -5449,6 +5094,7 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
                 </div>
               </div>
             </div>
+          </div>
           </div>
 
           <!-- Profile Details Body -->
@@ -6562,7 +6208,7 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
               </div>
 
               <!-- Name & Handle Grid -->
-              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: 1rem;">
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: 1rem;" class="studio-form-2col">
                 <div>
                   <label style="display: block; font-size: 0.78rem; font-weight: 700; color: #cbd5e1; margin-bottom: 6px;">Channel Name <span style="color:#f43f5e;">*</span></label>
                   <input type="text" id="studioNewChanNameInput" placeholder="e.g. Rajesh Tech 4K" maxlength="50" oninput="SovraCreatorStudioEngine.handleOnboardingNameChange(this.value)" style="width: 100%; box-sizing: border-box; background: #0f172a; border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 10px; padding: 9px 12px; color: #fff; font-size: 0.85rem; outline: none; transition: border-color 0.2s;">
@@ -6578,7 +6224,7 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
               </div>
 
               <!-- Category & Bio -->
-              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: 1rem;">
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: 1rem;" class="studio-form-2col">
                 <div>
                   <label style="display: block; font-size: 0.78rem; font-weight: 700; color: #cbd5e1; margin-bottom: 6px;">Primary Category / Niche</label>
                   <select id="studioNewChanCategorySelect" style="width: 100%; box-sizing: border-box; background: #0f172a; border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 10px; padding: 9px 12px; color: #fff; font-size: 0.85rem; outline: none;">
@@ -8943,9 +8589,9 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
         <div class="live-stage-layout">
           <!-- Main Broadcast Screen -->
           <div class="live-video-player-wrap">
-            <div class="live-video-player-inner" id="liveVideoPlayerInner">
+            <div class="live-video-player-inner" id="liveVideoPlayerInner" style="position: relative; overflow: hidden; border-radius: 14px;">
               <!-- Overlay Badges -->
-              <div style="position: absolute; top: 18px; left: 18px; z-index: 20; display: flex; gap: 8px;">
+              <div class="live-overlay-badges" style="position: absolute; top: 12px; left: 12px; z-index: 20; display: flex; gap: 6px; flex-wrap: wrap;">
                 <span style="background: rgba(239, 68, 68, 0.9); color: #fff; font-size: 0.75rem; font-weight: 800; padding: 4px 10px; border-radius: 8px; box-shadow: 0 4px 12px rgba(239, 68, 68, 0.4);">LIVE</span>
                 <span style="background: rgba(0,0,0,0.65); backdrop-filter: blur(8px); color: #fff; font-size: 0.75rem; font-weight: 700; padding: 4px 10px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.15);">👁️ 8,421 Viewers</span>
                 <span style="background: rgba(0,0,0,0.65); backdrop-filter: blur(8px); color: #38bdf8; font-size: 0.75rem; font-weight: 700; padding: 4px 10px; border-radius: 8px; border: 1px solid rgba(56, 189, 248, 0.3);">⚡ P2P Mesh Tier 1</span>
@@ -9017,7 +8663,7 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
 
         <!-- Subtabs & Search -->
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; flex-wrap: wrap; gap: 12px;">
-          <div class="communities-tab-pills" style="display: flex; gap: 8px;">
+          <div class="communities-tab-pills" style="display: flex; gap: 8px; max-width: 100%; overflow-x: auto; scrollbar-width: none;">
             <button type="button" class="community-pill-btn active" id="commTabExplore" onclick="switchCommunitiesSubtab('explore')">Explore All</button>
             <button type="button" class="community-pill-btn" id="commTabJoined" onclick="switchCommunitiesSubtab('joined')">My Communities (3)</button>
             <button type="button" class="community-pill-btn" id="commTabCreated" onclick="switchCommunitiesSubtab('created')">Created by Me (1)</button>
@@ -9176,7 +8822,7 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
             <h2 style="font-size: 1.35rem; font-weight: 800; color: #fff; margin: 0 0 4px 0;">Notifications</h2>
             <span style="font-size: 0.78rem; color: #94a3b8;">Real-time ecosystem activity across feed, calls, live streams, and chat.</span>
           </div>
-          <button type="button" class="btn btn-secondary" onclick="markAllNotificationsRead()" style="font-size: 0.78rem; padding: 6px 14px; border-radius: 8px; background: rgba(255,255,255,0.06); color: #38bdf8;">Mark all as read</button>
+          <button type="button" class="btn btn-secondary" onclick="markAllNotificationsRead()" style="font-size: 0.76rem; padding: 6px 12px; border-radius: 8px; background: rgba(255,255,255,0.06); color: #38bdf8; white-space: nowrap; flex-shrink: 0;">Mark read</button>
         </div>
 
         <!-- Category Filter Pills -->
@@ -9402,12 +9048,12 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
               <span>🚀 Publish DApp</span>
             </button>
           </div>
-          <div style="display: flex; gap: 8px; margin-top: 1.25rem; overflow-x: auto; padding-bottom: 4px;" id="dappsCategoryBar">
-            <button type="button" class="dapp-cat-pill active" onclick="filterDAppsCategory('all', this)" style="padding: 6px 14px; border-radius: 9999px; border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.15); color: #fff; font-size: 0.78rem; font-weight: 700; cursor: pointer;">All DApps</button>
-            <button type="button" class="dapp-cat-pill" onclick="filterDAppsCategory('games', this)" style="padding: 6px 14px; border-radius: 9999px; border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(255,255,255,0.05); color: #94a3b8; font-size: 0.78rem; font-weight: 700; cursor: pointer;">🎮 Games</button>
-            <button type="button" class="dapp-cat-pill" onclick="filterDAppsCategory('defi', this)" style="padding: 6px 14px; border-radius: 9999px; border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(255,255,255,0.05); color: #94a3b8; font-size: 0.78rem; font-weight: 700; cursor: pointer;">⚡ DeFi &amp; Swaps</button>
-            <button type="button" class="dapp-cat-pill" onclick="filterDAppsCategory('tools', this)" style="padding: 6px 14px; border-radius: 9999px; border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(255,255,255,0.05); color: #94a3b8; font-size: 0.78rem; font-weight: 700; cursor: pointer;">🛠️ Tools &amp; ZK</button>
-            <button type="button" class="dapp-cat-pill" onclick="filterDAppsCategory('social', this)" style="padding: 6px 14px; border-radius: 9999px; border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(255,255,255,0.05); color: #94a3b8; font-size: 0.78rem; font-weight: 700; cursor: pointer;">🔮 Social &amp; Circles</button>
+          <div style="display: flex; gap: 8px; margin-top: 1.25rem; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none;" id="dappsCategoryBar">
+            <button type="button" class="dapp-cat-pill active" onclick="filterDAppsCategory('all', this)" style="padding: 7px 14px; border-radius: 9999px; border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.15); color: #fff; font-size: 0.78rem; font-weight: 700; cursor: pointer; white-space: nowrap; flex-shrink: 0;">All DApps</button>
+            <button type="button" class="dapp-cat-pill" onclick="filterDAppsCategory('games', this)" style="padding: 7px 14px; border-radius: 9999px; border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(255,255,255,0.05); color: #94a3b8; font-size: 0.78rem; font-weight: 700; cursor: pointer; white-space: nowrap; flex-shrink: 0;">🎮 Games</button>
+            <button type="button" class="dapp-cat-pill" onclick="filterDAppsCategory('defi', this)" style="padding: 7px 14px; border-radius: 9999px; border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(255,255,255,0.05); color: #94a3b8; font-size: 0.78rem; font-weight: 700; cursor: pointer; white-space: nowrap; flex-shrink: 0;">⚡ DeFi &amp; Swaps</button>
+            <button type="button" class="dapp-cat-pill" onclick="filterDAppsCategory('tools', this)" style="padding: 7px 14px; border-radius: 9999px; border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(255,255,255,0.05); color: #94a3b8; font-size: 0.78rem; font-weight: 700; cursor: pointer; white-space: nowrap; flex-shrink: 0;">🛠️ Tools &amp; ZK</button>
+            <button type="button" class="dapp-cat-pill" onclick="filterDAppsCategory('social', this)" style="padding: 7px 14px; border-radius: 9999px; border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(255,255,255,0.05); color: #94a3b8; font-size: 0.78rem; font-weight: 700; cursor: pointer; white-space: nowrap; flex-shrink: 0;">🔮 Social &amp; Circles</button>
           </div>
         </div>
         <div id="dappsGridContainer" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px;">
@@ -9429,7 +9075,7 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
           <button type="button" onclick="closeDAppRunner()" style="background: rgba(255,255,255,0.1); border: none; color: #fff; width: 32px; height: 32px; border-radius: 50%; font-size: 1.1rem; cursor: pointer; display: flex; align-items: center; justify-content: center;">&times;</button>
         </div>
         <div style="flex: 1; position: relative; background: #000;">
-          <iframe id="dappSandboxIframe" sandbox="allow-scripts allow-forms allow-same-origin" style="width: 100%; height: 100%; border: none;"></iframe>
+          <iframe id="dappSandboxIframe" sandbox="allow-scripts allow-forms" style="width: 100%; height: 100%; border: none;"></iframe>
         </div>
       </div>
     </div>
@@ -9750,9 +9396,10 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
               <span style="font-size: 0.72rem; background: rgba(255,255,255,0.08); padding: 2px 7px; border-radius: 6px; color: #94a3b8; font-family: monospace;">Block #---</span>
               <span style="font-size: 0.72rem; background: rgba(16, 185, 129, 0.15); color: #34d399; padding: 2px 7px; border-radius: 6px; font-weight: 600;">&bull; Invariant Verified</span>
             </div>
-            <div style="display: flex; align-items: center; gap: 6px;">
-              <span style="font-size: 0.72rem; color: #94a3b8; font-family: monospace;">sovra1dd77...4448</span>
-              <button type="button" onclick="copyL1Address()" title="Copy L1 Address" style="background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); color: #38bdf8; font-size: 0.72rem; padding: 2px 8px; border-radius: 6px; cursor: pointer;">Copy L1</button>
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+              <span style="font-size: 0.72rem; color: #94a3b8; font-family: monospace;" title="Cosmos BIP-0173 L1 Account Address (distinct from Bech32m Identity ID)">sovra1... (Cosmos L1)</span>
+              <span style="font-size: 0.68rem; background: rgba(56, 189, 248, 0.12); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.25); padding: 2px 7px; border-radius: 6px; font-weight: 600;" class="wallet-pou-progress-badge">PoU: -- / 24h</span>
+              <button type="button" onclick="copyL1Address()" title="Copy Cosmos L1 Address" style="background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); color: #38bdf8; font-size: 0.72rem; padding: 2px 8px; border-radius: 6px; cursor: pointer;">Copy L1</button>
               <a href="/explorer" target="_blank" title="Open Blockchain Web Explorer" style="background: rgba(0, 240, 255, 0.12); border: 1px solid rgba(0, 240, 255, 0.35); color: #00f0ff; font-size: 0.72rem; font-weight: 700; padding: 2px 9px; border-radius: 6px; text-decoration: none; display: inline-flex; align-items: center; gap: 4px;">Explorer ↗</a>
             </div>
           </div>
@@ -9760,7 +9407,7 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
           <!-- Balance Block -->
           <div class="wallet-balance-row" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.25rem;">
             <div>
-              <div style="font-size: 0.78rem; font-weight: 700; text-transform: uppercase; color: #94a3b8; letter-spacing: 0.04em; margin-bottom: 4px;">Total Cryptographic Balance</div>
+              <div style="font-size: 0.74rem; font-weight: 700; text-transform: uppercase; color: #94a3b8; letter-spacing: 0.05em; margin-bottom: 4px;">Balance</div>
               <div style="display: flex; align-items: baseline; gap: 0.75rem; flex-wrap: wrap;">
                 <span class="wallet-balance-sov" id="stageWalletBalanceSovDisplay" style="font-size: 2.2rem; font-weight: 800; color: #10b981; letter-spacing: -0.02em;">0.00 SOV</span>
                 <span class="wallet-balance-fiat" id="stageWalletBalanceFiatDisplay" style="font-size: 1.15rem; color: #94a3b8; font-weight: 600;">≈ $0.00 USD</span>
@@ -9807,54 +9454,56 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
             </div>
           </div>
 
-          <!-- Financial Action Buttons -->
-          <div class="wallet-action-hub" style="display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 1.5rem;">
-            <button type="button" class="wallet-action-btn" onclick="openWalletReceiveModal()" title="Show Sovereign Receive QR & DID deep link" style="flex: 1; min-width: 125px; padding: 10px 14px; border-radius: 12px; background: rgba(56, 189, 248, 0.16); border: 1px solid rgba(56, 189, 248, 0.4); color: #38bdf8; font-weight: 700; font-size: 0.88rem; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;">
-              <span>📲 Receive / QR</span>
+          <!-- 4 Daily Wallet Actions (Clean 1-Row Icon Bar) -->
+          <div class="wallet-daily-row">
+            <button type="button" class="wallet-daily-btn" onclick="openSendSovModal()" aria-label="Send">
+              <span class="wd-circle"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg></span>
+              <span>Send</span>
             </button>
-            <button type="button" class="wallet-action-btn" onclick="claimSeederYieldAction()" title="Claim accumulated bandwidth rewards from seeded P2P chunks" style="flex: 1; min-width: 150px; padding: 10px 14px; border-radius: 12px; background: linear-gradient(135deg, rgba(16, 185, 129, 0.2), rgba(5, 150, 105, 0.3)); border: 1px solid rgba(16, 185, 129, 0.45); color: #34d399; font-weight: 800; font-size: 0.88rem; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;">
-              <span>⚡ Claim Seeder Yield</span>
+            <button type="button" class="wallet-daily-btn" onclick="openWalletReceiveModal()" aria-label="Receive">
+              <span class="wd-circle"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><polyline points="7 10 12 15 17 10"/><path d="M5 20h14"/></svg></span>
+              <span>Receive</span>
             </button>
-            <button type="button" class="wallet-action-btn" onclick="claimTestnetFaucetAction()" title="Claim 50 SOV Testnet Faucet" aria-label="Testnet Faucet" style="flex: 1; min-width: 140px; padding: 10px 14px; border-radius: 12px; background: linear-gradient(135deg, #0284c7 0%, #38bdf8 100%); color: #fff; font-weight: 800; font-size: 0.88rem; border: none; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px; box-shadow: 0 4px 14px rgba(56, 189, 248, 0.35);">
-              <span>💧 Claim Faucet (+50 SOV)</span>
+            <button type="button" class="wallet-daily-btn" onclick="openDepositModal()" aria-label="Add Money">
+              <span class="wd-circle"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></span>
+              <span>Add</span>
             </button>
-            <button class="wallet-action-btn wallet-btn-primary" onclick="openWithdrawModal()" title="Withdraw SOV earnings to external account" aria-label="Cash Out" style="flex: 1; min-width: 120px; padding: 10px 14px; border-radius: 12px; background: #10b981; color: #080d14; font-weight: 800; font-size: 0.88rem; border: none; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg>
+            <button type="button" class="wallet-daily-btn primary" onclick="openWithdrawModal()" aria-label="Cash Out">
+              <span class="wd-circle"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></span>
               <span>Cash Out</span>
             </button>
-            <button class="wallet-action-btn wallet-btn-secondary" onclick="openDepositModal()" title="Add money or deposit SOV to wallet" aria-label="Add Money" style="flex: 1; min-width: 120px; padding: 10px 14px; border-radius: 12px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #f8fafc; font-weight: 700; font-size: 0.88rem; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
-              <span>Add Money</span>
-            </button>
-            <button class="wallet-action-btn wallet-btn-secondary" onclick="openSendSovModal()" title="Send SOV instantly to any friend or creator" aria-label="Send" style="flex: 1; min-width: 120px; padding: 10px 14px; border-radius: 12px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #f8fafc; font-weight: 700; font-size: 0.88rem; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-              <span>P2P Send</span>
-            </button>
-            <button class="wallet-action-btn wallet-btn-secondary" onclick="openL1SendModal()" title="Send native Layer-1 transaction directly to the Sovra blockchain" aria-label="L1 Transfer" style="flex: 1; min-width: 120px; padding: 10px 14px; border-radius: 12px; background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.35); color: #34d399; font-weight: 700; font-size: 0.88rem; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-              <span>L1 Send</span>
-            </button>
-            <button class="wallet-action-btn wallet-btn-secondary" onclick="openWalletBridgeModal()" title="Cross-chain Bridge &amp; Creator Settlement" aria-label="Cross-Chain Bridge" style="flex: 1; min-width: 125px; padding: 10px 14px; border-radius: 12px; background: rgba(99, 102, 241, 0.16); border: 1px solid rgba(99, 102, 241, 0.4); color: #c7d2fe; font-weight: 700; font-size: 0.88rem; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/></svg>
-              <span>Cross-Chain Bridge</span>
-            </button>
-            <button class="wallet-action-btn wallet-btn-trading" onclick="openTradingExchangeModal()" title="Buy, sell &amp; trade fractional SOVRA on the sovereign matching engine" aria-label="Trade Exchange" style="flex: 1; min-width: 130px; padding: 10px 14px; border-radius: 12px; background: rgba(245, 158, 11, 0.18); border: 1px solid rgba(245, 158, 11, 0.45); color: #fde68a; font-weight: 700; font-size: 0.88rem; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10h14l-4-4"/><path d="M17 14H3l4 4"/><circle cx="12" cy="12" r="2"/></svg>
-              <span>Exchange &amp; Trade</span>
-            </button>
-            <button class="wallet-action-btn wallet-btn-ghost" onclick="openL1BurnModal()" title="Execute on-chain protocol burn" aria-label="L1 Burn" style="padding: 10px 12px; border-radius: 12px; background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.25); color: #f87171; font-weight: 600; font-size: 0.88rem; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>
-              <span>Burn</span>
-            </button>
-            <button class="wallet-action-btn wallet-btn-ghost" onclick="refreshWalletBalanceLive()" title="Update wallet balance" aria-label="Refresh" style="padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); color: #94a3b8; font-weight: 600; font-size: 0.88rem; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 21h5v-5"/></svg>
-              <span>Refresh</span>
-            </button>
-            <button class="wallet-action-btn wallet-btn-ghost" onclick="exportWalletStatement('csv')" title="Download CSV ledger statement" aria-label="Export" style="padding: 10px 16px; border-radius: 12px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); color: #38bdf8; font-weight: 600; font-size: 0.9rem; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
-              <span>Export</span>
-            </button>
           </div>
+
+          <!-- Secondary / Advanced Wallet Tools (Collapsible — Zero Lost Features) -->
+          <details class="wallet-more-tools">
+            <summary>More Wallet Tools (Faucet, Bridge, Trade &amp; Export)</summary>
+            <div class="wallet-action-hub" style="display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; margin-bottom: 0.25rem;">
+              <button type="button" class="wallet-action-btn" onclick="claimSeederYieldAction()" title="Claim accumulated bandwidth rewards from seeded P2P chunks" style="flex: 1; min-width: 150px; padding: 10px 14px; border-radius: 12px; background: linear-gradient(135deg, rgba(16, 185, 129, 0.2), rgba(5, 150, 105, 0.3)); border: 1px solid rgba(16, 185, 129, 0.45); color: #34d399; font-weight: 800; font-size: 0.88rem; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;">
+                <span>Claim Seeder Yield</span>
+              </button>
+              <button type="button" class="wallet-action-btn" onclick="claimTestnetFaucetAction()" title="Claim 50 SOV Testnet Faucet" aria-label="Testnet Faucet" style="flex: 1; min-width: 140px; padding: 10px 14px; border-radius: 12px; background: linear-gradient(135deg, #0284c7 0%, #38bdf8 100%); color: #fff; font-weight: 800; font-size: 0.88rem; border: none; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;">
+                <span>Claim Faucet (+50)</span>
+              </button>
+              <button class="wallet-action-btn wallet-btn-secondary" onclick="openL1SendModal()" title="Send native Layer-1 transaction directly to the Sovra blockchain" aria-label="L1 Transfer" style="flex: 1; min-width: 120px; padding: 10px 14px; border-radius: 12px; background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.35); color: #34d399; font-weight: 700; font-size: 0.88rem; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;">
+                <span>L1 Send</span>
+              </button>
+              <button class="wallet-action-btn wallet-btn-secondary" onclick="openWalletBridgeModal()" title="Cross-chain Bridge &amp; Creator Settlement" aria-label="Cross-Chain Bridge" style="flex: 1; min-width: 125px; padding: 10px 14px; border-radius: 12px; background: rgba(99, 102, 241, 0.16); border: 1px solid rgba(99, 102, 241, 0.4); color: #c7d2fe; font-weight: 700; font-size: 0.88rem; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;">
+                <span>Bridge</span>
+              </button>
+              <button class="wallet-action-btn wallet-btn-trading" onclick="openTradingExchangeModal()" title="Buy, sell &amp; trade fractional SOVRA on the sovereign matching engine" aria-label="Trade Exchange" style="flex: 1; min-width: 130px; padding: 10px 14px; border-radius: 12px; background: rgba(245, 158, 11, 0.18); border: 1px solid rgba(245, 158, 11, 0.45); color: #fde68a; font-weight: 700; font-size: 0.88rem; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;">
+                <span>Trade</span>
+              </button>
+              <button class="wallet-action-btn wallet-btn-ghost" onclick="openL1BurnModal()" title="Execute on-chain protocol burn" aria-label="L1 Burn" style="padding: 10px 12px; border-radius: 12px; background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.25); color: #f87171; font-weight: 600; font-size: 0.88rem; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;">
+                <span>Burn</span>
+              </button>
+              <button class="wallet-action-btn wallet-btn-ghost" onclick="refreshWalletBalanceLive()" title="Update wallet balance" aria-label="Refresh" style="padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); color: #94a3b8; font-weight: 600; font-size: 0.88rem; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;">
+                <span>Refresh</span>
+              </button>
+              <button class="wallet-action-btn wallet-btn-ghost" onclick="exportWalletStatement('csv')" title="Download CSV ledger statement" aria-label="Export" style="padding: 10px 16px; border-radius: 12px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); color: #38bdf8; font-weight: 600; font-size: 0.9rem; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;">
+                <span>Export CSV</span>
+              </button>
+            </div>
+          </details>
         </div>
       </div>
     </main>
@@ -10470,32 +10119,32 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
     </div>
   </div>
 
-  <!-- Fixed Mobile & Desktop Synchronized Glassmorphic Bottom Navigation Bar -->
-  <nav class="mobile-bottom-nav">
-    <button class="bottom-nav-item active" id="bnav-feed" data-action="switch-tab" data-tab="feed" onclick="switchTab('feed')" title="Feed" aria-label="Feed">
-      <span class="bnav-icon">🏠</span>
-      <span class="bnav-label">Feed</span>
+  <!-- Daily Essentials 5-Tab Footer (Home | Shorts | Watch | Chat | Profile — Wallet in Menu & Profile) -->
+  <nav class="mobile-bottom-nav" aria-label="Primary Navigation">
+    <button class="bottom-nav-item active" id="bnav-feed" data-action="switch-tab" data-tab="feed" onclick="switchTab('feed')" title="Home" aria-label="Home">
+      <span class="bnav-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4.5v-6h3v6H18a1 1 0 0 0 1-1V9.5"/></svg></span>
+      <span class="bnav-label">Home</span>
+    </button>
+    <button class="bottom-nav-item" id="bnav-reels" data-action="switch-tab" data-tab="reels" onclick="switchTab('reels')" title="Shorts" aria-label="Shorts">
+      <span class="bnav-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2.5" width="16" height="19" rx="3.5"/><polygon points="10 9 15.5 12 10 15 10 9" fill="currentColor" stroke="none"/></svg></span>
+      <span class="bnav-label">Shorts</span>
     </button>
     <button class="bottom-nav-item" id="bnav-youtube" data-action="switch-tab" data-tab="watch" onclick="switchTab('watch')" title="Watch" aria-label="Watch">
-      <span class="bnav-icon">🎬</span>
+      <span class="bnav-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="3.5"/><polygon points="10 9 16 12 10 15 10 9" fill="currentColor" stroke="none"/></svg></span>
       <span class="bnav-label">Watch</span>
     </button>
-    <button class="bottom-nav-item" id="bnav-chat" data-action="switch-tab" data-tab="chat" onclick="switchTab('chat')" title="Chats" aria-label="Chats">
-      <span class="bnav-icon">💬</span>
+    <button class="bottom-nav-item" id="bnav-chat" data-action="switch-tab" data-tab="chat" onclick="switchTab('chat')" title="Chat" aria-label="Chat">
+      <span class="bnav-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg></span>
       <span class="bnav-label">Chat</span>
     </button>
-    <button class="bottom-nav-item" id="bnav-hub" data-action="switch-tab" data-tab="explore" onclick="switchTab('explore')" title="Explore" aria-label="Explore">
-      <span class="bnav-icon">🌐</span>
-      <span class="bnav-label">Explore</span>
-    </button>
-    <button class="bottom-nav-item" id="bnav-me" data-action="switch-tab" data-tab="vault" onclick="switchTab('vault')" title="Vault" aria-label="Vault">
-      <span class="bnav-icon">👤</span>
-      <span class="bnav-label">Vault</span>
+    <button class="bottom-nav-item" id="bnav-me" data-action="switch-tab" data-tab="me" onclick="switchTab('me')" title="Profile" aria-label="Profile">
+      <span class="bnav-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg></span>
+      <span class="bnav-label">Profile</span>
     </button>
     <!-- Backwards compatible IDs maintained in DOM -->
+    <button class="bottom-nav-item" id="bnav-hub" data-action="open-menu" onclick="toggleDevMainMenu(true)" style="display: none !important;" aria-label="Menu"></button>
     <button class="bottom-nav-create" id="bnav-create" data-action="create-post" onclick="openUniversalCreateModal(this)" title="Create" aria-label="Create Post" style="display: none !important;">+</button>
     <button class="bottom-nav-item" id="bnav-apps" data-action="open-drawer" style="display: none !important;"></button>
-    <button class="bottom-nav-item" id="bnav-reels" data-action="switch-tab" data-tab="reels" onclick="switchTab('reels')" style="display: none !important;"></button>
     <button class="bottom-nav-item" id="bnav-studio" data-action="switch-tab" data-tab="studio" onclick="switchTab('studio')" style="display: none !important;"></button>
   </nav>
 
@@ -11733,12 +11382,20 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
           </div>
         </div>
 
+        <div style="background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(52, 211, 153, 0.45); border-radius: 12px; padding: 0.85rem 1rem; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+          <div style="min-width: 0; flex: 1;">
+            <div style="font-weight: 800; font-size: 0.88rem; color: #6ee7b7;">🤖 Direct Full Android APK Download</div>
+            <div style="font-size: 0.78rem; color: #d1fae5; margin-top: 2px;">Complete live Sovra app with native bridges &amp; offline fallback. View <a href="/download" style="color: #34d399; text-decoration: underline;">checksum &amp; steps</a>.</div>
+          </div>
+          <a href="/download/sovra.apk" download="Sovra-Android.apk" style="background: #10b981; color: #fff; text-decoration: none; font-weight: 800; font-size: 0.8rem; padding: 8px 14px; border-radius: 10px; white-space: nowrap;">⬇ Get APK</a>
+        </div>
+
         <div style="background: rgba(30, 41, 59, 0.7); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 12px; padding: 0.85rem 1rem;">
           <div style="font-weight: 700; font-size: 0.88rem; color: #38bdf8; display: flex; align-items: center; gap: 6px;">
             <span>🤖 Android (Chrome / Brave / Edge)</span>
           </div>
           <div style="font-size: 0.8rem; color: #94a3b8; margin-top: 4px;">
-            Tap browser menu (<b>⋮</b>) at the top-right &rarr; Select <b>"Install app"</b> or <b>"Add to Home Screen"</b>.
+            Make sure <b>"Desktop site"</b> is <b>UNCHECKED</b> in ⋮ menu &rarr; Tap <b>"Install app"</b> or <b>"Add to Home Screen"</b>.
           </div>
         </div>
 
@@ -12655,8 +12312,14 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
             Sovereign Social &amp; Creator Network
           </p>
 
-          <div id="womPwaInstallChip" style="display: none; margin: 0 auto 0.85rem auto; width: fit-content; padding: 4px 12px; background: rgba(99, 102, 241, 0.15); border: 1px solid rgba(99, 102, 241, 0.35); border-radius: 20px; font-size: 0.72rem; color: #a5b4fc; cursor: pointer; transition: all 0.2s ease;" onclick="triggerPwaInstall()">
+          <div id="womPwaInstallChip" style="display: none; margin: 0 auto 0.6rem auto; width: fit-content; padding: 4px 12px; background: rgba(99, 102, 241, 0.15); border: 1px solid rgba(99, 102, 241, 0.35); border-radius: 20px; font-size: 0.72rem; color: #a5b4fc; cursor: pointer; transition: all 0.2s ease;" onclick="triggerPwaInstall()">
             📲 <strong>Install App</strong> &bull; Fullscreen without URL bar
+          </div>
+          <div id="womApkDownloadChip" style="display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; margin: 0 auto 0.85rem auto;">
+            <a href="/download/sovra.apk" download="Sovra-Android.apk" style="display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; background: rgba(16, 185, 129, 0.18); border: 1px solid rgba(52, 211, 153, 0.45); border-radius: 20px; font-size: 0.74rem; font-weight: 700; color: #6ee7b7; text-decoration: none;">
+              <span>⬇ Download Android APK</span>
+            </a>
+            <a href="/download" style="font-size: 0.72rem; color: #94a3b8; text-decoration: underline;">Install guide &amp; SHA-256</a>
           </div>
 
           <!-- 🌟 HERO 1-TAP UNIVERSAL BIOMETRIC PASSKEY GATE -->
@@ -14346,9 +14009,10 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
               <span style="font-size: 0.72rem; background: rgba(255,255,255,0.08); padding: 2px 7px; border-radius: 6px; color: #94a3b8; font-family: monospace;" id="l1BlockHeightDisplay">Block #---</span>
               <span style="font-size: 0.72rem; background: rgba(16, 185, 129, 0.15); color: #34d399; padding: 2px 7px; border-radius: 6px; font-weight: 600;" id="l1InvariantBadge">&bull; Invariant Verified</span>
             </div>
-            <div style="display: flex; align-items: center; gap: 6px;">
-              <span style="font-size: 0.72rem; color: #94a3b8; font-family: monospace;" id="l1ShortAddress">sovra1dd77...4448</span>
-              <button type="button" onclick="copyL1Address()" title="Copy L1 Address" style="background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); color: #38bdf8; font-size: 0.72rem; padding: 2px 8px; border-radius: 6px; cursor: pointer;">Copy L1</button>
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+              <span style="font-size: 0.72rem; color: #94a3b8; font-family: monospace;" id="l1ShortAddress" title="Cosmos BIP-0173 L1 Account Address (distinct from Bech32m Identity ID)">sovra1... (Cosmos L1)</span>
+              <span style="font-size: 0.68rem; background: rgba(56, 189, 248, 0.12); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.25); padding: 2px 7px; border-radius: 6px; font-weight: 600;" id="walletPouProgressBadge" class="wallet-pou-progress-badge">PoU: -- / 24h</span>
+              <button type="button" onclick="copyL1Address()" title="Copy Cosmos L1 Address" style="background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); color: #38bdf8; font-size: 0.72rem; padding: 2px 8px; border-radius: 6px; cursor: pointer;">Copy L1</button>
               <a href="/explorer" target="_blank" title="Open Blockchain Web Explorer" style="background: rgba(0, 240, 255, 0.12); border: 1px solid rgba(0, 240, 255, 0.35); color: #00f0ff; font-size: 0.72rem; font-weight: 700; padding: 2px 9px; border-radius: 6px; text-decoration: none; display: inline-flex; align-items: center; gap: 4px;">Explorer ↗</a>
             </div>
           </div>
@@ -14356,7 +14020,7 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
           <!-- Balance Block -->
           <div class="wallet-balance-row" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.25rem;">
             <div>
-              <div style="font-size: 0.78rem; font-weight: 700; text-transform: uppercase; color: #94a3b8; letter-spacing: 0.04em; margin-bottom: 4px;">Total Cryptographic Balance</div>
+              <div style="font-size: 0.74rem; font-weight: 700; text-transform: uppercase; color: #94a3b8; letter-spacing: 0.05em; margin-bottom: 4px;">Balance</div>
               <div style="display: flex; align-items: baseline; gap: 0.75rem; flex-wrap: wrap;">
                 <span class="wallet-balance-sov" id="walletBalanceSovDisplay" style="font-size: 2.2rem; font-weight: 800; color: #10b981; letter-spacing: -0.02em;">0.00 SOV</span>
                 <span class="wallet-balance-fiat" id="walletBalanceFiatDisplay" style="font-size: 1.15rem; color: #94a3b8; font-weight: 600;">≈ $0.00 USD</span>
@@ -15477,9 +15141,265 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
     </div>
   </div>
 
+  <!-- Dev Server Off-Canvas Main Menu Drawer (Root-level: zero stacking-context trap!) -->
+  <div id="devMainMenuBackdrop" onclick="toggleDevMainMenu(false)"></div>
+  <aside id="devMainMenuDrawer">
+    <!-- Sticky Mini Header (only 52px stays fixed — full screen below scrolls smoothly!) -->
+    <div style="flex: 0 0 auto; display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-bottom: 1px solid rgba(255,255,255,0.08); background: #0c1322;">
+      <div style="display: flex; align-items: center; gap: 10px;">
+        <img src="/icon-192.png?v=3" alt="Sovra" width="30" height="30" style="width: 30px; height: 30px; border-radius: 8px; display: block;" />
+        <span style="font-weight: 800; font-size: 16px; letter-spacing: -0.3px; color: #fff;">Sovra</span>
+      </div>
+      <button type="button" onclick="toggleDevMainMenu(false)" aria-label="Close menu" style="background: rgba(255,255,255,0.07); border: none; color: #cbd5e1; font-size: 15px; cursor: pointer; width: 32px; height: 32px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;">✕</button>
+    </div>
+
+    <!-- Unified Full-Height Scroll Container (Zero nested scroll / zero cramped space!) -->
+    <div id="devMainMenuScrollBody" class="drawer-scroll-body">
+
+    <!-- Consumer Profile Card -->
+    <div style="padding: 14px 18px; background: rgba(255,255,255,0.03); border-bottom: 1px solid rgba(255,255,255,0.06); display: flex; align-items: center; gap: 12px; cursor: pointer;" onclick="switchTab('me'); toggleDevMainMenu(false);">
+      <div id="drawerAvatarIcon" style="width: 42px; height: 42px; border-radius: 50%; background: #00a884; display: flex; align-items: center; justify-content: center; font-size: 20px;">👤</div>
+      <div style="flex: 1; min-width: 0;">
+        <div id="drawerProfileName" style="font-size: 14px; font-weight: 700; color: #fff;">My Profile</div>
+        <div id="drawerProfileHandle" style="font-size: 11px; color: #38bdf8;">@you</div>
+      </div>
+      <span style="font-size: 12px; color: #94a3b8;">→</span>
+    </div>
+
+    <!-- Compact Sovereign Wallet Access Card (Option 1: relocated from footer) -->
+    <button type="button" id="drawerWalletQuickCard" onclick="switchTab('vault'); toggleDevMainMenu(false);" style="width: calc(100% - 28px); margin: 10px 14px 2px; padding: 11px 14px; border-radius: 13px; background: linear-gradient(135deg, rgba(16,185,129,0.16), rgba(14,165,233,0.12)); border: 1px solid rgba(52,211,153,0.38); color: #f8fafc; display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer; text-align: left;">
+      <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
+        <span style="width: 34px; height: 34px; border-radius: 10px; background: rgba(16,185,129,0.22); color: #34d399; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-1"/><rect x="15" y="10" width="7" height="4" rx="1.5"/></svg>
+        </span>
+        <div style="min-width: 0;">
+          <div style="font-size: 11px; color: #94a3b8; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;">Sovra Wallet</div>
+          <div id="drawerWalletBalanceVal" style="font-size: 14px; font-weight: 800; color: #34d399;">0.00 SOV</div>
+        </div>
+      </div>
+      <span style="font-size: 12px; font-weight: 700; color: #34d399; white-space: nowrap;">Open →</span>
+    </button>
+
+    <!-- Quick 1-Tap Grid for All Major Features (Zero Lost Features) -->
+    <div class="drawer-quick-grid" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 12px 14px 8px; border-bottom: 1px solid rgba(255,255,255,0.06);">
+      <button type="button" class="drawer-quick-tile" onclick="switchTab('friends'); toggleDevMainMenu(false);">
+        <span class="dq-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
+        <span>Friends</span>
+      </button>
+      <button type="button" class="drawer-quick-tile" onclick="switchTab('reels'); toggleDevMainMenu(false);">
+        <span class="dq-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="3"/><polygon points="10 9 15 12 10 15 10 9" fill="currentColor" stroke="none"/></svg></span>
+        <span>Shorts</span>
+      </button>
+      <button type="button" class="drawer-quick-tile" onclick="switchTab('studio'); toggleDevMainMenu(false);">
+        <span class="dq-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></span>
+        <span>Studio</span>
+      </button>
+      <button type="button" class="drawer-quick-tile" onclick="openLiveStreamModal(); toggleDevMainMenu(false);">
+        <span class="dq-icon" style="color: #f87171;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49"/><path d="M7.76 16.24a6 6 0 0 1 0-8.49"/></svg></span>
+        <span>Go Live</span>
+      </button>
+      <button type="button" class="drawer-quick-tile" onclick="switchTab('hub'); toggleDevMainMenu(false);">
+        <span class="dq-icon" style="color: #38bdf8;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span>
+        <span>Hub</span>
+      </button>
+      <button type="button" class="drawer-quick-tile" onclick="switchTab('explore'); toggleDevMainMenu(false);">
+        <span class="dq-icon" style="color: #a78bfa;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="15.8 8.2 13.7 13.7 8.2 15.8 10.3 10.3 15.8 8.2"/></svg></span>
+        <span>Explore</span>
+      </button>
+    </div>
+
+    <!-- 🔴 Emergency Active Live Stream Controller in Drawer -->
+    <div id="drawerActiveLiveItem" style="display: none; padding: 12px 16px; margin: 10px 14px 6px; background: linear-gradient(135deg, rgba(239, 68, 68, 0.25), rgba(185, 28, 28, 0.3)); border: 1.5px solid #ef4444; border-radius: 14px; align-items: center; justify-content: space-between; gap: 8px;">
+      <div style="display: flex; align-items: center; gap: 8px; min-width: 0;">
+        <span style="width: 8px; height: 8px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 8px #ef4444; animation: sovraLivePulse 1s infinite alternate;"></span>
+        <div style="min-width: 0;">
+          <div style="font-size: 13px; font-weight: 800; color: #fff;">Live Broadcast Active</div>
+          <div id="drawerActiveLiveTitle" style="font-size: 11px; color: #fca5a5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Streaming...</div>
+        </div>
+      </div>
+      <button type="button" onclick="window.confirmAndEndLiveBroadcast(); toggleDevMainMenu(false);" style="background: #ef4444; border: none; color: #fff; font-size: 11px; font-weight: 800; padding: 5px 12px; border-radius: 8px; cursor: pointer; flex-shrink: 0;">
+        🔴 End
+      </button>
+    </div>
+
+    <!-- 📲 PWA App Installation Item (Shown only if NOT already installed on user's phone) -->
+    <div id="drawerPwaInstallItem" style="display: none; padding: 11px 16px; margin: 10px 14px 6px; background: linear-gradient(135deg, rgba(99, 102, 241, 0.22), rgba(168, 85, 247, 0.26)); border: 1px solid rgba(168, 85, 247, 0.55); border-radius: 14px; cursor: pointer; align-items: center; gap: 12px; box-shadow: 0 4px 14px rgba(99, 102, 241, 0.18);" onclick="triggerPwaInstall(event); toggleDevMainMenu(false);">
+      <div style="width: 36px; height: 36px; border-radius: 10px; background: linear-gradient(135deg, #6366f1, #a855f7); display: flex; align-items: center; justify-content: center; font-size: 1.25rem; flex-shrink: 0; box-shadow: 0 2px 8px rgba(99,102,241,0.4);">📲</div>
+      <div style="flex: 1; min-width: 0;">
+        <div style="font-size: 13.5px; font-weight: 800; color: #fff; letter-spacing: -0.2px;">Install Sovra App</div>
+        <div style="font-size: 10.5px; color: #c084fc;">Install on Home Screen • P2P Autonomous</div>
+      </div>
+      <span style="font-size: 11px; font-weight: 700; background: linear-gradient(135deg, #6366f1, #8b5cf6); color: #fff; padding: 4px 10px; border-radius: 8px; box-shadow: 0 2px 6px rgba(99,102,241,0.35);">Install</span>
+    </div>
+
+    <!-- 🔄 Live In-App Updates & What's New Card -->
+    <div id="drawerUpdateCard" class="drawer-update-card">
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+        <div style="min-width: 0;">
+          <div style="display: flex; align-items: center; gap: 6px;">
+            <span style="font-size: 12.5px; font-weight: 800; color: #f8fafc;">App Updates</span>
+            <span id="drawerUpdateStatusBadge" style="font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: rgba(16,185,129,0.16); color: #34d399;">Checking...</span>
+          </div>
+          <div id="drawerUpdateVersionMeta" style="font-size: 11px; color: #94a3b8; margin-top: 2px;">Loading version info…</div>
+        </div>
+        <button type="button" id="drawerUpdateActionBtn" onclick="handleDrawerUpdateAction()" style="flex-shrink: 0; background: rgba(56,189,248,0.16); border: 1px solid rgba(56,189,248,0.35); color: #38bdf8; font-size: 11px; font-weight: 800; padding: 6px 11px; border-radius: 9px; cursor: pointer; white-space: nowrap;">Check</button>
+      </div>
+      <ul id="drawerUpdateNotesList" style="display: none; margin: 8px 0 0; padding: 0 0 0 16px; font-size: 11px; color: #cbd5e1; line-height: 1.45;"></ul>
+      <div id="drawerUpdateProgressWrap" style="display: none; margin-top: 8px;">
+        <div style="height: 6px; border-radius: 999px; background: rgba(255,255,255,0.1); overflow: hidden;">
+          <div id="drawerUpdateProgressBar" style="height: 100%; width: 0%; background: linear-gradient(90deg, #10b981, #38bdf8); transition: width 0.2s ease;"></div>
+        </div>
+        <div id="drawerUpdateProgressText" style="font-size: 10.5px; color: #94a3b8; margin-top: 4px;">Preparing download…</div>
+      </div>
+    </div>
+
+    <!-- 🤖 Direct Android APK Download Item (Always accessible on phones) -->
+    <a id="drawerApkDownloadItem" href="/download/sovra.apk" download="Sovra-Android.apk" style="display: flex; padding: 10px 16px; margin: 6px 14px 6px; background: linear-gradient(135deg, rgba(16, 185, 129, 0.2), rgba(5, 150, 105, 0.25)); border: 1px solid rgba(52, 211, 153, 0.5); border-radius: 14px; text-decoration: none; align-items: center; gap: 12px;">
+      <div style="width: 36px; height: 36px; border-radius: 10px; background: linear-gradient(135deg, #10b981, #059669); display: flex; align-items: center; justify-content: center; font-size: 1.15rem; flex-shrink: 0;">🤖</div>
+      <div style="flex: 1; min-width: 0;">
+        <div style="font-size: 13px; font-weight: 800; color: #fff;">Download Full Android APK</div>
+        <div style="font-size: 10.5px; color: #6ee7b7;">All web features + native bridges</div>
+      </div>
+      <span style="font-size: 11px; font-weight: 700; background: #10b981; color: #fff; padding: 4px 10px; border-radius: 8px;">APK</span>
+    </a>
+
+    <div>
+      <!-- Media & Video Streams (Watch & Shorts) -->
+      <div style="padding: 6px 14px 2px;">
+        <div style="font-size: 10px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; padding: 2px 4px 6px;">Media &amp; Video Streams</div>
+        <div class="dev-drawer-item" onclick="switchTab('watch'); toggleDevMainMenu(false);">
+          <span>📺</span> <span style="color: #38bdf8; font-weight: 700;">Watch (Videos)</span>
+        </div>
+        <div class="dev-drawer-item" onclick="switchTab('reels'); toggleDevMainMenu(false);">
+          <span>🎬</span> <span style="color: #ec4899; font-weight: 700;">Shorts</span>
+        </div>
+      </div>
+
+      <!-- Social Graph & Vault -->
+      <div style="border-top: 1px solid rgba(255,255,255,0.06); margin: 6px 14px 2px; padding-top: 6px;">
+        <div style="font-size: 10px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; padding: 2px 4px 6px;">Social Graph &amp; Vault</div>
+        <div class="dev-drawer-item" onclick="switchTab('friends'); toggleDevMainMenu(false);">
+          <span>👥</span> <span>Friends &amp; Connections</span>
+        </div>
+        <div class="dev-drawer-item" onclick="switchTab('me'); setTimeout(function(){ if(typeof switchProfileGridTab==='function')switchProfileGridTab('saved'); }, 60); toggleDevMainMenu(false);">
+          <span>🔖</span> <span>Saved Dispatches</span>
+        </div>
+      </div>
+
+      <!-- Creator & Spaces Section (Consolidated: Zero Duplication) -->
+      <div style="border-top: 1px solid rgba(255,255,255,0.06); margin: 6px 14px; padding-top: 6px;">
+        <div style="font-size: 10px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; padding: 2px 4px 6px;">Creator &amp; Spaces</div>
+        <div class="dev-drawer-item" onclick="switchTab('studio'); toggleDevMainMenu(false);">
+          <span>🎬</span> <span style="color: #fb7185; font-weight: 600;">Creator Studio Pro</span>
+        </div>
+        <div class="dev-drawer-item" onclick="openLiveStreamModal(); toggleDevMainMenu(false);">
+          <span>🔴</span> <span style="color: #ef4444; font-weight: 600;">P2P Live Streams</span>
+        </div>
+        <div class="dev-drawer-item" onclick="if(typeof openSpatialChannelsPagesSurface==='function')openSpatialChannelsPagesSurface(this);else switchTab('me'); toggleDevMainMenu(false);">
+          <span>📢</span> <span style="color: #38bdf8; font-weight: 600;">Channels &amp; Public Pages</span>
+        </div>
+        <div class="dev-drawer-item" onclick="toggleDevMainMenu(false); if(typeof toggleHolographicNav==='function')toggleHolographicNav(document.getElementById('sovraCoreBtn'));">
+          <span>🌐</span> <span style="color: #a78bfa; font-weight: 600;">3D Quick Hub</span>
+        </div>
+      </div>
+
+      <!-- Privacy & Security -->
+      <div style="border-top: 1px solid rgba(255,255,255,0.06); margin: 6px 14px; padding-top: 6px;">
+        <div style="font-size: 10px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; padding: 2px 4px 6px;">Security &amp; Account</div>
+        <div class="dev-drawer-item" id="drawerBackupSovereignIdentity" onclick="openSovereignBackupModal(); toggleDevMainMenu(false);" style="color: #a5b4fc; font-weight: 700;">
+          <span>🔑</span> <span>Backup Sovereign Identity</span>
+        </div>
+        <div class="dev-drawer-item" id="drawerMobileDeviceSetup" onclick="openMobileDeviceSetupModal(); toggleDevMainMenu(false);" style="color: #38bdf8; font-weight: 700;">
+          <span>📱</span> <span>Connect Phone (SSL Guide)</span>
+        </div>
+        <div class="dev-drawer-item" onclick="openWellbeingModal(); toggleDevMainMenu(false);">
+          <span>🌱</span> <span style="color: #34d399; font-weight: 600;">Digital Wellbeing &amp; Limits</span>
+        </div>
+        <div class="dev-drawer-item" onclick="openSafetyCenterModal(); toggleDevMainMenu(false);">
+          <span>🛡️</span> <span>Privacy &amp; Safety Center</span>
+        </div>
+        <div class="dev-drawer-item" onclick="switchTab('settings'); toggleDevMainMenu(false);">
+          <span>⚙️</span> <span>Settings &amp; Keys</span>
+        </div>
+        <div class="dev-drawer-item" onclick="toggleSovraTheme(); toggleDevMainMenu(false);">
+          <span>🎨</span> <span id="drawerThemeLabel">Theme: Normal / Black</span>
+        </div>
+        <div class="dev-drawer-item" onclick="openLogoutModal(); toggleDevMainMenu(false);" style="color: #ef4444;">
+          <span>🚪</span> <span style="font-weight: 600;">Log Out</span>
+        </div>
+      </div>
+
+      <!-- Admin / Node Operator Section (Hidden for normal users) -->
+      <div id="drawerAdminSection" style="display: none; border-top: 1px solid rgba(255,255,255,0.08); margin-top: 8px; padding-top: 8px;">
+        <div style="font-size: 10px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; padding: 4px 18px 6px;">Operator Controls</div>
+        <div class="dev-drawer-item" onclick="toggleDevServerUiMode(); toggleDevMainMenu(false);">
+          <span>⚡</span> <span id="devDrawerModeLabel">Toggle HUD Mode</span>
+        </div>
+        <div class="dev-drawer-item" onclick="toggleNodeOperatorMode(); toggleDevMainMenu(false);">
+          <span>🛠️</span> <span id="devDrawerNodeOpLabel">Developer &amp; Operator Mode</span>
+        </div>
+        <div class="dev-drawer-item" onclick="switchTab('admin'); toggleDevMainMenu(false);">
+          <span>⚙️</span> <span>Operations Console</span>
+        </div>
+      </div>
+    </div>
+
+    <div style="padding: 14px 18px; border-top: 1px solid rgba(255,255,255,0.06); font-size: 11px; color: #64748b; display: flex; justify-content: space-between; align-items: center;">
+      <span>Sovra Sovereign Platform</span>
+      <span id="drawerRoleIndicator" style="background: rgba(99, 102, 241, 0.15); color: #818cf8; padding: 2px 6px; border-radius: 4px; font-size: 10px; font-weight: 600;">Citizen</span>
+    </div>
+    </div> <!-- Close #devMainMenuScrollBody -->
+  </aside>
+
   <!-- 📱 PWA OFFLINE INDICATOR PILL -->
   <div id="offlineIndicatorPill" style="display: none; position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 10000; background: rgba(239, 68, 68, 0.95); backdrop-filter: blur(8px); color: #fff; padding: 6px 14px; border-radius: 9999px; font-size: 0.75rem; font-weight: 700; box-shadow: 0 4px 12px rgba(0,0,0,0.5); align-items: center; gap: 6px;">
     <span>📡</span> <span>Offline Mode — Queuing to Sovereign Outbox</span>
+  </div>
+
+  <!-- 🔄 WEB / PWA LIVE UPDATE BANNER -->
+  <div id="sovraWebUpdateBanner" role="status" style="display: none; position: fixed; left: 12px; right: 12px; bottom: calc(70px + env(safe-area-inset-bottom, 0px)); max-width: 460px; margin: 0 auto; z-index: 1000001; background: rgba(15, 23, 42, 0.96); border: 1px solid rgba(56, 189, 248, 0.5); border-radius: 14px; padding: 11px 14px; box-shadow: 0 12px 32px rgba(0,0,0,0.6); align-items: center; justify-content: space-between; gap: 10px;">
+    <div style="min-width: 0;">
+      <div style="font-size: 0.84rem; font-weight: 800; color: #f8fafc;">New Update Ready</div>
+      <div style="font-size: 0.72rem; color: #94a3b8;">Tap refresh to load the latest Sovra UI &amp; fixes.</div>
+    </div>
+    <div style="display: flex; gap: 6px; flex-shrink: 0;">
+      <button type="button" onclick="dismissSovraWebUpdate()" style="background: rgba(255,255,255,0.08); border: none; color: #cbd5e1; border-radius: 8px; padding: 6px 10px; font-size: 0.74rem; font-weight: 600; cursor: pointer;">Later</button>
+      <button type="button" onclick="applySovraWebUpdate()" style="background: #0284c7; border: none; color: #fff; border-radius: 8px; padding: 6px 12px; font-size: 0.74rem; font-weight: 800; cursor: pointer;">Refresh</button>
+    </div>
+  </div>
+
+  <!-- 🤖 NATIVE ANDROID APK UPDATE PROMPT MODAL -->
+  <div id="sovraUpdatePromptModal" role="dialog" aria-modal="true" style="display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.75); backdrop-filter: blur(10px); z-index: 1000005; align-items: center; justify-content: center; padding: 16px;">
+    <div style="width: 100%; max-width: 380px; background: #0f172a; border: 1px solid rgba(52, 211, 153, 0.45); border-radius: 22px; padding: 20px; color: #f8fafc; box-shadow: 0 24px 60px rgba(0,0,0,0.65);">
+      <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 12px;">
+        <img src="/icon-192.png?v=3" alt="Sovra" width="46" height="46" style="width: 46px; height: 46px; border-radius: 13px; flex-shrink: 0; box-shadow: 0 6px 20px rgba(20,184,166,0.26);" />
+        <div>
+          <div style="font-size: 1.05rem; font-weight: 800; color: #f8fafc;">Sovra Update Ready</div>
+          <div id="sovraUpdatePromptMeta" style="font-size: 0.78rem; color: #34d399; font-weight: 600;">A newer version is ready to install.</div>
+        </div>
+      </div>
+      <div id="sovraUpdatePromptNotesWrap" style="display: none; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; padding: 10px 12px; margin-bottom: 12px;">
+        <div style="font-size: 0.72rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; color: #94a3b8; margin-bottom: 6px;">What's New</div>
+        <ul id="sovraUpdatePromptNotes" style="margin: 0; padding: 0 0 0 16px; font-size: 0.78rem; color: #e2e8f0; line-height: 1.48;"></ul>
+      </div>
+      <details style="margin-bottom: 14px; font-size: 0.72rem; color: #94a3b8;">
+        <summary style="cursor: pointer; font-weight: 600;">Verify SHA-256 checksum</summary>
+        <div id="sovraUpdatePromptHash" style="font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.66rem; color: #94a3b8; background: rgba(2, 6, 23, 0.7); border: 1px solid rgba(148,163,184,0.18); border-radius: 8px; padding: 8px; word-break: break-all; margin-top: 6px;"></div>
+      </details>
+      <div id="sovraUpdateProgressWrap" style="display: none; margin-bottom: 14px;">
+        <div style="display: flex; justify-content: space-between; font-size: 0.75rem; color: #cbd5e1; font-weight: 700; margin-bottom: 6px;">
+          <span id="sovraUpdateProgressText">Downloading inside Sovra…</span>
+          <span id="sovraUpdateProgressPct">0%</span>
+        </div>
+        <div style="height: 8px; border-radius: 999px; background: rgba(255,255,255,0.1); overflow: hidden;">
+          <div id="sovraUpdateProgressBar" style="height: 100%; width: 0%; background: linear-gradient(90deg, #10b981, #38bdf8); transition: width 0.18s ease;"></div>
+        </div>
+      </div>
+      <div style="display: flex; gap: 10px;">
+        <button type="button" id="sovraUpdateLaterBtn" onclick="dismissSovraApkUpdate()" style="flex: 1; padding: 11px; border-radius: 12px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.14); color: #cbd5e1; font-weight: 700; font-size: 0.85rem; cursor: pointer;">Later</button>
+        <a id="sovraUpdateNowBtn" href="/download" onclick="return triggerSovraApkUpdate(event)" style="flex: 1.5; padding: 11px; border-radius: 12px; background: linear-gradient(135deg, #10b981, #059669); color: #fff; text-decoration: none; font-weight: 800; font-size: 0.85rem; text-align: center;">Update Now</a>
+      </div>
+    </div>
   </div>
 
   <!-- 📱 PWA INSTALL FLOATING BANNER -->
@@ -16491,6 +16411,226 @@ export function renderAppLayout(ctx: AppLayoutContext): string {
       <button type="button" onclick="closeEscrowQrModal()" class="btn btn-secondary" style="width: 100%; padding: 10px; border-radius: 10px; font-weight: 700;">Done</button>
     </div>
   </div>
+
+      <!-- 4. E2EE Voice/Video Call Modal (Clean Full-Screen Mobile / Minimalist Glass) -->
+      <div class="wa-modal-overlay sovra-call-overlay" id="e2eeCallModal" style="display: none; z-index: 999998;">
+        <div class="wa-modal-card sovra-call-card" id="e2eeCallModalCard" onclick="event.stopPropagation()">
+          <!-- Audio Call Stage -->
+          <div id="callAudioStage" class="sovra-call-audio-stage">
+            <div class="sovra-call-audio-top">
+              <span class="sovra-call-e2ee-pill">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                End-to-End Encrypted
+              </span>
+            </div>
+
+            <div class="sovra-call-audio-center">
+              <div class="call-avatar-ripple sovra-call-avatar" id="callAvatarIcon">A</div>
+              <div class="sovra-call-peer-name" id="callPeerName">Peer</div>
+              <div class="sovra-call-status" id="callStatusText">Calling...</div>
+
+              <!-- Microphone / Camera Blocked Banner -->
+              <div id="callMediaBlockedBanner" class="sovra-call-banner sovra-call-banner-warn" style="display: none;">
+                <div class="sovra-call-banner-title">Microphone access needed</div>
+                <div class="sovra-call-banner-desc">You can listen now. Tap below or allow mic in browser settings to speak.</div>
+                <button type="button" class="sovra-call-banner-btn" onclick="requestCallMediaPermissionsAgain()">Allow Microphone</button>
+              </div>
+
+              <!-- Insecure Context / HTTPS Helper -->
+              <div id="callHttpsSwitchWrap" class="sovra-call-banner sovra-call-banner-err" style="display: none;">
+                <div class="sovra-call-banner-desc">Calling requires a secure HTTPS connection on mobile browsers.</div>
+                <a id="callHttpsSwitchBtn" href="#" class="sovra-call-banner-btn sovra-call-banner-btn-sky">Switch to HTTPS</a>
+              </div>
+
+              <div id="callWaveformContainer" class="sovra-call-wave" style="display: none;">
+                <span class="call-wave-bar"></span>
+                <span class="call-wave-bar"></span>
+                <span class="call-wave-bar"></span>
+                <span class="call-wave-bar"></span>
+                <span class="call-wave-bar"></span>
+              </div>
+
+              <div id="callSwitchToVideoPillWrap" class="sovra-call-switch-wrap">
+                <button id="callSwitchToVideoPillBtn" type="button" class="sovra-call-glass-pill" onclick="switchCallMode('video')" title="📹 Switch to Video Call" aria-label="Switch to Video Call">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+                  <span>Video Call</span>
+                </button>
+              </div>
+
+              <div id="callDirectConnectWrap" class="sovra-call-quiet-links">
+                <button id="callDirectConnectBtn" type="button" class="sovra-call-link-btn" onclick="forceConnectCallTest()">Reconnect</button>
+                <span class="sovra-call-link-sep">&middot;</span>
+                <button id="callFirewallBypassBtn" type="button" class="sovra-call-link-btn" onclick="switchCallToTlsRelay()">Use Relay</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Video Call Stage -->
+          <div id="callVideoStage" class="sovra-call-video-stage" style="display: none;">
+            <!-- Remote Video Screen -->
+            <div id="remoteVideoContainer" class="sovra-remote-video-wrap" onclick="if(window.resumeRemoteVideoPlayback)window.resumeRemoteVideoPlayback();">
+              <video id="remoteVideoFeed" autoplay playsinline muted webkit-playsinline class="sovra-remote-video"></video>
+              <audio id="remoteAudioPlayer" autoplay playsinline style="display: none;"></audio>
+
+              <!-- Fallback Avatar overlay when remote video is connecting or peer camera is off -->
+              <div id="remoteVideoFallback" class="sovra-remote-fallback">
+                <div class="call-avatar-ripple sovra-call-avatar" id="remoteFallbackAvatarIcon">E</div>
+                <div class="sovra-call-peer-name" id="remoteFallbackPeerName">Peer</div>
+                <div class="sovra-call-status" id="remoteFallbackStatusText">Connecting video...</div>
+                <div id="remoteCameraMutedNotice" class="sovra-call-cam-muted" style="display: none;">Camera is off</div>
+              </div>
+
+              <canvas id="peerVideoCanvas" width="640" height="360" style="display: none;"></canvas>
+            </div>
+
+            <!-- Subtle Top & Bottom Legibility Scrims -->
+            <div class="sovra-call-scrim-top" aria-hidden="true"></div>
+            <div class="sovra-call-scrim-bottom" aria-hidden="true"></div>
+
+            <!-- Clean Single-Row Top Header (Name + Timer + Voice Toggle) -->
+            <div id="callVideoHudTop" class="sovra-call-hud-top" data-quality="LIVE HD 1080p">
+              <div class="sovra-call-hud-identity">
+                <div class="sovra-call-hud-name" id="callVideoPeerBadge">Peer</div>
+                <div class="sovra-call-hud-meta">
+                  <span class="sovra-call-live-dot" aria-hidden="true"></span>
+                  <span id="callVideoTimer" class="sovra-call-timer">0:00</span>
+                  <span aria-hidden="true">&middot;</span>
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                  <span>Encrypted</span>
+                </div>
+              </div>
+              <div class="sovra-call-hud-actions">
+                <button type="button" id="callTopVoiceModeBtn" class="sovra-call-top-pill" onclick="switchCallMode('audio')" title="📱 Voice Mode" aria-label="Switch to Voice Mode">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+                  <span>Voice</span>
+                </button>
+                <button type="button" id="callVideoFullscreenBtn" class="sovra-call-top-icon" onclick="toggleVideoCallFullscreen()" title="Toggle Fullscreen" aria-label="Toggle Fullscreen">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+                </button>
+              </div>
+            </div>
+
+            <!-- Local Self-View PiP (Portrait, Rounded, Clean, Tap to Flip) -->
+            <div id="localVideoContainer" class="sovra-local-pip" onclick="flipCallCamera()" title="Tap to switch camera">
+              <video id="localVideoFeed" autoplay playsinline muted class="sovra-local-video"></video>
+              <div id="localVideoOffOverlay" class="sovra-local-off" style="display: none;">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 16v1a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2m5.66 0H14a2 2 0 0 1 2 2v3.34l1 1L23 7v10"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+                <span>Off</span>
+              </div>
+              <button type="button" id="pipDirectFlipBtn" class="sovra-pip-flip" onclick="event.stopPropagation(); flipCallCamera();" title="Flip Camera (Front / Rear)" aria-label="Flip Camera">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11A8.1 8.1 0 0 0 4.5 9M4 5v4h4"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <!-- Shared Minimalist Single-Row Bottom Controls Bar -->
+          <div class="call-controls-wrapper sovra-call-dock" id="callControlsWrapper">
+            <button type="button" class="chat-btn-round sovra-call-btn" id="callMuteBtn" title="Mute / Unmute Microphone" aria-label="Mute or unmute microphone" onclick="toggleCallMute()">
+              <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+            </button>
+            <button type="button" class="chat-btn-round sovra-call-btn" id="callVideoBtn" title="Switch to Video Call / Toggle Camera" aria-label="Toggle camera" onclick="toggleCallVideo()">
+              <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+            </button>
+            <button type="button" class="chat-btn-round sovra-call-btn sovra-call-video-only" id="callFlipCamBtn" title="Flip Camera (Front/Back)" aria-label="Flip camera" onclick="flipCallCamera()">
+              <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11A8.1 8.1 0 0 0 4.5 9M4 5v4h4"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/></svg>
+            </button>
+            <button type="button" class="chat-btn-round sovra-call-btn" id="callInCallChatBtn" title="In-Call Text Chat" aria-label="Open in-call chat" onclick="toggleInCallChat()">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            </button>
+            <button type="button" class="chat-btn-round sovra-call-btn sovra-call-mode-hidden" id="callModeSwitchBtn" title="Switch Video / Voice Call Mode" aria-label="Switch call mode" onclick="toggleCallMode()">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+            </button>
+            <button type="button" class="chat-btn-round sovra-call-btn sovra-call-btn-end" id="callEndBtn" title="End Call" aria-label="End call" onclick="endE2eeCall()">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/><line x1="23" y1="1" x2="1" y2="23"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 5. E2EE Incoming Call Ringing Modal (Clean Full-Screen Mobile) -->
+      <div class="wa-modal-overlay sovra-incoming-overlay" id="incomingCallModal" style="display: none; z-index: 999999;">
+        <div class="wa-modal-card sovra-incoming-card" onclick="event.stopPropagation()">
+          <span class="sovra-call-e2ee-pill">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            Encrypted Call
+          </span>
+          <div class="sovra-incoming-center">
+            <div class="call-avatar-ripple sovra-call-avatar" id="incomingCallAvatarIcon">P</div>
+            <div class="sovra-call-peer-name" id="incomingCallCallerName">Peer</div>
+            <div class="sovra-call-status" id="incomingCallSubtitle">Incoming Call</div>
+          </div>
+          <div class="sovra-incoming-actions">
+            <button type="button" class="chat-btn-round sovra-incoming-btn sovra-incoming-decline" id="incomingCallDeclineBtn" title="Decline Call" aria-label="Decline call" onclick="declineIncomingCall()">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/><line x1="23" y1="1" x2="1" y2="23"/></svg>
+            </button>
+            <button type="button" class="chat-btn-round sovra-incoming-btn sovra-incoming-accept" id="incomingCallAcceptBtn" title="Accept Call" aria-label="Accept call" onclick="acceptIncomingCall()">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- In-Call Messaging Drawer / Overlay (WhatsApp Web Grade Realtime Text Chat During Call) -->
+      <div id="inCallChatDrawer" style="display: none; position: fixed; bottom: 0; left: 50%; transform: translateX(-50%); width: 100%; max-width: 440px; height: 380px; max-height: 70vh; background: rgba(11, 18, 33, 0.96); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-top-left-radius: 20px; border-top-right-radius: 20px; border: 1px solid rgba(56, 189, 248, 0.35); border-bottom: none; box-shadow: 0 -12px 40px rgba(0,0,0,0.85); z-index: 1000001; flex-direction: column; overflow: hidden; font-family: system-ui, -apple-system, sans-serif;">
+        <!-- Header -->
+        <div style="display: flex; align-items: center; justify-content: space-between; padding: 10px 16px; border-bottom: 1px solid rgba(255,255,255,0.08); background: rgba(15, 23, 42, 0.8);">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span style="font-size: 1rem;">💬</span>
+            <div>
+              <div style="font-size: 0.85rem; font-weight: 700; color: #fff;" id="inCallChatTitle">In-Call E2EE Chat</div>
+              <div style="font-size: 0.65rem; color: #34d399;">🔒 End-to-End Encrypted via Mesh &amp; DataChannel</div>
+            </div>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <button type="button" id="btnMinimizeCallToChat" onclick="minimizeCallToFullChat()" title="Minimize Call to PiP &amp; Open Full Chat" style="background: rgba(56, 189, 248, 0.15); border: 1px solid rgba(56, 189, 248, 0.4); color: #38bdf8; font-size: 0.7rem; font-weight: 700; padding: 4px 8px; border-radius: 8px; cursor: pointer; display: flex; align-items: center; gap: 4px;">
+              ↙ Full Chat
+            </button>
+            <button type="button" onclick="toggleInCallChat()" title="Close Chat Drawer" style="background: none; border: none; color: #94a3b8; font-size: 1.2rem; cursor: pointer; padding: 0 4px;">✕</button>
+          </div>
+        </div>
+        <!-- Messages List -->
+        <div id="inCallMessagesList" style="flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px;">
+          <div style="text-align: center; color: #64748b; font-size: 0.72rem; margin: auto 0;">Send messages in real-time during this call. Encrypted P2P.</div>
+        </div>
+        <!-- Input Bar -->
+        <form id="inCallChatForm" onsubmit="event.preventDefault(); sendInCallMessage();" style="display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: rgba(15, 23, 42, 0.95); border-top: 1px solid rgba(255,255,255,0.08); margin: 0;">
+          <input type="text" id="inCallTextInput" placeholder="Type encrypted message in call..." autocomplete="off" style="flex: 1; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.15); border-radius: 20px; padding: 8px 14px; color: #fff; font-size: 0.82rem; outline: none;" />
+          <button type="submit" id="inCallSendBtn" style="background: #0284c7; border: none; color: #fff; width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: pointer; font-size: 0.9rem;" title="Send Message">➤</button>
+        </form>
+      </div>
+
+  <div id="headerSheetBackdrop" style="display: none;" onclick="if(window.closeHeaderSheets)window.closeHeaderSheets();"></div>
+      <!-- Messenger Dropdown (Viewport-Anchored) -->
+      <div id="messengerDropdown" class="fb-header-dropdown sovra-header-sheet" style="display: none; flex-direction: column;">
+        <div class="sovra-sheet-header">
+          <span class="sovra-sheet-title">Chats</span>
+          <button type="button" class="sovra-sheet-action" onclick="switchTab('chat'); hideMessengerDropdown();">Open All</button>
+        </div>
+        <div class="sovra-sheet-search-wrap">
+          <input type="text" id="messengerDropdownSearch" class="sovra-sheet-search" placeholder="Search chats" oninput="filterMessengerDropdownChats(this.value)" />
+        </div>
+        <div id="messengerDropdownItems" class="sovra-sheet-list">
+          <!-- Dynamically populated -->
+        </div>
+        <div class="sovra-sheet-footer">
+          <a href="javascript:void(0)" onclick="switchTab('chat'); hideMessengerDropdown();">See all messages</a>
+        </div>
+      </div>
+
+      <!-- Notifications Dropdown (Viewport-Anchored Sheet) -->
+      <div id="notificationDropdown" class="fb-header-dropdown sovra-header-sheet" style="display: none; flex-direction: column;">
+        <div class="sovra-sheet-header">
+          <span class="sovra-sheet-title">Notifications</span>
+          <button type="button" class="sovra-sheet-action" onclick="markAllNotificationsRead()" aria-label="Mark all notifications read">Mark all read</button>
+        </div>
+        <div class="sovra-sheet-tabs">
+          <button type="button" id="fbNotifFilterAll" class="fb-notif-pill sovra-sheet-pill active" onclick="setFbNotifFilter('all')">All</button>
+          <button type="button" id="fbNotifFilterUnread" class="fb-notif-pill sovra-sheet-pill" onclick="setFbNotifFilter('unread')">Unread</button>
+        </div>
+        <div id="notificationListItems" class="sovra-sheet-list">
+          <div class="sovra-sheet-empty">No notifications yet</div>
+        </div>
+      </div>
 
   <!-- Global Controls & Shortcuts -->
   <div style="display: none;">
