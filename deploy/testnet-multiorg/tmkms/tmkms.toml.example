@@ -1,0 +1,24 @@
+# TMKMS Remote Validator Signer Template (ZERO PLAINTEXT KEYS)
+# Requires a FIPS 140-3 Level 3 HSM supporting PKCS#11 Ed25519 (e.g., Thales Luna, Securosys Primus, Utimaco)
+# OR YubiHSM 2 with non-extractable Ed25519 consensus signing key.
+
+[[chain]]
+id = "sovra-testnet-1"
+key_format = { type = "bech32", account_key_prefix = "sovrapub", consensus_key_prefix = "sovravalconspub" }
+state_file = "/var/lib/tmkms/sovra-testnet-1_priv_validator_state.json"
+
+# Choose ONE hardware provider block per operator:
+[[providers.pkcs11]]
+chain_ids = ["sovra-testnet-1"]
+adapter = { type = "pkcs11", lib = "/usr/lib/softhsm/libsofthsm2.so" } # Replace with vendor FIPS PKCS#11 .so
+slot_index = 0
+pin_env = "SOVRA_HSM_USER_PIN" # Inject via Vault/KMS secret manager — NEVER hardcode!
+keys = [{ key_type = "consensus", id = "REPLACE_WITH_HSM_OBJECT_LABEL", pubkey_bech32 = "REPLACE_WITH_SOVRAVALCONSPUB" }]
+
+# Validator mTLS TCP listener (CometBFT node connects over private WireGuard/VPC + mTLS)
+[[validator]]
+chain_id = "sovra-testnet-1"
+addr = "tcp://10.42.0.10:26658"
+secret_key = "/etc/tmkms/secrets/kms-identity.key" # Provisioned via KMS/Vault outside Git
+protocol_version = { type = "v0.34" }
+reconnect = true

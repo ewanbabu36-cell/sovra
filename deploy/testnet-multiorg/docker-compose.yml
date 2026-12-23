@@ -1,0 +1,76 @@
+# 4-Org Independent Validator Testnet Template (Zero Plaintext Keys)
+# Operators MUST mount validator keys via TMKMS/HSM or external Vault CSI secrets — NEVER commit keys.
+services:
+  val-org-a:
+    image: ${SOVRA_COSMOSD_IMAGE:?Set pinned immutable sha256 digest image}
+    command: ["start", "--home", "/sovra"]
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp"]
+    volumes:
+      - org_a_data:/sovra/data
+      - ./org-a/config/genesis.json:/sovra/config/genesis.json:ro
+      - ./org-a/config/config.toml:/sovra/config/config.toml:ro
+    networks: [sovra_mesh_a]
+
+  val-org-b:
+    image: ${SOVRA_COSMOSD_IMAGE:?Set pinned immutable sha256 digest image}
+    command: ["start", "--home", "/sovra"]
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp"]
+    volumes:
+      - org_b_data:/sovra/data
+      - ./org-b/config/genesis.json:/sovra/config/genesis.json:ro
+      - ./org-b/config/config.toml:/sovra/config/config.toml:ro
+    networks: [sovra_mesh_b]
+
+  val-org-c:
+    image: ${SOVRA_COSMOSD_IMAGE:?Set pinned immutable sha256 digest image}
+    command: ["start", "--home", "/sovra"]
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp"]
+    volumes:
+      - org_c_data:/sovra/data
+      - ./org-c/config/genesis.json:/sovra/config/genesis.json:ro
+      - ./org-c/config/config.toml:/sovra/config/config.toml:ro
+    networks: [sovra_mesh_c]
+
+  val-org-d:
+    image: ${SOVRA_COSMOSD_IMAGE:?Set pinned immutable sha256 digest image}
+    command: ["start", "--home", "/sovra"]
+    restart: unless-stopped
+    read_only: true
+    tmpfs: ["/tmp"]
+    volumes:
+      - org_d_data:/sovra/data
+      - ./org-d/config/genesis.json:/sovra/config/genesis.json:ro
+      - ./org-d/config/config.toml:/sovra/config/config.toml:ro
+    networks: [sovra_mesh_d]
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    restart: unless-stopped
+    volumes:
+      - ./monitoring/prometheus-alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prom_data:/prometheus
+    networks: [sovra_mesh_a, sovra_mesh_b, sovra_mesh_c, sovra_mesh_d]
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    restart: unless-stopped
+    networks: [sovra_mesh_a]
+
+volumes:
+  org_a_data: {}
+  org_b_data: {}
+  org_c_data: {}
+  org_d_data: {}
+  prom_data: {}
+
+networks:
+  sovra_mesh_a: {}
+  sovra_mesh_b: {}
+  sovra_mesh_c: {}
+  sovra_mesh_d: {}

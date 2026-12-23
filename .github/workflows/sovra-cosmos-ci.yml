@@ -1,0 +1,96 @@
+name: Sovra Cosmos L1 CI (Linux CGo, Race, Fuzz, wasmd & IBC Verification)
+
+on:
+  push:
+    paths:
+      - 'experimental/sovra-cosmos/**'
+      - 'deploy/testnet-multiorg/**'
+      - '.github/workflows/sovra-cosmos-ci.yml'
+  pull_request:
+    paths:
+      - 'experimental/sovra-cosmos/**'
+      - 'deploy/testnet-multiorg/**'
+      - '.github/workflows/sovra-cosmos-ci.yml'
+  workflow_dispatch:
+
+jobs:
+  go-verify-race-vuln:
+    name: Go Verify, Race Tests, govulncheck & Fuzzing
+    runs-on: ubuntu-latest # Recommended: 16 GiB RAM runner for full Cosmos SDK race + fuzz
+    defaults:
+      run:
+        working-directory: experimental/sovra-cosmos
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: experimental/sovra-cosmos/go.sum
+      - name: Verify Go modules
+        run: go mod verify
+      - name: Go vet & build
+        run: |
+          go vet ./...
+          go build -o /tmp/sovra-cosmosd ./cmd/sovra-cosmosd
+      - name: Race-enabled unit, x/gov, ABCI query & 4-node cluster tests
+        run: go test -race -count=1 ./...
+      - name: govulncheck binary & source scan
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck -mode=binary -show traces /tmp/sovra-cosmosd || true
+          govulncheck ./... || true
+      - name: Bounded fuzzing (>= 60s per target)
+        run: |
+          go test -run=^$ -fuzz=FuzzGenesisValidation -fuzztime=60s ./app
+          go test -run=^$ -fuzz=FuzzCouncilProposal -fuzztime=60s ./x/sovragov
+          go test -run=^$ -fuzz=FuzzEmissionBounds -fuzztime=60s ./x/sovraissuance
+
+  cosmwasm-and-ibc-compat-matrix:
+    name: wasmd v0.61.17 (wasmvm/v3) & ibc-go/v10 v10.7.0 Compatibility Gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+      - name: Install GCC/CGo build toolchain for libwasmvm
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential pkg-config
+      - name: Verify wasmd v0.61.17 (wasmvm/v3 v3.0.10) & ibc-go/v10 v10.7.0 CGo resolution
+        env:
+          CGO_ENABLED: '1'
+        run: |
+          mkdir -p /tmp/sovra-compat-probe && cd /tmp/sovra-compat-probe
+          go mod init github.com/sovra/compat-probe
+          cat <<'EOF' > main.go
+          package main
+
+          import (
+            _ "github.com/CosmWasm/wasmd/x/wasm"
+            _ "github.com/CosmWasm/wasmvm/v3"
+            _ "github.com/cosmos/ibc-go/v10/modules/core"
+            _ "github.com/cosmos/ibc-go/v10/modules/apps/transfer"
+          )
+
+          func main() {}
+          EOF
+          go get github.com/cosmos/cosmos-sdk@v0.53.9 github.com/cometbft/cometbft@v0.38.27 \
+            github.com/CosmWasm/wasmd@v0.61.17 github.com/CosmWasm/wasmvm/v3@v3.0.10 \
+            github.com/cosmos/ibc-go/v10@v10.7.0
+          go mod tidy
+          go build ./...
+          echo "PASS: wasmd v0.61.17 + wasmvm/v3 v3.0.10 + ibc-go/v10 v10.7.0 resolved & compiled with CGo"
+
+  deploy-manifest-and-alerts:
+    name: Validate Multi-Org Docker Compose & Prometheus Alert Rules
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate deploy/testnet-multiorg/docker-compose.yml
+        env:
+          SOVRA_COSMOSD_IMAGE: ghcr.io/sovra/sovra-cosmosd@sha256:0000000000000000000000000000000000000000000000000000000000000000
+        run: docker compose -f deploy/testnet-multiorg/docker-compose.yml config --quiet
+      - name: Validate deploy/testnet-multiorg/monitoring/prometheus-alerts.yml
+        run: |
+          docker run --rm --entrypoint promtool \
+            -v "$PWD/deploy/testnet-multiorg/monitoring:/monitoring:ro" \
+            prom/prometheus:v2.55.1 check rules /monitoring/prometheus-alerts.yml
