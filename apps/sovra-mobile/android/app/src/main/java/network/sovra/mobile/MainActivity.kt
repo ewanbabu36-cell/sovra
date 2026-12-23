@@ -10,6 +10,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.widget.FrameLayout
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.net.Uri
@@ -34,6 +39,7 @@ import network.sovra.mobile.push.SovraUnifiedPushHub
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import network.sovra.mobile.push.SovraUnifiedPushJsBridge
+import network.sovra.mobile.security.SovraBech32
 import network.sovra.mobile.security.SovraHardwareKeystore
 import network.sovra.mobile.security.SovraIntegrityJsBridge
 import network.sovra.mobile.update.SovraUpdaterJsBridge
@@ -46,23 +52,91 @@ class MainActivity : AppCompatActivity() {
     private lateinit var wifiDirectModule: SovraWifiDirectModule
     private lateinit var hardwareKeystore: SovraHardwareKeystore
     private var callWakeLock: PowerManager.WakeLock? = null
+    private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingWebPermissionRequest: PermissionRequest? = null
+    private var configuredWebAppUrl: String = ""
+    private var trustedWebOrigin: String? = null
 
     companion object {
         private const val PERMISSION_REQUEST_CODE = 1001
+        private const val FILE_CHOOSER_REQUEST_CODE = 1002
+        private const val MEDIA_PERMISSION_REQUEST_CODE = 1003
         private const val CALL_NOTIFICATION_CHANNEL_ID = "sovra_incoming_calls"
+    }
+
+    private fun extractOrigin(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        return try {
+            val uri = Uri.parse(url.trim())
+            val scheme = uri.scheme?.lowercase() ?: return null
+            val authority = uri.authority?.lowercase() ?: return null
+            if (scheme != "https" && scheme != "http") return null
+            "$scheme://$authority"
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun isTrustedWebUrl(url: String?): Boolean {
+        val origin = trustedWebOrigin ?: return false
+        val targetOrigin = extractOrigin(url) ?: return false
+        return targetOrigin == origin
+    }
+
+    private fun isLoopbackHost(host: String?): Boolean {
+        val h = host?.lowercase() ?: return false
+        return h == "localhost" || h == "127.0.0.1" || h == "10.0.2.2"
+    }
+
+    private fun showServerOfflineFallback(failingUrl: String?) {
+        val safeRetry = configuredWebAppUrl
+            .replace("&", "&amp;")
+            .replace("\"", "&quot;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+        val safeDetail = (failingUrl ?: configuredWebAppUrl)
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+        val html = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<style>
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #090d16; color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; padding: 24px; box-sizing: border-box; }
+  .card { width: 100%; max-width: 380px; background: #111827; border: 1px solid #1f2937; border-radius: 20px; padding: 24px; text-align: center; }
+  h1 { font-size: 20px; margin: 0 0 8px; }
+  p { font-size: 13px; color: #94a3b8; line-height: 1.5; margin: 0 0 18px; word-break: break-all; }
+  a { display: block; padding: 13px 16px; border-radius: 12px; font-weight: 700; font-size: 14px; text-decoration: none; margin-bottom: 10px; }
+  .primary { background: #10b981; color: #fff; }
+  .secondary { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; margin-bottom: 0; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>Sovra Node Offline</h1>
+    <p>Could not reach:<br/>$safeDetail</p>
+    <a class="primary" href="$safeRetry">Retry Live Full App</a>
+    <a class="secondary" href="file:///android_asset/index.html">Open Offline Mobile Mode</a>
+  </div>
+</body>
+</html>"""
+        webView.loadDataWithBaseURL("file:///android_asset/", html, "text/html", "UTF-8", null)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Make activity full-screen immersive with dark background matching app.json
-        window.decorView.systemUiVisibility = (
-            View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-            or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-        )
+        // Dark system bars with proper WindowInsets padding (prevents Android 15/16 edge-to-edge overlap with clock/notch/battery)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = Color.parseColor("#090d16")
         window.navigationBarColor = Color.parseColor("#090d16")
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
 
         // WhatsApp-Grade: Allow activity to wake screen and display directly over lockscreen
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
@@ -83,33 +157,65 @@ class MainActivity : AppCompatActivity() {
         wifiDirectModule = app.wifiDirectModule
         hardwareKeystore = app.hardwareKeystore
 
+        val candidateWebUrl = BuildConfig.SOVRA_WEB_APP_URL.trim()
+        val candidateUri = if (candidateWebUrl.isNotEmpty()) Uri.parse(candidateWebUrl) else null
+        val candidateOrigin = extractOrigin(candidateWebUrl)
+        val schemeOk = candidateUri?.scheme?.equals("https", ignoreCase = true) == true ||
+            (candidateUri?.scheme?.equals("http", ignoreCase = true) == true && isLoopbackHost(candidateUri.host))
+        if (candidateWebUrl.isNotEmpty() && candidateOrigin != null && schemeOk) {
+            configuredWebAppUrl = candidateWebUrl
+            trustedWebOrigin = candidateOrigin
+        }
+
         webView = WebView(this).apply {
             setBackgroundColor(Color.parseColor("#090d16"))
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
                 databaseEnabled = true
-                // Disable arbitrary file:// and content:// reads while preserving /android_asset/ bundle loading
+                // Disable arbitrary file:// reads while allowing explicitly picked content:// URIs (Gallery / Photo Picker)
                 allowFileAccess = false
                 @Suppress("DEPRECATION")
                 allowFileAccessFromFileURLs = false
                 @Suppress("DEPRECATION")
                 allowUniversalAccessFromFileURLs = false
-                allowContentAccess = false
+                allowContentAccess = true
                 mediaPlaybackRequiresUserGesture = false
                 cacheMode = WebSettings.LOAD_DEFAULT
                 useWideViewPort = true
                 loadWithOverviewMode = true
+                textZoom = 100
+                setSupportMultipleWindows(false)
+            }
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+
+            setDownloadListener { downloadUrl, _, _, _, _ ->
+                try {
+                    val uri = Uri.parse(downloadUrl)
+                    val s = uri.scheme?.lowercase()
+                    if (s == "https" || s == "http") {
+                        startActivity(Intent(Intent.ACTION_VIEW, uri).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        })
+                    }
+                } catch (_: Exception) {}
             }
 
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                    val targetUrl = request?.url?.toString() ?: return false
+                    val targetUri = request?.url ?: return false
+                    val targetUrl = targetUri.toString()
                     if (targetUrl.startsWith("file:///android_asset/")) {
                         return false
                     }
+                    val targetPath = (targetUri.path ?: "").lowercase()
+                    val isApkDownload = targetPath.endsWith(".apk") || targetPath == "/download/sovra.apk" || targetPath == "/sovra.apk"
+                    if (isTrustedWebUrl(targetUrl) && !isApkDownload) {
+                        return false
+                    }
                     return try {
-                        val externalIntent = Intent(Intent.ACTION_VIEW, request.url).apply {
+                        val externalIntent = Intent(Intent.ACTION_VIEW, targetUri).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         }
                         startActivity(externalIntent)
@@ -121,6 +227,13 @@ class MainActivity : AppCompatActivity() {
 
                 override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                     super.onReceivedError(view, request, error)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                        request?.isForMainFrame == true &&
+                        configuredWebAppUrl.isNotEmpty() &&
+                        isTrustedWebUrl(request.url?.toString())
+                    ) {
+                        showServerOfflineFallback(request.url?.toString())
+                    }
                 }
 
                 override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
@@ -137,11 +250,97 @@ class MainActivity : AppCompatActivity() {
 
             webChromeClient = object : WebChromeClient() {
                 override fun onPermissionRequest(request: PermissionRequest?) {
-                    val origin = request?.origin?.toString() ?: ""
-                    if (origin.startsWith("file://") || origin == "null") {
-                        request?.grant(request.resources)
+                    if (request == null) return
+                    val origin = request.origin?.toString() ?: ""
+                    val isAllowedOrigin = origin.startsWith("file://") || origin == "null" || isTrustedWebUrl(origin)
+                    if (!isAllowedOrigin) {
+                        request.deny()
+                        return
+                    }
+
+                    val requiredOsPermissions = mutableListOf<String>()
+                    val resources = request.resources ?: emptyArray()
+                    if (resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) {
+                        if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                            requiredOsPermissions.add(Manifest.permission.RECORD_AUDIO)
+                        }
+                    }
+                    if (resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) {
+                        if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                            requiredOsPermissions.add(Manifest.permission.CAMERA)
+                        }
+                    }
+
+                    if (requiredOsPermissions.isEmpty()) {
+                        runOnUiThread {
+                            try { request.grant(resources) } catch (_: Exception) {}
+                        }
                     } else {
-                        request?.deny()
+                        pendingWebPermissionRequest?.let { prev ->
+                            try { prev.deny() } catch (_: Exception) {}
+                        }
+                        pendingWebPermissionRequest = request
+                        ActivityCompat.requestPermissions(
+                            this@MainActivity,
+                            requiredOsPermissions.toTypedArray(),
+                            MEDIA_PERMISSION_REQUEST_CODE
+                        )
+                    }
+                }
+
+                override fun onShowFileChooser(
+                    webView: WebView?,
+                    filePathCallback: ValueCallback<Array<Uri>>?,
+                    fileChooserParams: FileChooserParams?
+                ): Boolean {
+                    fileUploadCallback?.onReceiveValue(null)
+                    fileUploadCallback = filePathCallback
+                    return try {
+                        val rawTypes = fileChooserParams?.acceptTypes
+                            ?.flatMap { it.split(",") }
+                            ?.map { it.trim() }
+                            ?.filter { it.isNotEmpty() }
+                            ?.distinct()
+                            ?: emptyList()
+                        val allowMultiple = fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+
+                        val pickerIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            if (allowMultiple) {
+                                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                            }
+                            when {
+                                rawTypes.size > 1 -> {
+                                    type = "*/*"
+                                    putExtra(Intent.EXTRA_MIME_TYPES, rawTypes.toTypedArray())
+                                }
+                                rawTypes.size == 1 -> {
+                                    type = rawTypes[0]
+                                }
+                                else -> {
+                                    type = "*/*"
+                                }
+                            }
+                        }
+
+                        val chooser = Intent.createChooser(pickerIntent, "Select Photo or Video")
+                        startActivityForResult(chooser, FILE_CHOOSER_REQUEST_CODE)
+                        true
+                    } catch (_: Exception) {
+                        try {
+                            val fallback = Intent(Intent.ACTION_GET_CONTENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                type = "*/*"
+                            }
+                            startActivityForResult(Intent.createChooser(fallback, "Select Media"), FILE_CHOOSER_REQUEST_CODE)
+                            true
+                        } catch (_: Exception) {
+                            fileUploadCallback?.onReceiveValue(null)
+                            fileUploadCallback = null
+                            false
+                        }
                     }
                 }
             }
@@ -167,7 +366,7 @@ class MainActivity : AppCompatActivity() {
         webView.addJavascriptInterface(unifiedPushBridge, "SovraUnifiedPushNative")
         SovraUnifiedPushHub.attachUi(this, webView)
 
-        val updaterBridge = SovraUpdaterJsBridge(this)
+        val updaterBridge = SovraUpdaterJsBridge(this, webView)
         webView.addJavascriptInterface(updaterBridge, "SovraUpdaterNative")
 
         val integrityBridge = SovraIntegrityJsBridge(this, webView)
@@ -261,13 +460,37 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        setContentView(webView)
+        val rootContainer = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#090d16"))
+            addView(
+                webView,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, windowInsets ->
+            val insets = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars()
+                    or WindowInsetsCompat.Type.displayCutout()
+                    or WindowInsetsCompat.Type.ime()
+            )
+            view.setPadding(insets.left, insets.top, insets.right, insets.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+        setContentView(rootContainer)
+        ViewCompat.requestApplyInsets(rootContainer)
 
         // Request modern Bluetooth & Location permissions
         requestBlePermissions()
 
-        // Load offline packaged application bundle
-        webView.loadUrl("file:///android_asset/index.html")
+        // Load full live Sovra web super-app when configured, otherwise offline packaged bundle
+        if (configuredWebAppUrl.isNotEmpty()) {
+            webView.loadUrl(configuredWebAppUrl)
+        } else {
+            webView.loadUrl("file:///android_asset/index.html")
+        }
 
         // Handle auto-answer or decline intents on launch
         handleCallIntent(intent)
@@ -519,6 +742,62 @@ class MainActivity : AppCompatActivity() {
                     webView.evaluateJavascript("if (typeof initBleNative === 'function') { initBleNative(); }", null)
                 }
             }
+        } else if (requestCode == MEDIA_PERMISSION_REQUEST_CODE) {
+            val pending = pendingWebPermissionRequest
+            pendingWebPermissionRequest = null
+            if (pending != null) {
+                val grantedResources = mutableListOf<String>()
+                for (resName in pending.resources ?: emptyArray()) {
+                    when (resName) {
+                        PermissionRequest.RESOURCE_AUDIO_CAPTURE -> {
+                            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                grantedResources.add(resName)
+                            }
+                        }
+                        PermissionRequest.RESOURCE_VIDEO_CAPTURE -> {
+                            if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                                grantedResources.add(resName)
+                            }
+                        }
+                        else -> grantedResources.add(resName)
+                    }
+                }
+                runOnUiThread {
+                    try {
+                        if (grantedResources.isNotEmpty()) {
+                            pending.grant(grantedResources.toTypedArray())
+                        } else {
+                            pending.deny()
+                        }
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == FILE_CHOOSER_REQUEST_CODE) {
+            var results: Array<Uri>? = null
+            if (resultCode == RESULT_OK && data != null) {
+                val clip = data.clipData
+                if (clip != null && clip.itemCount > 0) {
+                    val uris = ArrayList<Uri>(clip.itemCount)
+                    for (i in 0 until clip.itemCount) {
+                        clip.getItemAt(i)?.uri?.let { uris.add(it) }
+                    }
+                    if (uris.isNotEmpty()) {
+                        results = uris.toTypedArray()
+                    }
+                } else if (data.data != null) {
+                    results = arrayOf(data.data!!)
+                } else {
+                    results = WebChromeClient.FileChooserParams.parseResult(resultCode, data)
+                }
+            }
+            fileUploadCallback?.onReceiveValue(results)
+            fileUploadCallback = null
         }
     }
 
@@ -847,6 +1126,9 @@ class SovraKeystoreJsBridge(
 
     @JavascriptInterface
     fun isBiometricAvailable(): Boolean = hardwareKeystore.canAuthenticateBiometric(activity)
+
+    @JavascriptInterface
+    fun deriveCosmosAddressFromDid(did: String): String = SovraBech32.deriveCosmosAddressFromDid(did)
 
     @JavascriptInterface
     fun wrapSecret(secretBase64: String): String = hardwareKeystore.wrapSecret(secretBase64)

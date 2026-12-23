@@ -15,9 +15,13 @@ android {
         applicationId = "network.sovra.mobile"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        def appVersionCode = (System.getenv("SOVRA_VERSION_CODE") ?: "8").toInteger()
+        def appVersionName = (System.getenv("SOVRA_VERSION_NAME") ?: "1.0.7").replace("\"", "")
+        def buildTimeMs = System.currentTimeMillis()
+        versionCode = appVersionCode
+        versionName = appVersionName
         def tlsPins = (System.getenv("SOVRA_TLS_SPKI_PINS") ?: "").replace("\"", "")
+        def webAppUrl = (System.getenv("SOVRA_WEB_APP_URL") ?: "").replace("\"", "")
         def playProjectNum = 0L
         try {
             def rawProj = System.getenv("SOVRA_CLOUD_PROJECT_NUMBER")
@@ -28,6 +32,8 @@ android {
             playProjectNum = 0L
         }
         buildConfigField "String", "SOVRA_TLS_SPKI_PINS", "\"${tlsPins}\""
+        buildConfigField "String", "SOVRA_WEB_APP_URL", "\"${webAppUrl}\""
+        buildConfigField "long", "SOVRA_BUILD_TIME_MS", "${buildTimeMs}L"
         buildConfigField "long", "SOVRA_CLOUD_PROJECT_NUMBER", "${playProjectNum}L"
     }
 
