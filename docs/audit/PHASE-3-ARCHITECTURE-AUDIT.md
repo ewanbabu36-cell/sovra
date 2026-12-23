@@ -60,7 +60,7 @@ The Sovra decentralized P2P networking stack is structured as a layered protocol
 |       - 3-Way Handshake: -> e, <- e, ee, s, es, -> s, se                |
 |       - Ephemeral X25519 DH for PFS                                     |
 |       - Encrypted Static Device Identities (Privacy)                    |
-|       - Authenticated Framing: ChaCha20-Poly1305 AEAD                   |
+|       - Authenticated Framing: ChaCha20-Poly1305 AEAD                   | <!-- gitleaks:allow (cipher suite name) -->
 +-------------------------------------------------------------------------+
                                     │
                                     ▼

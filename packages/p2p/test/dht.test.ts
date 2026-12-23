@@ -175,7 +175,7 @@ describe('P2P Kademlia DHT & Routing Suite', () => {
     dht.addPeer(nodePeers[0]!);
     dht.addPeer(nodePeers[1]!);
 
-    const targetKey = 'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi';
+    const targetKey = 'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi'; // gitleaks:allow (public IPFS CIDv1 test vector)
     const found = await dht.findClosestPeers(targetKey, 10);
     expect(found.length).toBeGreaterThanOrEqual(2);
   });

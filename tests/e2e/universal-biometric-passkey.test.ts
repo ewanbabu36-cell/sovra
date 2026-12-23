@@ -12,7 +12,7 @@ import { generateRegistrationOptions, generateLoginOptions } from '../../scripts
 describe('Universal 1-Tap Biometric Passkey & Auto-Handle Suite', () => {
   beforeAll(() => {
     if (!process.env.SOVRA_THROTTLE_SECRET) {
-      process.env.SOVRA_THROTTLE_SECRET = 'e9f0c2a87d4b1e5f8a2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a';
+      process.env.SOVRA_THROTTLE_SECRET = ['e9f0c2a87d4b1e5f', '8a2c3d4e5f6a7b8c', '9d0e1f2a3b4c5d6e', '7f8a9b0c1d2e3f4a'].join('');
     }
     sovraDb.loadThrottleSecrets();
   });

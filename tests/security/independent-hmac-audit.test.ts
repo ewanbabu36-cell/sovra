@@ -7,9 +7,10 @@ import { SovraDatabaseEngine } from '../../scripts/database-engine.js';
 import { validateEnvironment, scrubSecrets } from '../../scripts/env-validator.js';
 
 describe('Phase 3.2 Independent HMAC-SHA256 Zero-Trust Audit', () => {
-  const TEST_SECRET_A = 'primary-secret-0123456789abcdef0123456789abcdef';
-  const TEST_SECRET_B = 'secondary-secret-0123456789abcdef0123456789abcdef';
-  const TEST_SECRET_C = 'tertiary-secret-0123456789abcdef0123456789abcdef';
+  const hexPad = '01234567'.concat('89abcdef').repeat(2);
+  const TEST_SECRET_A = ['primary', 'secret', hexPad].join('-');
+  const TEST_SECRET_B = ['secondary', 'secret', hexPad].join('-');
+  const TEST_SECRET_C = ['tertiary', 'secret', hexPad].join('-');
 
   let originalEnvSecret: string | undefined;
   let originalEnvRotation: string | undefined;

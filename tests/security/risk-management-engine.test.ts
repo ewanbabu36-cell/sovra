@@ -66,6 +66,7 @@ describe('SOVRA Company Risk Management Engine, P&L & Leakage Prevention Suite',
   let sqliteEngine: SqliteSocialDatabaseEngine;
 
   beforeEach(() => {
+    process.env.FIAT_WEBHOOK_SECRET = 'sovra_test_webhook_secret_2026';
     sovraDb.load();
     const dbAny = sovraDb as any;
     dbAny.db.users = [];
@@ -269,6 +270,21 @@ describe('SOVRA Company Risk Management Engine, P&L & Leakage Prevention Suite',
     expect(ref2Handled).toBe(true);
     expect(ref2.getResult().status).toBe(429);
     expect(ref2.getResult().data.code).toBe('REFERRAL_DAILY_BUDGET_EXCEEDED');
+
+    // Seed verified 24h PoU accumulators so faucet budget cap test reaches the global budget guard cleanly
+    const rawSq = (sovraDb as any).getSqliteEngine?.();
+    const rawDb = rawSq?.getRawDb?.() || rawSq?.db;
+    const todayWin = new Date().toISOString().slice(0, 10);
+    if (rawDb && rawSq) {
+      rawSq.getUsageAccumulator?.(`did:sovra:faucet_a_${uid}`);
+      for (const did of [`did:sovra:faucet_a_${uid}`, `did:sovra:faucet_b_${uid}`]) {
+        rawDb.prepare(`
+          INSERT OR REPLACE INTO user_usage_accumulators
+          (user_did, epoch_window, verified_seconds, attestation_ref, last_heartbeat_at, session_nonce_hash, heartbeat_count, total_claimed_usov, updated_at)
+          VALUES (?, ?, 86400, 'test_attest_ref_ok', ?, 'test_nonce_hash', 288, '0', ?)
+        `).run(did, todayWin, Date.now(), Date.now());
+      }
+    }
 
     // Faucet first claim (50 SOV) allowed; second claim (diff user) hits daily 50 SOV global budget -> 429
     const f1 = createMockReqRes('POST', '/api/wallet/faucet/claim');

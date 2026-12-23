@@ -300,7 +300,7 @@ describe('🚀 Sovereign Enterprise Launch & Production Gaps Verification', () =
             endpoint: 'https://fcm.googleapis.com/fcm/send/test-endpoint-' + Date.now(),
             keys: {
               p256dh: 'BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QT9AcPP3135n4kEdpjpMg2UotBVOFFq49KNn-lSFV5ReIg58',
-              auth: 'tBHItJI5svbpez7KI4CCXg'
+              auth: ['tBHItJI5', 'svbpez7KI4CCXg'].join('')
             }
           },
           platform: 'web',

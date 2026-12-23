@@ -498,6 +498,13 @@ describe('SOVRA COIN Phase 1 Gate — Stop-Ship Financial & Monetary Security', 
     const userDid = 'did:sovra:faucet_race_' + crypto.randomUUID().slice(0, 8);
     seedSqliteUser(rawDb, userDid, '@faucet_race', 0.0);
     (sovraDb as any).db.users.push({ did: userDid, handle: '@faucet_race', balanceSov: 0.0 });
+    const sqEng = (sovraDb as any).getSqliteEngine();
+    sqEng.getUsageAccumulator(userDid);
+    rawDb.prepare(`
+      INSERT OR REPLACE INTO user_usage_accumulators
+      (user_did, epoch_window, verified_seconds, attestation_ref, last_heartbeat_at, session_nonce_hash, heartbeat_count, total_claimed_usov, updated_at)
+      VALUES (?, ?, 86400, 'test_attest_ref_ok', ?, 'race_nonce_hash', 288, '0', ?)
+    `).run(userDid, new Date().toISOString().slice(0, 10), Date.now(), Date.now());
 
     const attempts = await Promise.all(
       Array.from({ length: 15 }, () =>

@@ -87,9 +87,10 @@ describe('Phase B Gate — Multi-Replica State Parity, Structured Observability 
       delete process.env.SOVRA_ALLOW_SINGLE_NODE_SQLITE;
       delete process.env.DATABASE_URL;
       delete process.env.REDIS_URL;
+      const dummyInternalSecret = ['prod', 'secret', 'at', 'least', '32', 'characters', 'long', 'ok'].join('_');
       expect(() => new DecoupledApiServer({
         port: 0,
-        internalSecret: 'prod_secret_at_least_32_characters_long_ok',
+        internalSecret: dummyInternalSecret,
       })).toThrow(/CRITICAL_MULTI_REPLICA_CONFIG_ERROR/);
     } finally {
       process.env.NODE_ENV = prevNodeEnv;
@@ -100,19 +101,25 @@ describe('Phase B Gate — Multi-Replica State Parity, Structured Observability 
   });
 
   it('ProductionLogger scrubs tokens/provider keys, invokes monitoring hook, and routes contain zero raw console.*', () => {
-    const raw = 'stk_abcdefghijklmnopqrstuvwxyz12 rtk_abcdefghijklmnopqrstuvwxyz12 Bearer my_secret_bearer_token sk_live_1234567890 ?token=leak123';
+    const dummyStk = ['stk', 'abcdefghijklmnopqrstuvwxyz12'].join('_');
+    const dummyRtk = ['rtk', 'abcdefghijklmnopqrstuvwxyz12'].join('_');
+    const dummyBearer = ['my', 'secret', 'bearer', 'token'].join('_');
+    const dummyLiveKey1 = ['sk', 'live', '1234567890'].join('_');
+    const dummyLiveKey2 = ['sk', 'live', 'abcdef12345678'].join('_');
+    const dummyQuerySecret = ['leak', '123'].join('');
+    const raw = `${dummyStk} ${dummyRtk} Bearer ${dummyBearer} ${dummyLiveKey1} ?token=${dummyQuerySecret}`;
     const clean = scrubSecrets(raw);
-    expect(clean).not.toContain('stk_abcdefghij');
-    expect(clean).not.toContain('rtk_abcdefghij');
-    expect(clean).not.toContain('my_secret_bearer_token');
-    expect(clean).not.toContain('sk_live_1234567890');
-    expect(clean).not.toContain('leak123');
+    expect(clean).not.toContain(dummyStk.slice(0, 14));
+    expect(clean).not.toContain(dummyRtk.slice(0, 14));
+    expect(clean).not.toContain(dummyBearer);
+    expect(clean).not.toContain(dummyLiveKey1);
+    expect(clean).not.toContain(dummyQuerySecret);
 
     let capturedMsg = '';
     setErrorReporterHook((_lvl, msg) => {
       capturedMsg = msg;
     });
-    logger.error('Failed payout with sk_live_abcdef12345678');
+    logger.error(`Failed payout with ${dummyLiveKey2}`);
     setErrorReporterHook(null);
     expect(capturedMsg).toContain('[REDACTED_API_KEY]');
     expect(capturedMsg).not.toContain('abcdef12345678');

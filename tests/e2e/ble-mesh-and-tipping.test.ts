@@ -157,9 +157,31 @@ describe('Phase 3 (Offline BLE Mesh Radar) & Phase 4 (Universal Creator SOV Tipp
       const creatorAfter = sovraDb.findUserByDid(creatorDid)!.balanceSov;
       expect(creatorAfter).toBeCloseTo(creatorBefore + 19, 2);
 
-      // 2. Tip a Feed Post (10 SOV)
+      // 2. Tip a Feed Post (10 SOV) — create explicit fixture post (mock seed feed stays disabled by default)
       const feedPosts = sovraDb.getState().posts;
-      const targetPost = feedPosts[0];
+      let targetPost = feedPosts[0];
+      if (!targetPost) {
+        const created = {
+          id: `post_fixture_ble_tip_${ts}`,
+          authorDid: creatorDid,
+          handle: `@creator_${ts}`,
+          authorName: 'Original Creator',
+          authorAvatar: 'O',
+          authorAvatarBg: '#6366f1',
+          caption: 'Explicit Phase 4 BLE tipping fixture post',
+          postType: 'text',
+          tags: ['fixture'],
+          likesCount: 0,
+          commentsCount: 0,
+          sharesCount: 0,
+          repostsCount: 0,
+          visibility: 'public',
+          tipsTotalSov: 0,
+          createdAt: ts,
+        };
+        feedPosts.push(created as any);
+        targetPost = created as any;
+      }
       expect(targetPost).toBeDefined();
 
       const postTipRes = sovraDb.processTip({

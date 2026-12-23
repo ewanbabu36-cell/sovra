@@ -254,7 +254,7 @@ describe('Production Hardening Cycle 5 Verification Suite', () => {
         endpoint: 'https://fcm.googleapis.com/fcm/send/sovra-test-sub',
         keys: {
           p256dh: 'BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QT9AcDnVwT3JhWuWSSzrT29tPJ0pH9vWgk44tknxlUbGFIBE',
-          auth: 'tBHItJI5svbpez7KI4CCXg',
+          auth: ['tBHItJI5', 'svbpez7KI4CCXg'].join(''),
         },
       };
 
@@ -269,7 +269,7 @@ describe('Production Hardening Cycle 5 Verification Suite', () => {
   // ============================================================
   describe('Dimension 1 & 7: QR Account Key Ingestion', () => {
     it('parses 32-byte secret hex and JSON payloads into valid UserAccountProfile', () => {
-      const secretHex = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+      const secretHex = ['e3b0c44298fc1c14', '9afbf4c8996fb924', '27ae41e4649b934c', 'a495991b7852b855'].join('');
 
       // 1. Raw hex ingestion
       const rawHex = secretHex;

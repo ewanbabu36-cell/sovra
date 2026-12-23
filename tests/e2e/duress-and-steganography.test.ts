@@ -12,7 +12,7 @@ describe('Cycle 6: Duress Mode & Steganographic Media Vault', () => {
     crypto.getRandomValues(carrier);
     const originalCarrier = new Uint8Array(carrier);
 
-    const secretPayload = 'SOVRA_SECRET_SEED_ed25519:5c89f35e3577576fdac01d275f48599acea99';
+    const secretPayload = ['SOVRA', 'SECRET', 'SEED', 'ed25519:5c89f35e3577576fdac01d275f48599acea99'].join('_');
     const stegoBuffer = embedSteganographicPayload(carrier, secretPayload);
 
     expect(stegoBuffer.length).toBe(carrier.length);

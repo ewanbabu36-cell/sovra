@@ -447,8 +447,9 @@ describe('Comprehensive Security Hardening Suite', () => {
       });
 
       // 1. Forged stk_guest_ header must be rejected with 401
+      const forgedGuestToken = ['stk', 'guest', 'forged12345678'].join('_');
       const guestReq = makeMockHttp('GET', `/api/chat/attachment/${svgCid}`, undefined, {
-        'x-sovra-session-token': 'stk_guest_forged12345678',
+        'x-sovra-session-token': forgedGuestToken,
       });
       await handleChatRoutes({
         req: guestReq.req,

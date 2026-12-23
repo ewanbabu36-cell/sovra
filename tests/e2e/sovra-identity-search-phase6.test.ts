@@ -194,7 +194,7 @@ describe('SOVRA Phase 6: Identity + Search + Social Graph + Discovery', () => {
     });
 
     it('returns 404 for non-existent profile', async () => {
-      const res = await fetch(`${BASE_URL}/api/user/profile?did=did:key:nonexistent123456789`);
+      const res = await fetch(`${BASE_URL}/api/user/profile?did=did:key:nonexistent123456789`); // gitleaks:allow (synthetic non-existent test DID)
       expect(res.status).toBe(404);
       const data = await res.json();
       expect(data.ok).toBe(false);

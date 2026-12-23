@@ -161,8 +161,8 @@ describe('IA-01 Sections 4 & 5 — SOVRA-NET & SOVRA-STORE Acceptance Matrix', (
         signBootstrapPeerEntry({ peerId: relay2.identity.peerId, operatorId: 'op-relay-2', networkSubnetOrAsn: 'as200', multiaddrs: [`/ip4/127.0.0.1/tcp/${relay2.getBoundPort()}/p2p/${relay2.identity.peerId}`], capabilities: ['relay'], protocolVersions: ['1.0'], publicKeyHex: bytesToHex(k2.publicKey) }, k2.privateKey),
       ],
       signers: [
-        { operatorId: 'op-relay-1', publicKeyHex: bytesToHex(k1.publicKey), privateKey: k1.privateKey },
-        { operatorId: 'op-relay-2', publicKeyHex: bytesToHex(k2.publicKey), privateKey: k2.privateKey },
+        { operatorId: 'op-relay-1', publicKeyHex: bytesToHex(k1.publicKey), privateKey: k1.privateKey }, // gitleaks:allow (runtime-generated keypair variable)
+        { operatorId: 'op-relay-2', publicKeyHex: bytesToHex(k2.publicKey), privateKey: k2.privateKey }, // gitleaks:allow (runtime-generated keypair variable)
       ],
     });
     expect(verifySignedBootstrapBundle(bundle, { expectedNetworkId: 'sovra-ia01-test', minIndependentOperators: 2 }).ok).toBe(true);

@@ -255,27 +255,53 @@ describe('SOVRA INSTITUTIONAL PRE-LAUNCH FORENSIC AUDIT', () => {
   });
 
   it('Pillar 2.3 [Fiat Bridge Solvency]: Webhook auto-credits exact market rate and blocks overdraft cash-out', async () => {
-    // 1. Simulated UPI/Stripe deposit: ₹500 INR -> credits +50 SOV
-    const depMock = createMockReqRes('POST', '/api/wallet/fiat/webhook');
-    const depCtx = {
-      req: depMock.req,
-      res: depMock.res,
-      url: new URL('http://localhost:3001/api/wallet/fiat/webhook'),
-      readBoundedBody: async () => ({
-        body: JSON.stringify({
-          paymentId: `fiat_audit_${auditId}`,
-          userDid: bobDid,
-          amountFiat: 500,
-          currency: 'INR',
+    const prevWebhookSecret = process.env.FIAT_WEBHOOK_SECRET;
+    const testWebhookSecret = crypto.randomBytes(32).toString('hex');
+    process.env.FIAT_WEBHOOK_SECRET = testWebhookSecret;
+    try {
+      // 1. Authenticated HMAC-signed UPI/Stripe deposit: ₹500 INR -> credits +50 SOV
+      const rawWebhookBody = JSON.stringify({
+        paymentId: `fiat_audit_${auditId}`,
+        userDid: bobDid,
+        amountFiat: 500,
+        currency: 'INR',
+      });
+      const validHmac = crypto.createHmac('sha256', testWebhookSecret).update(rawWebhookBody).digest('hex');
+
+      // 1a. Reject unsigned webhook request (Fail-Closed)
+      const unsignedMock = createMockReqRes('POST', '/api/wallet/fiat/webhook');
+      await handleWalletRoutes({
+        req: unsignedMock.req,
+        res: unsignedMock.res,
+        url: new URL('http://localhost:3001/api/wallet/fiat/webhook'),
+        readBoundedBody: async () => ({ body: rawWebhookBody, ok: true }),
+        resolvePrincipal: () => null,
+        enforceAuth: () => null,
+      } as any);
+      expect(unsignedMock.getResponse().statusCode).toBe(401);
+
+      // 1b. Accept properly HMAC-signed webhook with valid timestamp
+      const depMock = createMockReqRes('POST', '/api/wallet/fiat/webhook');
+      depMock.req.headers['x-webhook-signature'] = validHmac;
+      depMock.req.headers['x-webhook-timestamp'] = String(Date.now());
+      const depCtx = {
+        req: depMock.req,
+        res: depMock.res,
+        url: new URL('http://localhost:3001/api/wallet/fiat/webhook'),
+        readBoundedBody: async () => ({
+          body: rawWebhookBody,
+          ok: true,
         }),
-        ok: true,
-      }),
-      resolvePrincipal: () => null,
-      enforceAuth: () => null,
-    };
-    await handleWalletRoutes(depCtx as any);
-    expect(depMock.getResponse().statusCode).toBe(200);
-    expect(depMock.getResponse().json().creditedSov).toBe(50);
+        resolvePrincipal: () => null,
+        enforceAuth: () => null,
+      };
+      await handleWalletRoutes(depCtx as any);
+      expect(depMock.getResponse().statusCode).toBe(200);
+      expect(depMock.getResponse().json().creditedSov).toBe(50);
+    } finally {
+      if (prevWebhookSecret === undefined) delete process.env.FIAT_WEBHOOK_SECRET;
+      else process.env.FIAT_WEBHOOK_SECRET = prevWebhookSecret;
+    }
 
     // 2. Overdraft Cash Out attempt (Bob tries to withdraw 999,999 SOV)
     const overMock = createMockReqRes('POST', '/api/wallet/fiat/withdraw');

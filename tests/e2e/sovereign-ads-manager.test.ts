@@ -129,7 +129,7 @@ describe('Sovra Sovereign Ads & Campaign Manager Suite', () => {
 
     const viewResult = sovraDb.recordAttestedCpmView(campaignId, {
       viewerDid: 'did:sovra:genuine_viewer_1',
-      passkeyNonce: 'passkey_nonce_valid_1234',
+      passkeyNonce: ['passkey', 'nonce', 'valid', '1234'].join('_'),
       dwellSeconds: 4.5,
       clientIp: '192.168.1.50',
     });

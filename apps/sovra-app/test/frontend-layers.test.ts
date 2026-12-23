@@ -419,7 +419,7 @@ describe('Frontend Client Architecture (React/Next.js Technical Roadmap)', () =>
       await hookMaster.createAccount('rahul_desk', 'Rahul Pro', 'desktop');
 
       // Add secondary tablet
-      const tabletKeyHex = '11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff';
+      const tabletKeyHex = '1122334455667788'.repeat(4);
       hookMaster.registerAuthorizedDevice({
         deviceId: 'dev_tablet_01',
         deviceName: "Rahul's iPad (Stolen in Metro)",

@@ -299,13 +299,31 @@ describe('Master Forensic Remediation Test Suite — Six Core Modules', () => {
       assert.match(res.body.error, /Self-transfer prohibited/i);
     });
 
-    it('1.7 Should require authentication for Faucet claim and enforce 24h limit', async () => {
+    it('1.7 Should require authentication and 24h PoU for Faucet claim and enforce 24h limit', async () => {
       // Unauthenticated faucet claim rejected
       const unauth = await makeSignedRequest('POST', '/api/wallet/faucet/claim', null, { amount: 50 });
       assert.equal(unauth.status, 401);
 
-      // Authenticated claim succeeds
+      // Authenticated claim with 0s PoU rejected fail-closed with 403
       const newClaimer = makeDidKey();
+      const noPou = await makeSignedRequest('POST', '/api/wallet/faucet/claim', newClaimer, { amount: 50 });
+      assert.equal(noPou.status, 403);
+      assert.equal(noPou.body.code, 'ERR_POU_NOT_SATISFIED');
+
+      // Seed verified 24h PoU accumulator in server SQLite store & verify claim + 24h rate limit
+      const { DatabaseSync } = await import('node:sqlite');
+      const pathMod = await import('node:path');
+      const storageDir = process.env.SOVRA_STORAGE_DIR || pathMod.resolve(process.cwd(), '.sovra-vitest-storage');
+      const conn = new DatabaseSync(pathMod.join(storageDir, 'sovra-social.sqlite'));
+      conn.exec('PRAGMA busy_timeout = 5000;');
+      conn.prepare(`
+        INSERT OR REPLACE INTO user_usage_accumulators
+        (user_did, epoch_window, verified_seconds, attestation_ref, last_heartbeat_at, session_nonce_hash, heartbeat_count, total_claimed_usov, updated_at)
+        VALUES (?, ?, 86400, 'test_attest_ok', ?, 'six_mod_nonce', 288, '0', ?)
+      `).run(newClaimer.did, new Date().toISOString().slice(0, 10), Date.now(), Date.now());
+      conn.close();
+
+      // Authenticated claim succeeds after satisfying 24h PoU
       const claim1 = await makeSignedRequest('POST', '/api/wallet/faucet/claim', newClaimer, { amount: 50 });
       assert.equal(claim1.status, 200);
       assert.equal(claim1.body.ok, true);

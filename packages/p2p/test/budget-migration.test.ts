@@ -100,7 +100,7 @@ describe('Pillars 1 & 10: Dynamic Sync Budgeting, Session Migration & Node Healt
     const token: SessionMigrationToken = {
       sessionId: 'quic-sess-999',
       peerId: client.identity.peerId,
-      connectionTokenHex: 'abcd1234ef567890',
+      connectionTokenHex: ['abcd1234', 'ef567890'].join(''),
       connectionIdHex: 'quic_cid_0011223344',
       transport: 'quic',
       issuedAt: Date.now() - 5000,

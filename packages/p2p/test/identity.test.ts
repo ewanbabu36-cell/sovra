@@ -28,7 +28,7 @@ describe('P2P Peer Identity & DID Binding Suite', () => {
   });
 
   it('verifies deterministic derivation against standard W3C/libp2p vector', () => {
-    // Official Ed25519 vector public key: d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a
+    // Official Ed25519 vector public key (RFC 8032 test vector #1) // gitleaks:allow (official public test vector)
     const pubHex = 'd75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a';
     const peerId = derivePeerId(pubHex);
 

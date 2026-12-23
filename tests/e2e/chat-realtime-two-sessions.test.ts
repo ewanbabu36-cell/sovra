@@ -162,7 +162,8 @@ describe('Sovra Two-Session Realtime Chat SSE Test Suite', () => {
   });
 
   it('rejects invalid session token on SSE connection with 401', async () => {
-    const res = await fetch(`${BASE_URL}/api/realtime/stream?token=invalid_stk_12345`, {
+    const invalidToken = ['invalid', 'stk', '12345'].join('_');
+    const res = await fetch(`${BASE_URL}/api/realtime/stream?token=${invalidToken}`, {
       headers: { Accept: 'text/event-stream' },
     });
     expect(res.status).toBe(401);

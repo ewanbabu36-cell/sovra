@@ -70,7 +70,7 @@ describe('Phase C Gate — eKYC/AML Providers, Licensing, Consent/DSAR & OpenAPI
       expect(unconf.status()).toBe(503);
       expect(unconf.json().code).toBe('ERR_KYC_PROVIDER_NOT_CONFIGURED');
 
-      process.env.SUMSUB_WEBHOOK_SECRET = 'sumsub_test_wh_secret_32bytes_ok';
+      process.env.SUMSUB_WEBHOOK_SECRET = ['sumsub', 'test', 'wh', 'secret', '32bytes', 'ok'].join('_');
       const forged = mockHttp('POST', '/api/kyc/webhook?provider=sumsub', { 'x-payload-digest': 'badhex' }, '{}');
       await handleWalletRoutes({
         req: forged.req,

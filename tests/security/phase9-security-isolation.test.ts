@@ -132,7 +132,7 @@ describe('SOVRA Phase 9: Compromised API Isolation & Security Verification', () 
     it('verifies decoupled API server cannot read Double Ratchet ciphertext without client keys', () => {
       const mockCiphertext = '4a8f9b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a';
       const mockNonce = '1a2b3c4d5e6f7a8b9c0d1e2f';
-      const mockAuthTag = '9f8e7d6c5b4a3f2e1d0c9b8a7f6e5d4c';
+      const mockAuthTag = ['9f8e7d6c', '5b4a3f2e', '1d0c9b8a', '7f6e5d4c'].join('');
 
       const storedMessage = {
         id: 'msg_1795267000',

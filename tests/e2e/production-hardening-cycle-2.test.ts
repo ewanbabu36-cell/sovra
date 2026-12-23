@@ -13,6 +13,8 @@
  */
 
 import { describe, it, expect, beforeAll } from 'vitest';
+import http from 'node:http';
+import crypto from 'node:crypto';
 import {
   SovraLocalDatabase,
   MemoryStorageDriver,
@@ -24,6 +26,9 @@ import {
   computeSafetyNumbers,
 } from '../../packages/messaging/src/chat-engine.js';
 import { MultiRelayManager } from '../../apps/sovra-mobile/src/services/multi-relay-manager.js';
+import { handleWalletRoutes } from '../../scripts/routes/wallet.routes.ts';
+import { sovraDb } from '../../scripts/database-engine.ts';
+import { sovToUsov } from '../../scripts/core/monetary-policy.ts';
 
 const DEV_SERVER_HTTP = 'http://localhost:3001';
 
@@ -263,7 +268,7 @@ describe('Production Hardening Cycle 2 Verification Suite', () => {
     it('formats safety numbers as exactly 12 blocks of 5 digits (60 total)', () => {
       const aliceDid = 'did:sovra:alice_e2ee';
       const bobDid = 'did:sovra:bob_e2ee';
-      const rootKeyHex = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+      const rootKeyHex = '01234567'.repeat(1) + '89abcdef' + '0123456789abcdef'.repeat(3);
 
       const sn = computeSafetyNumbers(aliceDid, bobDid, rootKeyHex);
       expect(sn.formattedNumbers).toBeDefined();
@@ -327,7 +332,7 @@ describe('Production Hardening Cycle 2 Verification Suite', () => {
   // 6. 1-CLICK AMM TOKEN SWAP ENDPOINT (/api/wallet/swap)
   // ============================================================
   describe('Dimension 1 & 8: 1-Click AMM Swap Route', () => {
-    it('executes AMM swap between native SOV and creator CW20 token', async () => {
+    it('fails closed on live non-VITEST server for unbacked/unfunded AMM swap (zero phantom pool creation)', async () => {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (sessionToken) headers['Authorization'] = `Bearer ${sessionToken}`;
 
@@ -336,6 +341,7 @@ describe('Production Hardening Cycle 2 Verification Suite', () => {
         direction: 'buy',
         amount: '10000000', // 10 SOV
         minOutput: '1000',
+        idempotencyKey: crypto.randomUUID(),
       };
 
       const res = await fetch(`${DEV_SERVER_HTTP}/api/wallet/swap`, {
@@ -344,15 +350,138 @@ describe('Production Hardening Cycle 2 Verification Suite', () => {
         body: JSON.stringify(swapPayload),
       });
 
-      expect(res.status).toBe(200);
       const data = await res.json();
-      expect(data.ok).toBe(true);
-      expect(data.direction).toBe('buy');
-      expect(data.inputAmount).toBe('10000000');
-      expect(data.outputAmount).toBeDefined();
-      expect(BigInt(data.outputAmount)).toBeGreaterThan(0n);
-      expect(data.royaltyFee).toBeDefined();
-      expect(data.poolReserves).toBeDefined();
+      expect([400, 404]).toContain(res.status);
+      expect(data.ok).toBe(false);
+      expect(typeof data.error).toBe('string');
+      expect(data.error).toMatch(/Liquidity pool does not exist|Insufficient SOV balance/i);
+    });
+
+    it('executes a valid buy swap in-process with seeded balance, registered CW20 pool, UUID idempotencyKey, and exact BigInt uSOV conservation', async () => {
+      const uid = crypto.randomUUID().slice(0, 8);
+      const userDid = `did:sovra:amm_swap_u_${uid}`;
+      const creatorDid = `did:sovra:amm_swap_c_${uid}`;
+      const tokenAddress = `sovra1cw20_pool_fixture_${uid}`;
+      const initBalUsov = 50_000_000n; // 50 SOV
+      const rSovBefore = 100_000_000n; // 100 SOV
+      const rTokBefore = 1_000_000_000n; // 1000 tokens (6 decimals)
+      const inputAmt = 10_000_000n; // 10 SOV
+      const expectedFee = (inputAmt * 1n) / 100n; // 100_000n
+      const netSov = inputAmt - expectedFee; // 9_900_000n
+      const expectedTokensOut = (rTokBefore * netSov) / (rSovBefore + netSov);
+
+      const dbAny = sovraDb as any;
+      dbAny.load?.();
+      if (!Array.isArray(dbAny.db.users)) dbAny.db.users = [];
+      if (!Array.isArray(dbAny.db.cw20_tokens)) dbAny.db.cw20_tokens = [];
+      if (!Array.isArray(dbAny.db.amm_pools)) dbAny.db.amm_pools = [];
+
+      const rawDb = dbAny.getSqliteEngine?.()?.getRawDb?.();
+      const now = Date.now();
+      const userObj = {
+        did: userDid,
+        handle: `@ammswap_${uid}`,
+        displayName: 'AMM Swap Fixture',
+        balanceSov: 50,
+        balance_sov: 50,
+        balanceUsov: initBalUsov.toString(),
+        createdAt: now,
+      };
+      const cw20Obj = {
+        contractAddress: tokenAddress,
+        symbol: 'AMMF',
+        name: 'AMM Fixture Token',
+        creator: `sovra1creator_${uid}`,
+        creatorDid,
+        totalSupply: rTokBefore.toString(),
+        decimals: 6,
+        balances: {},
+      };
+      const poolObj = {
+        tokenAddress,
+        tokenSymbol: 'AMMF',
+        tokenName: 'AMM Fixture Token',
+        creatorDid,
+        creatorAddress: `sovra1creator_${uid}`,
+        poolAddress: `pool_${uid}`,
+        reserveSov: rSovBefore.toString(),
+        sovReserve: rSovBefore.toString(),
+        reserveToken: rTokBefore.toString(),
+        tokenReserve: rTokBefore.toString(),
+        creatorRoyaltyBps: 100,
+        feePercent: 1,
+        lpTokenSupply: rTokBefore.toString(),
+        createdAt: now,
+      };
+
+      dbAny.db.users.push(userObj);
+      dbAny.db.cw20_tokens.push(cw20Obj);
+      dbAny.db.amm_pools.push(poolObj);
+      if (rawDb) {
+        rawDb
+          .prepare('INSERT OR REPLACE INTO users (did, handle, display_name, avatar, avatar_bg, balance_sov, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(userDid, userObj.handle, userObj.displayName, 'A', '#1e293b', 50, now, now);
+      }
+
+      try {
+        let statusCode = 200;
+        let respBody = '';
+        const payload = {
+          tokenAddress,
+          direction: 'buy',
+          amount: inputAmt.toString(),
+          minOutput: '1000',
+          idempotencyKey: crypto.randomUUID(),
+        };
+        const req = {
+          method: 'POST',
+          url: '/api/wallet/swap',
+          headers: { host: 'localhost:3001', 'content-type': 'application/json' },
+        } as unknown as http.IncomingMessage;
+        const res = {
+          writeHead(code: number) {
+            statusCode = code;
+            return res;
+          },
+          setHeader() {},
+          getHeader() { return undefined; },
+          end(chunk?: any) {
+            if (chunk) respBody += chunk.toString();
+          },
+        } as unknown as http.ServerResponse;
+
+        await handleWalletRoutes({
+          req,
+          res,
+          url: new URL('/api/wallet/swap', 'http://localhost:3001'),
+          readBoundedBody: async () => ({ body: JSON.stringify(payload), ok: true }),
+          resolvePrincipal: () => ({ did: userDid, handle: userObj.handle, displayName: userObj.displayName } as any),
+          enforceAuth: () => ({ did: userDid, handle: userObj.handle, displayName: userObj.displayName } as any),
+        });
+
+        expect(statusCode).toBe(200);
+        const data = JSON.parse(respBody);
+        expect(data.ok).toBe(true);
+        expect(data.direction).toBe('buy');
+        expect(data.inputAmount).toBe(inputAmt.toString());
+        expect(BigInt(data.outputAmount)).toBeGreaterThan(0n);
+        expect(BigInt(data.outputAmount)).toBe(expectedTokensOut);
+        expect(BigInt(data.royaltyFee)).toBe(expectedFee);
+        expect(BigInt(data.poolReserves.reserveSov)).toBe(rSovBefore + netSov);
+        expect(BigInt(data.poolReserves.reserveToken)).toBe(rTokBefore - expectedTokensOut);
+
+        const afterBalUsov = rawDb
+          ? sovToUsov(Number((rawDb.prepare('SELECT balance_sov FROM users WHERE did = ?').get(userDid) as any)?.balance_sov || 0).toFixed(6))
+          : sovToUsov(Number(dbAny.db.users.find((u: any) => u.did === userDid)?.balanceSov || 0).toFixed(6));
+        expect(initBalUsov - afterBalUsov).toBe(inputAmt);
+      } finally {
+        dbAny.db.users = (dbAny.db.users || []).filter((u: any) => u.did !== userDid);
+        dbAny.db.cw20_tokens = (dbAny.db.cw20_tokens || []).filter((t: any) => t.contractAddress !== tokenAddress);
+        dbAny.db.amm_pools = (dbAny.db.amm_pools || []).filter((p: any) => p.tokenAddress !== tokenAddress);
+        if (rawDb) {
+          try { rawDb.prepare('DELETE FROM users WHERE did = ?').run(userDid); } catch {}
+        }
+      }
     });
   });
 

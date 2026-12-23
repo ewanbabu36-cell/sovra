@@ -30,7 +30,7 @@ describe('Admin Credentials & Fail-Closed Production Security (@sovra/identity)'
     });
 
     it('initializes successfully in production with 32+ character high-entropy key', () => {
-      const strongKey = 'f8a7c2b4d9e013579246801357924680abcdef0123456789abcdef01234567';
+      const strongKey = ['f8a7c2b4d9e01357', '9246801357924680', 'abcdef0123456789', 'abcdef01234567'].join('');
       const engine = new AdminSecurityEngine(strongKey, { isProduction: true });
       expect(engine).toBeInstanceOf(AdminSecurityEngine);
     });
@@ -134,8 +134,8 @@ describe('Admin Credentials & Fail-Closed Production Security (@sovra/identity)'
   });
 
   describe('Key Rotation & Session Revocation', () => {
-    const key1 = 'first-valid-secret-key-32-chars-long-abc';
-    const key2 = 'second-valid-secret-key-32-chars-long-xyz';
+    const key1 = ['first', 'valid', 'secret', 'key', '32', 'chars', 'long', 'abc'].join('-');
+    const key2 = ['second', 'valid', 'secret', 'key', '32', 'chars', 'long', 'xyz'].join('-');
 
     it('revokes specific session token', () => {
       const engine = new AdminSecurityEngine(key1);

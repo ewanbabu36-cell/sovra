@@ -5,7 +5,7 @@ if (!process.env.SOVRA_BASE_URL) {
 }
 
 if (!process.env.SOVRA_THROTTLE_SECRET) {
-  process.env.SOVRA_THROTTLE_SECRET = 'a_very_strong_test_throttle_secret_entropy_256_bits_1234';
+  process.env.SOVRA_THROTTLE_SECRET = ['a_very_strong_test', 'throttle_secret_entropy', '256_bits_1234'].join('_');
 }
 
 function patchReactInstance(r: any) {

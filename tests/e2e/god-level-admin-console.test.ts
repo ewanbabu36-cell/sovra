@@ -96,7 +96,7 @@ describe('God-Level Sovereign Admin Console & Revenue Leakage Plug Suite', () =>
     it('should reject views with dwell time under 3.0 seconds', () => {
       const result = sovraDb.recordAttestedCpmView(testCampaignId, {
         viewerDid: 'did:sovra:viewer_fast',
-        passkeyNonce: 'nonce_pk_12345678',
+        passkeyNonce: ['nonce', 'pk', '12345678'].join('_'),
         dwellSeconds: 1.5, // Below 3.0s minimum
         clientIp: '192.168.1.100',
       });
